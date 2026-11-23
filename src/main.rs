@@ -570,6 +570,62 @@ async fn main() -> Result<()> {
                         }
                     }
                 }
+                Some(cli::ReaderAction::Gate { action }) => {
+                    use reader::gate;
+                    let (dir, repo, now) = (gate::store_dir()?, gate::gcc_repo()?, chrono::Utc::now());
+                    match action {
+                        cli::GateAction::Propose {
+                            title,
+                            fix,
+                            gate: hook,
+                            test,
+                            patch,
+                            held_back,
+                            caught_before,
+                            caught_after,
+                            clean,
+                            wrong_before,
+                            wrong_after,
+                        } => {
+                            let text = std::fs::read_to_string(&patch)
+                                .with_context(|| format!("read {}", patch.display()))?;
+                            let replay =
+                                gate::Replay { held_back, caught_before, caught_after, clean, wrong_before, wrong_after };
+                            let draft = gate::Draft { title, fix, gate: hook, test, replay };
+                            let c = gate::propose(&dir, &repo, draft, &text, now)?;
+                            println!("✓ stored {}; it goes on the next weekly page", c.id);
+                            println!("  {}", gate::card(&c));
+                        }
+                        cli::GateAction::List => {
+                            let all = gate::load_all(&dir);
+                            if all.is_empty() {
+                                println!("no gate change on file");
+                            }
+                            for c in all {
+                                let note = match c.state.as_str() {
+                                    "accepted" => format!("the owner said yes; build it with: i-dream reader gate build {}", c.id),
+                                    "built" => format!("commit {}", c.commit.as_deref().unwrap_or("not recorded")),
+                                    "proposed" => "waiting for the owner on the weekly page".to_string(),
+                                    _ => String::new(),
+                                };
+                                println!("{}  {:<9} {}  {}", c.id, c.state, c.title, note);
+                                if let Some(e) = c.last_error.as_deref().and_then(|e| e.lines().next()) {
+                                    println!("    last build stopped: {e}");
+                                }
+                            }
+                        }
+                        cli::GateAction::Build { id } => {
+                            let c = gate::build(&dir, &repo, &id, now)?;
+                            println!(
+                                "✓ built {}: {} changed, {} passed, commit {}",
+                                c.id,
+                                c.gate,
+                                c.test,
+                                c.commit.unwrap_or_default()
+                            );
+                        }
+                    }
+                }
                 None => {
                     let v = reader::view();
                     if json {

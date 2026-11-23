@@ -727,7 +727,10 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
     let runs = crate::reader::all_runs();
     let effects = crate::reader::effect::fix_effects(&runs, &atone_log, &proposals, now);
     checks.push(effect_check(&effects, now));
-    checks.push(fixes_built_check(&open_accepted(&runs, &proposals), now));
+    // An accepted gate change is owed the same way as an accepted fix.
+    let mut owed = open_accepted(&runs, &proposals);
+    owed.extend(crate::reader::gate::owed(&home.join(".claude/i-dream/gate-changes")));
+    checks.push(fixes_built_check(&owed, now));
     let read_json = |rel: &str| {
         std::fs::read_to_string(home.join(rel)).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
     };

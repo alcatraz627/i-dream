@@ -320,8 +320,14 @@ pub fn report_url(slug: &str) -> String {
 
 /// The agree surface: one card per problem, numbered as on the report, each
 /// saying only the plain fix. The full write-up lives at `report_url`.
-pub fn page_config(week: &str, items: &[Named], at: DateTime<Utc>, report_url: &str) -> Value {
-    let sections: Vec<Value> = items
+pub fn page_config(
+    week: &str,
+    items: &[Named],
+    gates: &[super::gate::GateChange],
+    at: DateTime<Utc>,
+    report_url: &str,
+) -> Value {
+    let mut sections: Vec<Value> = items
         .iter()
         .enumerate()
         .map(|(i, n)| {
@@ -336,12 +342,28 @@ pub fn page_config(week: &str, items: &[Named], at: DateTime<Utc>, report_url: &
             })
         })
         .collect();
+    // Gate cards continue the numbering, so an answer names every card by
+    // its position on the page.
+    sections.extend(gates.iter().enumerate().map(|(i, g)| {
+        json!({
+            "id": (items.len() + i + 1).to_string(),
+            "title": g.title,
+            "read": super::gate::card(g),
+        })
+    }));
     // The link stops at whitespace when the page linkifies it, so the period
     // after the URL keeps a space before it.
-    let intro = format!(
+    let mut intro = format!(
         "The full write-up, with what happened and why: {report_url} . \
          Untick a fix you do not want; ticked fixes go on the gcc backlog as proposals."
     );
+    if !gates.is_empty() {
+        intro.push_str(&format!(
+            " The last {} a change to one of your gates, shown with what a replay found. \
+             A ticked one is applied, tested and committed by the next agent session.",
+            if gates.len() == 1 { "card is".to_string() } else { format!("{} cards are each", gates.len()) }
+        ));
+    }
     json!({
         "title": format!("What went wrong with Claude, week of {}", at.format("%-d %b")),
         "storageKey": page_slug(week),
@@ -547,7 +569,7 @@ pub fn live_fingerprints(filed_path: &Path, now: DateTime<Utc>) -> HashMap<Strin
 pub struct Landed {
     pub cluster: String,
     pub title: String,
-    /// filed, armed, already-filed, noted or declined.
+    /// filed, armed, already-filed, noted, declined or gate-accepted.
     pub outcome: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -745,7 +767,7 @@ mod tests {
     fn the_agree_page_is_numbered_and_links_the_report() {
         let (run, _) = mock_week();
         let url = report_url("idream-reader-2026w42");
-        let cfg = page_config("2026w42", &run.items, run.at.unwrap(), &url);
+        let cfg = page_config("2026w42", &run.items, &[], run.at.unwrap(), &url);
         assert_eq!(cfg["title"], "What went wrong with Claude, week of 13 Oct");
         let ids: Vec<&str> = cfg["sections"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["1", "2"]);
@@ -762,10 +784,47 @@ mod tests {
         // count from midnight UTC, so it read as asked 11 hours earlier than it was.
         let (run, _) = mock_week();
         let made: DateTime<Utc> = "2026-10-27T08:39:00Z".parse().unwrap(); // 14:09 IST
-        let cfg = page_config("2026w44", &run.items, made, "http://localhost:5106/dp/x/page.html");
+        let cfg = page_config("2026w44", &run.items, &[], made, "http://localhost:5106/dp/x/page.html");
         let stamp = cfg["origin"]["created"].as_str().unwrap();
         let parsed = DateTime::parse_from_rfc3339(stamp).unwrap_or_else(|e| panic!("created is {stamp:?}: {e}"));
         assert_eq!(parsed.with_timezone(&Utc), made, "{stamp}");
+    }
+
+    #[test]
+    fn a_gate_change_gets_the_card_after_the_findings() {
+        let (run, _) = mock_week();
+        let gate = crate::reader::gate::GateChange {
+            id: "gate-20261123-abc123".into(),
+            title: "Catch an offer to do the work".into(),
+            fix: "An offer now counts as halting".into(),
+            gate: "scripts/hooks/demo-stop.sh".into(),
+            test: "scripts/hooks/demo-stop.test.sh".into(),
+            replay: crate::reader::gate::Replay {
+                held_back: 3,
+                caught_before: 1,
+                caught_after: 3,
+                clean: 53,
+                wrong_before: 0,
+                wrong_after: 0,
+            },
+            created: run.at.unwrap(),
+            state: "proposed".into(),
+            accepted_at: None,
+            built_at: None,
+            commit: None,
+            last_error: None,
+        };
+        let cfg = page_config("2026w42", &run.items, std::slice::from_ref(&gate), run.at.unwrap(), "http://x/page.html");
+        let sections = cfg["sections"].as_array().unwrap();
+        assert_eq!(sections.len(), run.items.len() + 1);
+        let card = sections.last().unwrap();
+        assert_eq!(card["id"], (run.items.len() + 1).to_string());
+        assert_eq!(card["title"], "Catch an offer to do the work");
+        let read = card["read"].as_str().unwrap();
+        assert!(read.contains("catches 1 today and 3 with this change"), "{read}");
+        assert!(cfg["intro"].as_str().unwrap().contains("The last card is a change to one of your gates"));
+        // The owner sees the fix and its numbers, never the machine's id.
+        assert!(!cfg.to_string().contains("gate-20261123"));
     }
 
     /// Builds the 2026w42 report from the real saved run and that day's

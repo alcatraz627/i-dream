@@ -635,6 +635,62 @@ pub enum ReaderAction {
         #[arg(long)]
         agree_all: bool,
     },
+    /// Changes to the owner's Stop gates: store one for the weekly page, list
+    /// them, or build one the owner accepted.
+    Gate {
+        #[command(subcommand)]
+        action: GateAction,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum GateAction {
+    /// Store a change for the owner to rule on, with what a replay showed.
+    /// Refused when it reaches outside scripts/hooks or stops more clean
+    /// replies than the gate does today.
+    Propose {
+        /// The commit subject and the card's heading, at most 72 characters
+        #[arg(long)]
+        title: String,
+        /// What changes for the owner, in plain words
+        #[arg(long)]
+        fix: String,
+        /// The hook file, relative to ~/.claude (scripts/hooks/<name>.sh)
+        #[arg(long)]
+        gate: String,
+        /// The gate's test script, relative to ~/.claude
+        #[arg(long)]
+        test: String,
+        /// A unified diff against ~/.claude, as `git diff` prints it
+        #[arg(long)]
+        patch: std::path::PathBuf,
+        /// Corrected replies kept out of tuning
+        #[arg(long)]
+        held_back: u32,
+        /// Held-back replies the gate catches today
+        #[arg(long)]
+        caught_before: u32,
+        /// Held-back replies it catches with the change
+        #[arg(long)]
+        caught_after: u32,
+        /// Clean replies replayed
+        #[arg(long)]
+        clean: u32,
+        /// Clean replies the gate wrongly stops today
+        #[arg(long)]
+        wrong_before: u32,
+        /// Clean replies it wrongly stops with the change
+        #[arg(long)]
+        wrong_after: u32,
+    },
+    /// Every stored change and where it stands.
+    List,
+    /// Apply an accepted change, run the gate's tests and commit when they
+    /// pass. A failing test puts the hook back.
+    Build {
+        /// The change id, as `list` shows it
+        id: String,
+    },
 }
 
 #[derive(clap::Subcommand, Debug)]

@@ -257,7 +257,11 @@ def main():
     with ThreadPoolExecutor(max_workers=6) as pool:
         rows = list(pool.map(work, jobs))
 
-    with open(OUT_DIR / "results.jsonl", "w") as fh:
+    # Only a full run owns results.jsonl; a narrowed one would replace every
+    # row with its few.
+    partial = bool(args.candidate or args.only_gate or args.only_case)
+    out_path = OUT_DIR / ("results-partial.jsonl" if partial else "results.jsonl")
+    with open(out_path, "w") as fh:
         for r in rows:
             fh.write(json.dumps(r) + "\n")
 
@@ -285,8 +289,8 @@ def main():
         print(f"  {name}: {why}")
     for n in notes:
         print("note:", n)
-    print(f"\nrows: {OUT_DIR / 'results.jsonl'}")
-    if args.labels and not (args.candidate or args.only_gate or args.only_case):
+    print(f"\nrows: {out_path}")
+    if args.labels and not partial:
         s = write_summary(rows, args.labels)
         print(f"summary: {OUT_DIR / 'summary.json'}")
         for c in s["classes"]:

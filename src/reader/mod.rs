@@ -9,6 +9,7 @@
 pub mod check;
 pub mod effect;
 pub mod evidence;
+pub mod gate;
 pub mod join;
 pub mod land;
 pub mod name;
@@ -205,6 +206,9 @@ pub struct WeeklyRun {
     pub named: name::Validated,
     /// What landed on the page (at most seven, noise excluded).
     pub items: Vec<name::Named>,
+    /// The gate changes shown on the page after the findings, by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<String>,
     #[serde(default)]
     pub page_slug: Option<String>,
     #[serde(default)]
@@ -668,9 +672,13 @@ async fn run_weekly_inner(
         }
     }
 
-    if !dry_run && !run.items.is_empty() {
+    // Gate changes waiting for a verdict ride on the week's page, and earn a
+    // page of their own in a week with no findings.
+    let gates = if dry_run { vec![] } else { gate::awaiting_verdict(&gate::store_dir()?) };
+    if !dry_run && (!run.items.is_empty() || !gates.is_empty()) {
         let slug = land::page_slug(&week);
-        let cfg = land::page_config(&week, &run.items, now, &land::report_url(&slug));
+        run.gates = gates.iter().map(|g| g.id.clone()).collect();
+        let cfg = land::page_config(&week, &run.items, &gates, now, &land::report_url(&slug));
         let url = land::publish(&slug, &cfg, &land::report_markdown(&run, &rows))
             .context("publish the decision page (the named answer is saved; a rerun this week reuses it)")?;
         run.page_slug = Some(slug.clone());
@@ -700,6 +708,37 @@ async fn run_weekly_inner(
     state.weekly_failure = None;
     state.save()?;
     Ok(run)
+}
+
+/// Record the owner's verdict on each gate change the page showed. A yes
+/// marks the change accepted and edits no hook: building it is a separate
+/// command an agent session runs.
+fn land_gates(
+    store: &Path,
+    answer: &str,
+    findings: usize,
+    ids: &[String],
+    now: DateTime<Utc>,
+) -> Result<Vec<land::Landed>> {
+    let mut out = vec![];
+    for (id, agreed) in gate::verdicts(answer, findings, ids) {
+        // A change removed from the store since the page was built has
+        // nothing left to rule on.
+        let Ok(before) = gate::load(store, &id) else { continue };
+        if before.state != "proposed" {
+            continue;
+        }
+        let after = gate::decide(store, &id, agreed, now)?;
+        out.push(land::Landed {
+            cluster: id.clone(),
+            title: after.title,
+            outcome: if agreed { "gate-accepted" } else { "declined" }.into(),
+            detail: Some(id),
+            ts: now,
+            proposal_status: None,
+        });
+    }
+    Ok(out)
 }
 
 /// Apply the owner's answers on every reader page that has one. Pages still
@@ -743,7 +782,7 @@ pub fn apply_answers_with(
             "all items agreed in chat".to_string()
         };
         let verdicts = land::verdicts_by_cluster(&text, &run.items);
-        let landed = land::apply(
+        let mut landed = land::apply(
             &run.items,
             &verdicts,
             &filed,
@@ -751,6 +790,7 @@ pub fn apply_answers_with(
             |n| land::file_with_propose(n, &week),
             land::arm_with_trash,
         )?;
+        landed.extend(land_gates(&gate::store_dir()?, &text, run.items.len(), &run.gates, now)?);
         // A note on an item the owner agreed to travels with its proposal.
         let notes = land::notes_by_cluster(&text, &run.items);
         for l in &landed {
@@ -936,7 +976,9 @@ pub fn republish(week: &str) -> Result<String> {
         .unwrap_or_default();
     let rows: Vec<Evidence> = body.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let slug = land::page_slug(week);
-    let cfg = land::page_config(week, &run.items, at, &land::report_url(&slug));
+    let store = gate::store_dir()?;
+    let gates: Vec<gate::GateChange> = run.gates.iter().filter_map(|id| gate::load(&store, id).ok()).collect();
+    let cfg = land::page_config(week, &run.items, &gates, at, &land::report_url(&slug));
     land::publish(&slug, &cfg, &land::report_markdown(&run, &rows))
 }
 
@@ -951,6 +993,38 @@ mod tests {
 
     fn failed_run() -> ExtractorOutcome {
         ExtractorOutcome::Ran(ExtractorRun { tokens: 0, failed: vec!["dreaming", "metacog"] })
+    }
+
+    #[test]
+    fn the_owners_answer_marks_gate_changes_and_touches_nothing_else() {
+        let store = tempfile::tempdir().unwrap();
+        let change = |id: &str| gate::GateChange {
+            id: id.into(),
+            title: format!("change {id}"),
+            fix: "f".into(),
+            gate: "scripts/hooks/x.sh".into(),
+            test: "scripts/hooks/x.test.sh".into(),
+            replay: gate::Replay::default(),
+            created: at(0),
+            state: "proposed".into(),
+            accepted_at: None,
+            built_at: None,
+            commit: None,
+            last_error: None,
+        };
+        for id in ["gate-a", "gate-b"] {
+            gate::save(store.path(), &change(id)).unwrap();
+        }
+        let ids = vec!["gate-a".to_string(), "gate-b".to_string(), "gate-gone".to_string()];
+        // Two findings come first, so the gate cards are 3, 4 and 5.
+        let landed = land_gates(store.path(), "1: DISAGREE\n4: DISAGREE no, too broad\n", 2, &ids, at(5)).unwrap();
+        let outcomes: Vec<(&str, &str)> = landed.iter().map(|l| (l.cluster.as_str(), l.outcome.as_str())).collect();
+        assert_eq!(outcomes, vec![("gate-a", "gate-accepted"), ("gate-b", "declined")]);
+        assert_eq!(gate::load(store.path(), "gate-a").unwrap().accepted_at, Some(at(5)));
+        assert_eq!(gate::owed(store.path()), vec![at(5)]);
+        // A second pickup of the same answer changes nothing.
+        assert!(land_gates(store.path(), "", 2, &ids, at(9)).unwrap().is_empty());
+        assert_eq!(gate::load(store.path(), "gate-b").unwrap().state, "declined");
     }
 
     #[test]

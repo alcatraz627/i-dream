@@ -68,11 +68,22 @@ This row has no comparison group. A mistake reaches the page because it just spi
 
 ### The three rows about getting a gate in the way
 
-- **`fixes-built`** fails when an accepted fix has sat unbuilt for over 30 days. A rejected or replaced proposal is not owed.
+- **`fixes-built`** fails when an accepted fix has sat unbuilt for over 30 days. A rejected or replaced proposal is not owed. An accepted gate change counts the same way until it is built.
 - **`gate-replay`** reads `i-dream/gate-replay/summary.json`, written by `scripts/gate-replay/replay_cases.py`. That script runs each real Stop gate over the replies that drew a correction. The row fails when a gate blocked fewer of its kind than there were, and when the replay is over 35 days old.
 - **`class-count`** reads `i-dream/class-count/latest.json`, written by `scripts/gate-replay/class_count.py` from cases two readers both judged real. A count that found no cases reads as missing.
 
 Nothing runs the replay or the count on a schedule. Both are run by hand, about monthly, so either row turning red after 35 days means that run is due, not that something broke.
+
+### How a gate change gets built
+
+A gate is a hook in `~/.claude/scripts/hooks`, and it is yours. i-dream never changes one by itself. The path has four steps, and only the last edits a hook.
+
+1. An agent session, or you, writes the change as a patch and replays the gate with it. `i-dream reader gate propose` stores the patch with the gate's test script and the replay numbers. It refuses a patch that touches anything outside the hooks folder, and one whose replay shows more clean replies stopped or nothing gained.
+2. The next weekly page shows it as a card after the week's findings, with the numbers: how many held-back corrected replies the gate catches today and with the change, and how many clean replies it wrongly stops.
+3. The daily job reads your answer and marks the change accepted or declined. It edits no hook.
+4. An agent session runs `i-dream reader gate build <id>`. That applies the patch, runs the gate's tests and commits when they pass. If a test fails or the commit is refused, the hook goes back as it was and the change stays accepted, with the reason kept. It refuses a change you have not accepted, and a hook file with edits that are not committed.
+
+`i-dream reader gate list` shows every change and where it stands. The changes are kept in `~/.claude/i-dream/gate-changes/`.
 
 The fixes come from the `landed` rows of each run. The counts come from the atone log, matched by the mistake ids in the fix's cluster. `status --json` carries the same numbers as `reader.fix_effects`.
 
