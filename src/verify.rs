@@ -315,6 +315,25 @@ pub fn metacog_calls_check(audits: &[(&str, u64)], as_of: DateTime<Utc>) -> Chec
     )
 }
 
+/// How old the daemon's last idle cycle may be. The daemon runs one at least
+/// every 24h, so two days means it has stopped.
+const IDLE_CYCLE_LIMIT_HOURS: i64 = 48;
+
+/// Has the daemon's own no-model cycle run recently? It collects outcomes,
+/// decays pins, consolidates the outside domains and scans firings, and the
+/// nightly run does none of that, so the nightly rows cannot stand in for it.
+pub fn idle_cycle_check(last: Option<DateTime<Utc>>, as_of: DateTime<Utc>) -> Check {
+    let Some(last) = last else {
+        return Check::new("idle-cycle", Verdict::Unknown, "no idle cycle recorded in state.json");
+    };
+    let hours = (as_of - last).num_hours();
+    Check::new(
+        "idle-cycle",
+        if hours < IDLE_CYCLE_LIMIT_HOURS { Verdict::Pass } else { Verdict::Fail },
+        format!("last idle cycle {hours}h ago (limit {IDLE_CYCLE_LIMIT_HOURS}h)"),
+    )
+}
+
 /// When live items reached sessions, the firing scan must have judged some of
 /// them: zero ledger rows means the scan is not joining what was shown.
 pub fn firing_scan_check(shown_pairs: usize, ledger_rows: usize) -> Check {
@@ -550,6 +569,11 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
         }
     }
     checks.extend(extractor_outcome_check(&spend));
+    let last_idle = std::fs::read_to_string(home.join(".claude/subconscious/state.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("last_consolidation")?.as_str()?.parse::<DateTime<Utc>>().ok());
+    checks.push(idle_cycle_check(last_idle, now));
     if dropped > 0 {
         checks.push(Check::new(
             "journal-readable",
@@ -773,6 +797,16 @@ mod tests {
         assert_eq!(metacog_calls_check(&relapse, now).verdict, Verdict::Fail);
         let just_now = [("2026-10-26T20:28:00Z", 9u64), ("2026-10-27T06:39:00Z", 0)];
         assert_eq!(metacog_calls_check(&just_now, now).verdict, Verdict::Fail);
+    }
+
+    #[test]
+    fn idle_cycle_fails_once_the_daemon_has_gone_two_days_without_one() {
+        let now: DateTime<Utc> = "2026-11-23T06:00:00Z".parse().unwrap();
+        assert_eq!(idle_cycle_check(Some(now - Duration::hours(20)), now).verdict, Verdict::Pass);
+        assert_eq!(idle_cycle_check(Some(now - Duration::hours(47)), now).verdict, Verdict::Pass);
+        assert_eq!(idle_cycle_check(Some(now - Duration::hours(48)), now).verdict, Verdict::Fail);
+        assert_eq!(idle_cycle_check(Some(now - Duration::days(14)), now).verdict, Verdict::Fail);
+        assert_eq!(idle_cycle_check(None, now).verdict, Verdict::Unknown, "never recorded is not a pass");
     }
 
     #[test]

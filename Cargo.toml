@@ -71,6 +71,8 @@ predicates = "3"
 # Fixed-zone DST regression tests for Schedule::next_fire_after — the local
 # zone is machine-dependent, so tests pin America/New_York explicitly.
 chrono-tz = "0.10"
+# A paused clock, so the daemon's timers can be tested without waiting.
+tokio = { version = "1", features = ["test-util"] }
 
 [profile.release]
 opt-level = 3

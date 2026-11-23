@@ -280,21 +280,16 @@ impl Daemon {
         // Retention runs once a day on its own clock, so a daemon that never
         // finds the machine idle (or is over its usage gate) still bounds its
         // stores. The first tick fires at startup.
-        let mut retention_tick = tokio::time::interval(RETENTION_INTERVAL);
-        retention_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
-        let mut extractor_retry_tick = tokio::time::interval(EXTRACTOR_RETRY_CHECK);
-        extractor_retry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut timers = LoopTimers::new(check_interval);
         let mut last_extractor_retry = None;
 
         let result: Result<()> = loop {
             tokio::select! {
-                _ = retention_tick.tick() => {
-                    run_daily_retention().await;
-                }
-                _ = extractor_retry_tick.tick() => {
-                    retry_extractors_if_due(&mut last_extractor_retry);
-                }
+                tick = timers.next() => match tick {
+                    Tick::Retention => run_daily_retention().await,
+                    Tick::ExtractorRetry => retry_extractors_if_due(&mut last_extractor_retry),
+                    Tick::IdleCheck => self.check_and_run().await,
+                },
                 _ = signal::ctrl_c() => {
                     info!("Received SIGINT (Ctrl+C), shutting down");
                     break Ok(());
@@ -302,9 +297,6 @@ impl Daemon {
                 _ = sigterm.recv() => {
                     info!("Received SIGTERM (supervisor shutdown), shutting down");
                     break Ok(());
-                }
-                _ = tokio::time::sleep(check_interval) => {
-                    self.check_and_run().await;
                 }
                 accept = listener.accept() => {
                     match accept {
@@ -1424,6 +1416,53 @@ fn dispatch_due_consolidations(
 
 /// How often the daemon runs retention on its own, apart from any cycle.
 const RETENTION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Which of the daemon's clocks came due.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tick {
+    Retention,
+    ExtractorRetry,
+    IdleCheck,
+}
+
+/// The daemon's three clocks: daily cleanup, the nightly-run retry, and the
+/// idle check.
+///
+/// Each keeps its own schedule across calls to `next`. A timer built fresh on
+/// every pass of the daemon loop restarts whenever anything else fires, and
+/// hook events and the retry clock fire more often than the idle check, so it
+/// would never come due.
+struct LoopTimers {
+    retention: tokio::time::Interval,
+    extractor_retry: tokio::time::Interval,
+    idle_check: tokio::time::Interval,
+}
+
+impl LoopTimers {
+    /// Cleanup and the retry look fire at once and then on their period; the
+    /// idle check first fires one full interval after startup.
+    fn new(check_interval: Duration) -> Self {
+        use tokio::time::{interval, interval_at, Instant, MissedTickBehavior};
+        let mut timers = Self {
+            retention: interval(RETENTION_INTERVAL),
+            extractor_retry: interval(EXTRACTOR_RETRY_CHECK),
+            idle_check: interval_at(Instant::now() + check_interval, check_interval),
+        };
+        for t in [&mut timers.retention, &mut timers.extractor_retry, &mut timers.idle_check] {
+            t.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        }
+        timers
+    }
+
+    /// Wait for whichever clock comes due next. Safe to drop mid-wait.
+    async fn next(&mut self) -> Tick {
+        tokio::select! {
+            _ = self.retention.tick() => Tick::Retention,
+            _ = self.extractor_retry.tick() => Tick::ExtractorRetry,
+            _ = self.idle_check.tick() => Tick::IdleCheck,
+        }
+    }
+}
 
 /// Trim every bounded store and the launchd log, off the async threads since
 /// the pass walks directories and shells out to `trash`. Never fails the daemon.
@@ -3275,6 +3314,40 @@ timeout = "10s"
         assert_eq!(votes(&store)[0]["intention_id"], "dw-0");
         let none = vote_on_surfaced_intentions(&store, Some("sess-A"), Some("cli"), "up", "auto-positive", &[]).unwrap();
         assert_eq!(none, 0, "no words, no relevance, no vote");
+    }
+
+    #[test]
+    fn a_wake_rule_that_restates_a_standing_rule_is_not_shown_at_session_start() {
+        let (_dir, store) = mk_store();
+        for (i, msg) in ["Read the file before claiming what it holds", "Put a word after a file path, never a period"]
+            .iter()
+            .enumerate()
+        {
+            let mut rule = broadcast_intention(&format!("dw-{i}"), msg, Priority::High, chrono::Duration::hours(-1));
+            rule.action.source = format!("dream-wake:assoc-{i}");
+            store.append_jsonl("intentions/registry.jsonl", &rule).unwrap();
+        }
+        crate::modules::dreaming::TEST_STANDING_RULES
+            .with(|r| *r.borrow_mut() = vec!["Read the file before claiming what it holds".to_string()]);
+        let (_, shown, _) = build_session_start_response_for(&store, None, Some("sess-A"), true);
+        assert_eq!(shown, vec!["dw-1".to_string()], "the restated rule is held back, the other is shown");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_idle_check_comes_due_while_the_retry_clock_keeps_firing() {
+        let check = Duration::from_secs(15 * 60);
+        let mut timers = LoopTimers::new(check);
+        let start = tokio::time::Instant::now();
+        let (mut idle_at, mut retries) = (vec![], 0);
+        while start.elapsed() < Duration::from_secs(31 * 60) {
+            match timers.next().await {
+                Tick::IdleCheck => idle_at.push(start.elapsed()),
+                Tick::ExtractorRetry => retries += 1,
+                Tick::Retention => {}
+            }
+        }
+        assert_eq!(idle_at, vec![check, check * 2], "one idle check per interval, none at startup");
+        assert!(retries >= 6, "the retry clock still fires every 5 minutes: {retries}");
     }
 
     /// Registers `n` wake rules with the given message and shows them to sess-A.

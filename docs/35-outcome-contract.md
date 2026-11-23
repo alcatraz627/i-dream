@@ -25,6 +25,7 @@ So the rule here is:
 |---|---|---|---|
 | `cycle-ran` | the newest dream cycle is under 36h old | journal timestamps | yes |
 | `extractors-ok` | no module failed in the newest daily run | extractor spend log | no |
+| `idle-cycle` | the daemon's own no-model cycle ran in the last 48h | daemon state | no |
 | `sws-patterns` | the last 3 cycles that read sessions found a pattern | journal | yes |
 | `rem-associations` | the last 3 cycles found an association | journal | yes |
 | `wake-insights` | the last 3 cycles promoted an insight | journal | yes |
@@ -43,6 +44,7 @@ So the rule here is:
 |---|---|---|
 | Journal | `subconscious/dreams/journal.jsonl`: timestamps, `patterns_extracted`, `associations_found`, `insights_promoted`, `assay.budget_ratio`, `assay.queue_oldest_hours` | the cycle rows |
 | Extractor spend log | `subconscious/logs/extractor-spend.jsonl`, field `failed` | `extractors-ok` |
+| Daemon state | `subconscious/state.json`, field `last_consolidation` | `idle-cycle` |
 | Transcripts | `[i-dream:<id>]` tags inside hook attachment records of every `.jsonl` under `~/.claude/projects`, sub-agent transcripts included | the delivery rows |
 | Reader state | `i-dream/reader/state.json`, field `pending_pages` | `reader-answered` |
 | Weekly runs and mistakes | `i-dream/reader/runs/<week>/run.json` and `~/.claude/atone/events.jsonl` | `effect` |
@@ -82,6 +84,7 @@ Hints are now delivered by the synchronous prompt hook, and `HINTS_DELIVERED` in
 ## Why these thresholds
 
 - **36h for `cycle-ran`.** Since 2026-10-06 the cycle runs daily at about 23:00 UTC. 36h leaves a few hours of slack for a late or usage-gated run.
+- **48h for `idle-cycle`.** The daemon runs its own cycle at least every 24h, with or without an idle machine. That cycle collects outcomes, decays pins, consolidates the outside domains and scans firings, and the nightly run does none of it. In November 2026 it stopped for 14 days while every other row passed.
 - **3 cycles for SWS, REM and Wake.** One quiet night is normal, and three in a row is not. Before 2026-10-06 the cycle ran several times a day, and almost every run found 8 to 13 associations.
 - **48h for the queue.** This is the ingest-queue lane's own drain cadence (`cadence_hours: 48` in src/modules/registry.rs).
 - **7 days for the reader.** The weekly run will not write a new page while the previous one is unanswered, so a page older than a week stalls the review.

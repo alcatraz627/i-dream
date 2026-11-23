@@ -2040,6 +2040,11 @@ Output ONLY a JSON array. No commentary."#;
     }
 }
 
+/// How long a queued item may wait for the usual three new sessions before it
+/// earns a cycle by itself. Half the queue's 48h limit, so one nightly run
+/// always falls between the two.
+const QUEUE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 impl<'a> Module for DreamingModule<'a> {
     fn should_run(&self) -> Result<bool> {
         if !self.config.modules.dreaming.enabled {
@@ -2077,6 +2082,17 @@ impl<'a> Module for DreamingModule<'a> {
                     return Ok(true);
                 }
             }
+        }
+
+        // The queue is read inside this cycle, so a quiet stretch must not
+        // leave a queued item waiting for sessions that are not coming.
+        let queued = crate::modules::registry::oldest_child_age(&self.store.path("dreams/ingest-queue"));
+        if queued.is_some_and(|age| age >= QUEUE_WAIT_LIMIT) {
+            info!(
+                "Dreaming: only {} new sessions (need {}), running for a queued item",
+                new_count, min_new
+            );
+            return Ok(true);
         }
 
         info!(
@@ -2360,8 +2376,26 @@ fn standing_rule_titles() -> Vec<String> {
 /// global CLAUDE.md and every rules file. A line is the unit a candidate rule
 /// is compared with, because a rule restated in new words still shares most of
 /// its topic words with the one line that says it.
+#[cfg(not(test))]
 pub(crate) fn standing_rule_lines() -> Vec<String> {
-    let Some(home) = dirs::home_dir() else { return vec![] };
+    dirs::home_dir().map(|home| standing_rule_lines_at(&home)).unwrap_or_default()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The standing rules a test wants in force. Empty unless the test sets it.
+    pub(crate) static TEST_STANDING_RULES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// In tests the standing rules are whatever the test set, never the rules of
+/// the machine the suite runs on, which change under it.
+#[cfg(test)]
+pub(crate) fn standing_rule_lines() -> Vec<String> {
+    TEST_STANDING_RULES.with(|r| r.borrow().clone())
+}
+
+/// The standing rule lines under one home folder.
+pub(crate) fn standing_rule_lines_at(home: &std::path::Path) -> Vec<String> {
     let mut texts = vec![std::fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap_or_default()];
     if let Ok(dir) = std::fs::read_dir(home.join(".claude/rules")) {
         let mut files: Vec<_> = dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect();
@@ -2403,6 +2437,18 @@ mod wake_rule_tests {
     }
 
     #[test]
+    fn standing_lines_come_from_the_given_home_and_nowhere_else() {
+        let home = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(home.path().join(".claude/rules")).unwrap();
+        std::fs::write(home.path().join(".claude/CLAUDE.md"), "Never chain shell commands with pipes\n").unwrap();
+        std::fs::write(home.path().join(".claude/rules/a.md"), "Grep the full project tree before claiming absence\nok\n").unwrap();
+        std::fs::write(home.path().join(".claude/rules/notes.txt"), "Only markdown rule files are read here\n").unwrap();
+        let lines = standing_rule_lines_at(home.path());
+        assert_eq!(lines.len(), 2, "one line per file, short lines and non-markdown dropped: {lines:?}");
+        assert!(restates_standing_rule("Grep the full project tree before claiming a module is absent", &lines));
+    }
+
+    #[test]
     fn trigger_keywords_skip_the_rules_own_imperatives() {
         let k = wake_keywords("Always execute the migration dry-run before claiming it works");
         assert!(!k.iter().any(|w| w.starts_with("alway") || w == "before"), "{k:?}");
@@ -2427,6 +2473,27 @@ mod wake_rule_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quiet_day_still_runs_for_an_item_queued_over_a_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("subconscious")).unwrap();
+        store.init_dirs().unwrap();
+        let mut config = Config::default();
+        config.ingestion.projects_dir = dir.path().join("empty-projects");
+        let module = DreamingModule::new(&config, &store);
+        assert!(!module.should_run().unwrap(), "no sessions and nothing queued");
+
+        let queue = store.path("dreams/ingest-queue");
+        std::fs::create_dir_all(&queue).unwrap();
+        let stamp = |age: chrono::Duration| (Utc::now() - age).format("%Y-%m-%dT%H%M%SZ").to_string();
+        let fresh = queue.join(format!("{}-new.json", stamp(chrono::Duration::hours(2))));
+        std::fs::write(&fresh, "{}").unwrap();
+        assert!(!module.should_run().unwrap(), "a fresh item waits for the usual sessions");
+
+        std::fs::write(queue.join(format!("{}-old.json", stamp(chrono::Duration::hours(25)))), "{}").unwrap();
+        assert!(module.should_run().unwrap(), "an item queued over a day earns a cycle");
+    }
 
     #[test]
     fn dream_entry_summary_line_reads_like_a_receipt() {
