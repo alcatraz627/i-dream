@@ -34,7 +34,10 @@ So the rule here is:
 | `nudge-delivery` | a live nudge reached a session in the last 7 days | transcripts | no |
 | `hint-delivery` | a live hint reached a session in the last 7 days | transcripts | no |
 | `reader-answered` | no reader page has waited over 7 days | reader state | no |
-| `effect` | at least half the judged fixes made their mistake rarer | weekly runs and mistakes | no |
+| `effect` | at least half the built fixes saw their mistake recorded less | weekly runs, mistakes and proposals | no |
+| `fixes-built` | no accepted fix has waited over 30 days to be built | weekly runs and proposals | no |
+| `gate-replay` | each gate blocks the corrected replies of its kind | the gate replay summary | no |
+| `class-count` | corrections were counted by kind in the last 35 days | the monthly count | no |
 
 `verify` also reports three supporting rows. `delivery-agrees` checks that the firing ledger and the transcripts agree on what was delivered. `firing-scan` checks that the firing ledger is judging what was shown, and `metacog-calls` checks that metacog never sent an empty call.
 
@@ -56,9 +59,18 @@ A reader page is aged from the Monday of the week its slug names. `hint-delivery
 A fix counts as working when its mistake was recorded less often after the owner accepted it.
 
 1. Each accepted item on a weekly page is one fix. Declined and noted items are not fixes.
-2. Its mistake is recorded some number of times in the 14 days before acceptance, and again in the 14 days after.
-3. A fix is judged only once it is 14 days old, and only if its mistake was recorded at least twice before. One recording is usually the one that put it on the page.
-4. The row passes when at least half the judged fixes show fewer recordings after.
+2. A fix counts from the day it was built: the day its proposal was marked done, or the acceptance itself for a hook armed on the spot. A fix whose proposal is still open is listed as not built and is never judged.
+3. Its mistake is recorded some number of times in the 14 days before the build, and again in the 14 days after.
+4. A fix is judged only once it has been built for 14 days, and only if its mistake was recorded at least twice before. One recording is usually the one that put it on the page.
+5. The row passes when at least half the judged fixes show fewer recordings after.
+
+This row has no comparison group. A mistake reaches the page because it just spiked, and a spike falls back without help, so a drop here is weak evidence. The `class-count` row exists because a count by kind, taken monthly, is the measure that can show a real change.
+
+### The three rows about getting a gate in the way
+
+- **`fixes-built`** fails when an accepted fix has sat unbuilt for over 30 days. A rejected or replaced proposal is not owed.
+- **`gate-replay`** reads `i-dream/gate-replay/summary.json`, written by `scripts/gate-replay/replay_cases.py`. That script runs each real Stop gate over the replies that drew a correction. The row fails when a gate blocked fewer of its kind than there were, and when the replay is over 35 days old.
+- **`class-count`** reads `i-dream/class-count/latest.json`, written by `scripts/gate-replay/class_count.py` from cases two readers both judged real.
 
 The fixes come from the `landed` rows of each run. The counts come from the atone log, matched by the mistake ids in the fix's cluster. `status --json` carries the same numbers as `reader.fix_effects`.
 

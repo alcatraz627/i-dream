@@ -1,10 +1,16 @@
-//! Did the fixes the owner accepted make their mistakes rarer?
+//! Did the fixes the owner accepted, and that were then built, make their
+//! mistakes rarer?
 //!
 //! For each problem the owner accepted on a weekly page, this counts how often
-//! its mistake was recorded in the fortnight before the acceptance and in the
-//! fortnight after. A fix that worked shows fewer recordings after. The after
-//! count stays empty until its fortnight has passed, so a fresh fix never reads
-//! as a failure.
+//! its mistake was recorded in the fortnight before the fix was built and in
+//! the fortnight after. Accepting a fix files a proposal, and a proposal that
+//! is still open has changed nothing, so an unbuilt fix is listed and never
+//! judged. The after count stays empty until its fortnight has passed, so a
+//! fresh fix never reads as a failure.
+//!
+//! This is a before-and-after count with no comparison group. A mistake that
+//! reaches the page has usually just spiked, and spikes fall back without
+//! help, so a drop here is weak evidence.
 
 use super::WeeklyRun;
 use chrono::{DateTime, Duration, Utc};
@@ -28,9 +34,31 @@ pub struct FixEffect {
     pub slugs: Vec<String>,
     /// When the owner accepted it.
     pub accepted: DateTime<Utc>,
+    /// When the fix was built: the day its proposal was marked done, or the
+    /// acceptance itself for a hook armed on the spot. `None` while unbuilt.
+    pub built: Option<DateTime<Utc>>,
+    /// Recordings in the window before it was built (before the acceptance,
+    /// for an unbuilt fix).
     pub before: usize,
-    /// `None` until a full window has passed since `accepted`.
+    /// `None` until the fix is built and a full window has passed since.
     pub after: Option<usize>,
+}
+
+/// When each done proposal was marked done, by proposal id. A later row for
+/// the same id wins, since the file is rewritten as proposals change state.
+fn built_dates(proposals: &str) -> HashMap<String, DateTime<Utc>> {
+    let mut out = HashMap::new();
+    for v in proposals.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
+        let Some(id) = v.get("id").and_then(|x| x.as_str()) else { continue };
+        let when = ["decided_ts", "ts"]
+            .iter()
+            .find_map(|k| v.get(*k).and_then(|x| x.as_str()).and_then(|t| t.parse::<DateTime<Utc>>().ok()));
+        match (v.get("status").and_then(|s| s.as_str()), when) {
+            (Some("done"), Some(t)) => out.insert(id.to_string(), t),
+            _ => out.remove(id),
+        };
+    }
+    out
 }
 
 impl FixEffect {
@@ -43,13 +71,15 @@ impl FixEffect {
     /// beforehand. A single recording before is usually the one that put the
     /// problem on the page, so its absence afterwards says nothing.
     pub fn judgeable(&self) -> bool {
-        self.after.is_some() && self.before >= MIN_BEFORE
+        self.built.is_some() && self.after.is_some() && self.before >= MIN_BEFORE
     }
 }
 
 /// Every accepted fix across `runs`, oldest acceptance first. A problem
 /// accepted again in a later week counts once, from its first acceptance.
-pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, now: DateTime<Utc>) -> Vec<FixEffect> {
+/// `proposals` is the body of the proposals file, which says what was built.
+pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, proposals: &str, now: DateTime<Utc>) -> Vec<FixEffect> {
+    let built_of = built_dates(proposals);
     let mut slug_of: HashMap<String, String> = HashMap::new();
     let mut recorded: Vec<(String, DateTime<Utc>)> = vec![];
     for v in atone_log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
@@ -92,13 +122,18 @@ pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, now: DateTime<Utc>) -> V
         let count = |from: DateTime<Utc>, to: DateTime<Utc>| {
             recorded.iter().filter(|(s, ts)| slugs.contains(s) && *ts >= from && *ts < to).count()
         };
-        let at = landed.ts;
+        let built = match landed.outcome.as_str() {
+            "armed" => Some(landed.ts),
+            _ => landed.detail.as_ref().and_then(|id| built_of.get(id)).copied(),
+        };
+        let at = built.unwrap_or(landed.ts);
         out.push(FixEffect {
             title: landed.title.clone(),
             before: count(at - window, at),
-            after: (now >= at + window).then(|| count(at, at + window)),
+            after: built.filter(|b| now >= *b + window).map(|b| count(b, b + window)),
             slugs,
-            accepted: at,
+            accepted: landed.ts,
+            built,
         });
     }
     out
@@ -130,11 +165,51 @@ mod tests {
             cluster: cluster.into(),
             title: "Prose without a voice pass".into(),
             outcome: outcome.into(),
-            detail: None,
+            detail: Some(format!("p-{cluster}")),
             ts: at.parse().unwrap(),
             proposal_status: None,
         });
         run
+    }
+
+    /// A proposals-file row for the fix filed from `cluster`.
+    fn proposal(cluster: &str, status: &str, decided: &str) -> String {
+        format!(r#"{{"id":"p-{cluster}","ts":"2026-10-01T00:00:00Z","status":"{status}","decided_ts":"{decided}"}}"#)
+    }
+
+    #[test]
+    fn an_accepted_fix_that_was_never_built_is_not_judged() {
+        let log = [
+            event("a", "ai-smell", "2026-10-10T00:00:00Z"),
+            event("b", "ai-smell", "2026-10-15T00:00:00Z"),
+        ]
+        .join("\n");
+        let runs = [run_with("c-1", &["atone:a"], "filed", "2026-10-21T00:00:00Z")];
+        let now: DateTime<Utc> = "2026-11-20T00:00:00Z".parse().unwrap();
+        let open = proposal("c-1", "open", "2026-10-22T00:00:00Z");
+        let fx = fix_effects(&runs, &log, &open, now);
+        assert_eq!((fx[0].built, fx[0].after), (None, None), "a proposal still open built nothing");
+        assert!(!fx[0].judgeable(), "two recordings before, and still not judged");
+        let rejected = proposal("c-1", "rejected", "2026-10-22T00:00:00Z");
+        assert!(!fix_effects(&runs, &log, &rejected, now)[0].judgeable(), "a rejected proposal built nothing either");
+        let done = proposal("c-1", "done", "2026-10-22T00:00:00Z");
+        assert!(fix_effects(&runs, &log, &done, now)[0].judgeable(), "the same fix is judged once it is built");
+    }
+
+    #[test]
+    fn the_windows_sit_either_side_of_the_build_not_the_acceptance() {
+        let log = [
+            event("a", "ai-smell", "2026-10-10T00:00:00Z"),
+            event("b", "ai-smell", "2026-10-25T00:00:00Z"),
+            event("c", "ai-smell", "2026-10-28T00:00:00Z"),
+            event("d", "ai-smell", "2026-11-05T00:00:00Z"),
+        ]
+        .join("\n");
+        let runs = [run_with("c-1", &["atone:a"], "filed", "2026-10-21T00:00:00Z")];
+        let built = proposal("c-1", "done", "2026-11-01T00:00:00Z");
+        let fx = fix_effects(&runs, &log, &built, "2026-11-20T00:00:00Z".parse().unwrap());
+        assert_eq!(fx[0].built, Some("2026-11-01T00:00:00Z".parse().unwrap()));
+        assert_eq!((fx[0].before, fx[0].after), (2, Some(1)), "b and c fall before the build, d after");
     }
 
     #[test]
@@ -149,7 +224,7 @@ mod tests {
         .join("\n");
         let runs = [run_with("c-1", &["atone:a", "proposals:p"], "filed", "2026-10-21T00:00:00Z")];
         let now: DateTime<Utc> = "2026-11-10T00:00:00Z".parse().unwrap();
-        let fx = fix_effects(&runs, &log, now);
+        let fx = fix_effects(&runs, &log, &proposal("c-1", "done", "2026-10-21T00:00:00Z"), now);
         assert_eq!(fx.len(), 1);
         assert_eq!(fx[0].slugs, vec!["ai-smell".to_string()]);
         assert_eq!((fx[0].before, fx[0].after), (2, Some(1)));
@@ -160,7 +235,8 @@ mod tests {
     fn a_fix_younger_than_the_window_has_no_after_count() {
         let log = event("a", "ai-smell", "2026-11-01T00:00:00Z");
         let runs = [run_with("c-1", &["atone:a"], "armed", "2026-11-05T00:00:00Z")];
-        let fx = fix_effects(&runs, &log, "2026-11-10T00:00:00Z".parse().unwrap());
+        let fx = fix_effects(&runs, &log, "", "2026-11-10T00:00:00Z".parse().unwrap());
+        assert_eq!(fx[0].built, Some("2026-11-05T00:00:00Z".parse().unwrap()), "an armed hook is built on the spot");
         assert_eq!(fx[0].after, None);
         assert_eq!(fx[0].moved(), None);
     }
@@ -172,7 +248,7 @@ mod tests {
             run_with("c-1", &["atone:a"], "declined", "2026-10-21T00:00:00Z"),
             run_with("c-2", &["atone:a"], "noted", "2026-10-21T00:00:00Z"),
         ];
-        assert!(fix_effects(&runs, &log, "2026-11-10T00:00:00Z".parse().unwrap()).is_empty());
+        assert!(fix_effects(&runs, &log, "", "2026-11-10T00:00:00Z".parse().unwrap()).is_empty());
     }
 
     #[test]
@@ -182,7 +258,7 @@ mod tests {
             run_with("c-2", &["atone:a"], "already-filed", "2026-10-28T00:00:00Z"),
             run_with("c-1", &["atone:a"], "filed", "2026-10-21T00:00:00Z"),
         ];
-        let fx = fix_effects(&runs, &log, "2026-11-20T00:00:00Z".parse().unwrap());
+        let fx = fix_effects(&runs, &log, "", "2026-11-20T00:00:00Z".parse().unwrap());
         assert_eq!(fx.len(), 1);
         assert_eq!(fx[0].accepted, "2026-10-21T00:00:00Z".parse::<DateTime<Utc>>().unwrap());
     }
@@ -196,7 +272,7 @@ mod tests {
         ]
         .join("\n");
         let runs = [run_with("c-1", &["atone:a"], "filed", "2026-10-21T00:00:00Z")];
-        let fx = fix_effects(&runs, &log, "2026-11-10T00:00:00Z".parse().unwrap());
+        let fx = fix_effects(&runs, &log, &proposal("c-1", "done", "2026-10-21T00:00:00Z"), "2026-11-10T00:00:00Z".parse().unwrap());
         assert_eq!(fx[0].moved(), Some(false));
         assert!(!fx[0].judgeable(), "one recording before is not a repeat");
     }

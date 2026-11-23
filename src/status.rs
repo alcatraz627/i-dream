@@ -160,7 +160,14 @@ fn gather_reader() -> ReaderSummary {
         latest_items: runs.first().map(|r| r.items.len()).unwrap_or(0),
         latest_week: runs.first().map(|r| r.week.clone()),
         landed,
-        fix_effects: crate::reader::effect::fix_effects(&runs, &atone_log, chrono::Utc::now()),
+        fix_effects: crate::reader::effect::fix_effects(
+            &runs,
+            &atone_log,
+            &dirs::home_dir()
+                .and_then(|h| std::fs::read_to_string(h.join(".claude/proposals.jsonl")).ok())
+                .unwrap_or_default(),
+            chrono::Utc::now(),
+        ),
         weekly_held_since: state.weekly_pending_since,
         weekly_overdue: state
             .last_weekly

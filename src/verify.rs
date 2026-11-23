@@ -424,11 +424,13 @@ fn page_week_start(slug: &str) -> Option<DateTime<Utc>> {
 pub fn effect_check(effects: &[crate::reader::effect::FixEffect], now: DateTime<Utc>) -> Check {
     use crate::reader::effect::{MIN_BEFORE, WINDOW_DAYS};
     let judged: Vec<_> = effects.iter().filter(|f| f.judgeable()).collect();
+    let unbuilt = effects.iter().filter(|f| f.built.is_none()).count();
     if judged.is_empty() {
         let next = effects
             .iter()
             .filter(|f| f.after.is_none())
-            .map(|f| f.accepted + Duration::days(WINDOW_DAYS))
+            .filter_map(|f| f.built)
+            .map(|built| built + Duration::days(WINDOW_DAYS))
             .min()
             .filter(|t| *t > now);
         let when = next.map_or_else(String::new, |t| format!("; the first can be judged on {}", t.format("%F")));
@@ -436,7 +438,7 @@ pub fn effect_check(effects: &[crate::reader::effect::FixEffect], now: DateTime<
             "effect",
             Verdict::Unknown,
             format!(
-                "not measured: {} accepted fix(es), none both {WINDOW_DAYS} days old and recorded {MIN_BEFORE}+ times before{when}",
+                "not measured: {} accepted fix(es), {unbuilt} not built, none both built {WINDOW_DAYS} days ago and recorded {MIN_BEFORE}+ times before{when}",
                 effects.len()
             ),
         );
@@ -449,13 +451,99 @@ pub fn effect_check(effects: &[crate::reader::effect::FixEffect], now: DateTime<
         .collect();
     let verdict = if moved * 2 >= judged.len() { Verdict::Pass } else { Verdict::Fail };
     let mut msg = format!(
-        "{moved} of {} accepted fix(es) made their mistake rarer over {WINDOW_DAYS} days",
+        "{moved} of {} built fix(es) saw their mistake recorded less over {WINDOW_DAYS} days ({unbuilt} accepted and not built; no comparison group, so a drop is weak evidence)",
         judged.len()
     );
     if !stuck.is_empty() {
         msg.push_str(&format!("; did not: {}", stuck.join(", ")));
     }
     Check::new("effect", verdict, msg)
+}
+
+/// The acceptance date of every accepted fix whose proposal is still open,
+/// once per proposal. A rejected or replaced proposal is not owed.
+fn open_accepted(runs: &[crate::reader::WeeklyRun], proposals: &str) -> Vec<DateTime<Utc>> {
+    let mut status: std::collections::HashMap<String, String> = Default::default();
+    for v in proposals.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
+        if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
+            status.insert(id.to_string(), v.get("status").and_then(|s| s.as_str()).unwrap_or("open").to_string());
+        }
+    }
+    let mut first: std::collections::BTreeMap<&str, DateTime<Utc>> = Default::default();
+    for l in runs.iter().flat_map(|r| r.landed.iter()) {
+        let (true, Some(id)) = (matches!(l.outcome.as_str(), "filed" | "already-filed"), l.detail.as_deref()) else { continue };
+        if status.get(id).map(String::as_str) == Some("open") {
+            let e = first.entry(id).or_insert(l.ts);
+            *e = (*e).min(l.ts);
+        }
+    }
+    first.into_values().collect()
+}
+
+/// How long an accepted fix may wait to be built before the row fails.
+const UNBUILT_LIMIT_DAYS: i64 = 30;
+/// How old the gate replay and the monthly count may be.
+const REPLAY_LIMIT_DAYS: i64 = 35;
+
+/// Are the fixes the owner accepted getting built? Accepting a fix files a
+/// proposal, and a proposal left open changes nothing. `open_since` holds the
+/// acceptance date of each accepted fix whose proposal is still open.
+pub fn fixes_built_check(open_since: &[DateTime<Utc>], now: DateTime<Utc>) -> Check {
+    let Some(oldest) = open_since.iter().min() else {
+        return Check::new("fixes-built", Verdict::Pass, "no accepted fix is waiting to be built");
+    };
+    let days = (now - *oldest).num_days();
+    let late = open_since.iter().filter(|t| (now - **t).num_days() > UNBUILT_LIMIT_DAYS).count();
+    Check::new(
+        "fixes-built",
+        if late == 0 { Verdict::Pass } else { Verdict::Fail },
+        format!(
+            "{late} of {} accepted fix(es) unbuilt past {UNBUILT_LIMIT_DAYS} days; the oldest has waited {days} days",
+            open_since.len()
+        ),
+    )
+}
+
+/// Do the gates catch the replies the owner corrected? Read from the summary
+/// the gate replay writes: per kind of mistake, how many corrected replies its
+/// gate blocked. A replay that is missing or judged nothing is unknown.
+pub fn gate_replay_check(summary: Option<&serde_json::Value>, now: DateTime<Utc>) -> Check {
+    let parsed = summary.and_then(|s| {
+        let ts = s.get("ts")?.as_str()?.parse::<DateTime<Utc>>().ok()?;
+        let rows: Vec<(String, u64, u64)> = s
+            .get("classes")?
+            .as_array()?
+            .iter()
+            .filter_map(|c| Some((c.get("class")?.as_str()?.to_string(), c.get("caught")?.as_u64()?, c.get("cases")?.as_u64()?)))
+            .collect();
+        Some((ts, rows))
+    });
+    let Some((ts, rows)) = parsed.filter(|(_, rows)| !rows.is_empty()) else {
+        return Check::new("gate-replay", Verdict::Unknown, "no gate replay with judged cases on file");
+    };
+    let age = (now - ts).num_days();
+    let missed: Vec<String> = rows.iter().filter(|(_, caught, cases)| caught < cases).map(|(c, caught, cases)| format!("{c} {caught} of {cases}")).collect();
+    if age > REPLAY_LIMIT_DAYS {
+        return Check::new("gate-replay", Verdict::Fail, format!("the last gate replay is {age} days old (limit {REPLAY_LIMIT_DAYS})"));
+    }
+    if missed.is_empty() {
+        return Check::new("gate-replay", Verdict::Pass, format!("every gate caught its corrected replies ({} kind(s), replay {age}d old)", rows.len()));
+    }
+    Check::new("gate-replay", Verdict::Fail, format!("gates missed corrected replies: {}", missed.join(", ")))
+}
+
+/// Is there a recent count of the owner's corrections by kind? It is the only
+/// measure with enough numbers to show a kind of mistake getting rarer.
+pub fn class_count_check(latest: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Check {
+    let Some(ts) = latest else {
+        return Check::new("class-count", Verdict::Unknown, "no count of corrections by kind on file");
+    };
+    let age = (now - ts).num_days();
+    Check::new(
+        "class-count",
+        if age <= REPLAY_LIMIT_DAYS { Verdict::Pass } else { Verdict::Fail },
+        format!("corrections by kind last counted {age} days ago (limit {REPLAY_LIMIT_DAYS})"),
+    )
 }
 
 /// Scan session transcripts modified within the window for `[i-dream:<id>]`
@@ -635,8 +723,18 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
     let audit_refs: Vec<(&str, u64)> = audits.iter().map(|(t, n)| (t.as_str(), *n)).collect();
     checks.push(metacog_calls_check(&audit_refs, now));
     let atone_log = std::fs::read_to_string(home.join(".claude/atone/events.jsonl")).unwrap_or_default();
-    let effects = crate::reader::effect::fix_effects(&crate::reader::all_runs(), &atone_log, now);
+    let proposals = std::fs::read_to_string(home.join(".claude/proposals.jsonl")).unwrap_or_default();
+    let runs = crate::reader::all_runs();
+    let effects = crate::reader::effect::fix_effects(&runs, &atone_log, &proposals, now);
     checks.push(effect_check(&effects, now));
+    checks.push(fixes_built_check(&open_accepted(&runs, &proposals), now));
+    let read_json = |rel: &str| {
+        std::fs::read_to_string(home.join(rel)).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    };
+    checks.push(gate_replay_check(read_json(".claude/i-dream/gate-replay/summary.json").as_ref(), now));
+    let counted = read_json(".claude/i-dream/class-count/latest.json")
+        .and_then(|v| v.get("ts")?.as_str()?.parse::<DateTime<Utc>>().ok());
+    checks.push(class_count_check(counted, now));
     Ok(Report { as_of: now, checks })
 }
 
@@ -698,9 +796,45 @@ mod tests {
             title: title.into(),
             slugs: vec!["s".into()],
             accepted: "2026-10-21T00:00:00Z".parse().unwrap(),
+            built: Some("2026-10-21T00:00:00Z".parse().unwrap()),
             before,
             after,
         }
+    }
+
+    #[test]
+    fn an_accepted_fix_left_unbuilt_a_month_fails() {
+        let now: DateTime<Utc> = "2026-11-23T00:00:00Z".parse().unwrap();
+        assert_eq!(fixes_built_check(&[], now).verdict, Verdict::Pass);
+        assert_eq!(fixes_built_check(&[now - Duration::days(29)], now).verdict, Verdict::Pass);
+        let c = fixes_built_check(&[now - Duration::days(10), now - Duration::days(47)], now);
+        assert_eq!(c.verdict, Verdict::Fail);
+        assert!(c.detail.contains("1 of 2") && c.detail.contains("47 days"), "{}", c.detail);
+    }
+
+    #[test]
+    fn a_gate_that_misses_a_corrected_reply_of_its_kind_fails() {
+        let now: DateTime<Utc> = "2026-11-23T00:00:00Z".parse().unwrap();
+        let summary = |caught: u64, ts: &str| {
+            serde_json::json!({"ts": ts, "classes": [
+                {"class": "halted-or-waited", "gate": "named-next-work-stop.sh", "cases": 3, "caught": caught}]})
+        };
+        assert_eq!(gate_replay_check(None, now).verdict, Verdict::Unknown, "no replay is not a pass");
+        assert_eq!(gate_replay_check(Some(&summary(3, "2026-11-20T00:00:00Z")), now).verdict, Verdict::Pass);
+        let miss = gate_replay_check(Some(&summary(1, "2026-11-20T00:00:00Z")), now);
+        assert_eq!(miss.verdict, Verdict::Fail);
+        assert!(miss.detail.contains("1 of 3"), "{}", miss.detail);
+        assert_eq!(gate_replay_check(Some(&summary(3, "2026-09-01T00:00:00Z")), now).verdict, Verdict::Fail, "a stale replay fails");
+        let empty = serde_json::json!({"ts": "2026-11-20T00:00:00Z", "classes": []});
+        assert_eq!(gate_replay_check(Some(&empty), now).verdict, Verdict::Unknown, "a replay that judged nothing is not a pass");
+    }
+
+    #[test]
+    fn the_monthly_count_must_exist_and_be_recent() {
+        let now: DateTime<Utc> = "2026-11-23T00:00:00Z".parse().unwrap();
+        assert_eq!(class_count_check(None, now).verdict, Verdict::Unknown);
+        assert_eq!(class_count_check(Some(now - Duration::days(20)), now).verdict, Verdict::Pass);
+        assert_eq!(class_count_check(Some(now - Duration::days(36)), now).verdict, Verdict::Fail);
     }
 
     #[test]
