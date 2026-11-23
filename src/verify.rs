@@ -732,7 +732,9 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
         std::fs::read_to_string(home.join(rel)).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
     };
     checks.push(gate_replay_check(read_json(".claude/i-dream/gate-replay/summary.json").as_ref(), now));
+    // A count that found nothing to count is not a count.
     let counted = read_json(".claude/i-dream/class-count/latest.json")
+        .filter(|v| v.get("cases_both_readers").and_then(|n| n.as_u64()).unwrap_or(0) > 0)
         .and_then(|v| v.get("ts")?.as_str()?.parse::<DateTime<Utc>>().ok());
     checks.push(class_count_check(counted, now));
     Ok(Report { as_of: now, checks })

@@ -50,9 +50,15 @@ fn built_dates(proposals: &str) -> HashMap<String, DateTime<Utc>> {
     let mut out = HashMap::new();
     for v in proposals.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
         let Some(id) = v.get("id").and_then(|x| x.as_str()) else { continue };
-        let when = ["decided_ts", "ts"]
-            .iter()
-            .find_map(|k| v.get(*k).and_then(|x| x.as_str()).and_then(|t| t.parse::<DateTime<Utc>>().ok()));
+        // Older done rows carry no decision time. Their last update is the
+        // closest record of when the work finished; the filing day is a last
+        // resort and reads early.
+        let stamp = |x: &serde_json::Value| x.as_str().and_then(|t| t.parse::<DateTime<Utc>>().ok());
+        let when = v
+            .get("decided_ts")
+            .and_then(stamp)
+            .or_else(|| v.get("updates")?.as_array()?.iter().filter_map(|u| stamp(u.get("ts")?)).max())
+            .or_else(|| v.get("ts").and_then(stamp));
         match (v.get("status").and_then(|s| s.as_str()), when) {
             (Some("done"), Some(t)) => out.insert(id.to_string(), t),
             _ => out.remove(id),
@@ -101,7 +107,13 @@ pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, proposals: &str, now: Da
         .flat_map(|r| r.landed.iter().map(move |l| (l, r)))
         .filter(|(l, _)| ACCEPTED.contains(&l.outcome.as_str()))
         .collect();
-    landings.sort_by_key(|(l, _)| l.ts);
+    let built_at = |l: &super::land::Landed| match l.outcome.as_str() {
+        "armed" => Some(l.ts),
+        _ => l.detail.as_ref().and_then(|id| built_of.get(id)).copied(),
+    };
+    // A problem accepted twice counts once. The acceptance that was built
+    // comes first, so an earlier one left unbuilt cannot hide it.
+    landings.sort_by_key(|(l, _)| (built_at(l).is_none(), l.ts));
 
     let mut out = vec![];
     for (landed, run) in landings {
@@ -122,10 +134,7 @@ pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, proposals: &str, now: Da
         let count = |from: DateTime<Utc>, to: DateTime<Utc>| {
             recorded.iter().filter(|(s, ts)| slugs.contains(s) && *ts >= from && *ts < to).count()
         };
-        let built = match landed.outcome.as_str() {
-            "armed" => Some(landed.ts),
-            _ => landed.detail.as_ref().and_then(|id| built_of.get(id)).copied(),
-        };
+        let built = built_at(landed);
         let at = built.unwrap_or(landed.ts);
         out.push(FixEffect {
             title: landed.title.clone(),
@@ -194,6 +203,32 @@ mod tests {
         assert!(!fix_effects(&runs, &log, &rejected, now)[0].judgeable(), "a rejected proposal built nothing either");
         let done = proposal("c-1", "done", "2026-10-22T00:00:00Z");
         assert!(fix_effects(&runs, &log, &done, now)[0].judgeable(), "the same fix is judged once it is built");
+    }
+
+    #[test]
+    fn a_later_acceptance_that_was_built_is_judged_over_an_earlier_one_that_was_not() {
+        let log = [
+            event("a", "ai-smell", "2026-10-24T00:00:00Z"),
+            event("b", "ai-smell", "2026-10-26T00:00:00Z"),
+        ]
+        .join("\n");
+        let runs = [
+            run_with("c-1", &["atone:a"], "filed", "2026-10-21T00:00:00Z"),
+            run_with("c-2", &["atone:a"], "filed", "2026-10-28T00:00:00Z"),
+        ];
+        let props = [proposal("c-1", "open", "2026-10-21T00:00:00Z"), proposal("c-2", "done", "2026-10-29T00:00:00Z")].join("\n");
+        let fx = fix_effects(&runs, &log, &props, "2026-11-20T00:00:00Z".parse().unwrap());
+        assert_eq!(fx.len(), 1, "one problem, counted once");
+        assert_eq!(fx[0].built, Some("2026-10-29T00:00:00Z".parse().unwrap()), "the built acceptance is the one judged");
+        assert!(fx[0].judgeable());
+    }
+
+    #[test]
+    fn a_done_proposal_with_no_decision_time_is_dated_by_its_last_update() {
+        let row = r#"{"id":"p-c-1","ts":"2026-10-01T00:00:00Z","status":"done","updates":[{"ts":"2026-10-05T00:00:00Z"},{"ts":"2026-10-30T00:00:00Z"}]}"#;
+        assert_eq!(built_dates(row).get("p-c-1"), Some(&"2026-10-30T00:00:00Z".parse().unwrap()));
+        let bare = r#"{"id":"p-c-1","ts":"2026-10-01T00:00:00Z","status":"done"}"#;
+        assert_eq!(built_dates(bare).get("p-c-1"), Some(&"2026-10-01T00:00:00Z".parse().unwrap()), "the filing day is the last resort");
     }
 
     #[test]
