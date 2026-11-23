@@ -331,10 +331,7 @@ pub fn page_config(
         .iter()
         .enumerate()
         .map(|(i, n)| {
-            let fix = match (n.fix.trim(), &n.proposal) {
-                ("", Some(p)) => p.change.trim(),
-                (f, _) => f,
-            };
+            let fix = shown_fix(n);
             json!({
                 "id": (i + 1).to_string(),
                 "title": n.title,
@@ -646,15 +643,25 @@ pub fn apply(
     Ok(out)
 }
 
+/// The fix as the page showed it to the owner. The source check can correct
+/// the plain-words fix after the proposal was drafted, so the two can differ,
+/// and the owner agreed to the one they read.
+pub fn shown_fix(n: &Named) -> &str {
+    match (n.fix.trim(), &n.proposal) {
+        ("", Some(p)) => p.change.trim(),
+        (f, _) => f,
+    }
+}
+
 /// File one accepted item through the gcc backlog script. Returns the new id.
 pub fn file_with_propose(n: &Named, week: &str) -> Result<String> {
     let p = n.proposal.as_ref().context("no proposal to file")?;
     let script = crate::config::expand_tilde(Path::new("~/.claude/scripts/propose.sh"));
     let body = format!(
         "{}\n\nTarget: {}\nChange: {}\n\nFound by the i-dream reader ({week}, cluster {}). Evidence: {}",
-        n.why,
+        if n.why_repeats.trim().is_empty() { n.why.as_str() } else { n.why_repeats.as_str() },
         p.target,
-        p.change,
+        shown_fix(n),
         n.cluster,
         n.evidence_ids.join(", ")
     );
@@ -788,6 +795,21 @@ mod tests {
         let stamp = cfg["origin"]["created"].as_str().unwrap();
         let parsed = DateTime::parse_from_rfc3339(stamp).unwrap_or_else(|e| panic!("created is {stamp:?}: {e}"));
         assert_eq!(parsed.with_timezone(&Utc), made, "{stamp}");
+    }
+
+    #[test]
+    fn the_fix_filed_is_the_fix_the_owner_read() {
+        // The source check corrected the plain-words fix; the drafted proposal
+        // still holds the first account.
+        let mut n = named("c-1", "repeat", "doc-voice-gate.py");
+        n.fix = "Extend the check to top-level project docs.".into();
+        n.proposal.as_mut().unwrap().change = "Raise the exit code to blocking.".into();
+        assert_eq!(shown_fix(&n), "Extend the check to top-level project docs.");
+        let cfg = page_config("2026w48", std::slice::from_ref(&n), &[], Utc::now(), "http://x/page.html");
+        assert_eq!(cfg["sections"][0]["read"], format!("Proposed fix: {}", shown_fix(&n)));
+        // With no plain-words fix, the drafted change is what the page shows.
+        n.fix.clear();
+        assert_eq!(shown_fix(&n), "Raise the exit code to blocking.");
     }
 
     #[test]
