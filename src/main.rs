@@ -559,7 +559,7 @@ async fn main() -> Result<()> {
                     println!("✓ {}", reader::republish(&week)?);
                 }
                 Some(cli::ReaderAction::Apply { agree_all }) => {
-                    let applied = reader::apply_answers_with(&store, chrono::Utc::now(), agree_all)?;
+                    let applied = reader::apply_answers_with(chrono::Utc::now(), agree_all)?;
                     if applied.is_empty() {
                         println!("no answered reader page");
                     }

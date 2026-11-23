@@ -8,15 +8,18 @@
 //! new candidates and only gates what already exists. It spends less while
 //! yield is low, rather than more.
 //!
-//! Two writers feed the outcome ledger (`dreams/review-outcomes.jsonl`): the
-//! interactive `i-dream audit run`, and the manual weekly review via its
-//! seeded prompt. This module is the single writer of
-//! `dreams/yield-state.json`, recomputed from the ledger on every WAKE, so
-//! recovery (a review at or above the floor) clears maintenance with no
-//! separate exit path to get wrong.
+//! A weekly review is judged on what was built, not on what was filed. Its
+//! outcome is worked out from the review's own record and the backlog each
+//! time, and only once the review is `JUDGE_AFTER_DAYS` old, so a fresh
+//! review whose fixes nobody has had time to build never reads as a failure.
+//! Older reviews, from the retired audit and manual flows, are read as they
+//! were written to the outcome ledger (`dreams/review-outcomes.jsonl`).
+//!
+//! This module is the single writer of `dreams/yield-state.json`, recomputed
+//! on every WAKE, so recovery (a review at or above the floor) clears
+//! maintenance with no separate exit path to get wrong.
 
 use crate::store::Store;
-use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +32,13 @@ pub const CONSECUTIVE_LOW: usize = 2;
 /// provenance (atone-specific bypass) is deferred: associations do not carry
 /// their source domain yet.
 pub const MAINTENANCE_BYPASS_CONFIDENCE: f64 = 0.9;
+
+/// How long a weekly review's fixes are given to be built before the review
+/// is judged.
+pub const JUDGE_AFTER_DAYS: i64 = 14;
+/// Ledger rows the weekly reader wrote at answer time, when filing a
+/// proposal counted as acting. They are superseded by the built count.
+const READER_SOURCE: &str = "idream-reader";
 
 const OUTCOMES_PATH: &str = "dreams/review-outcomes.jsonl";
 const STATE_PATH: &str = "dreams/yield-state.json";
@@ -89,15 +99,76 @@ pub struct YieldState {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
-/// Record one review's outcome. Called by the interactive audit after its
-/// apply phase; the manual review path appends an identical line via its
-/// seeded prompt.
+/// What each weekly review led to, counting only what was built: a proposal
+/// marked done, a hook armed on the spot, or a gate change that was applied.
+/// A review younger than `JUDGE_AFTER_DAYS` is left out. `proposals` is the
+/// body of the proposals file; `built_gates` holds the ids of built gate
+/// changes.
+pub fn reader_outcomes(
+    runs: &[crate::reader::WeeklyRun],
+    proposals: &str,
+    built_gates: &[String],
+    now: DateTime<Utc>,
+) -> Vec<ReviewOutcome> {
+    let built = crate::reader::effect::built_dates(proposals);
+    let mut out: Vec<ReviewOutcome> = runs
+        .iter()
+        .filter_map(|run| {
+            let answered = run.landed.iter().map(|l| l.ts).min()?;
+            if now < answered + chrono::Duration::days(JUDGE_AFTER_DAYS) {
+                return None;
+            }
+            let applied = run
+                .landed
+                .iter()
+                .filter(|l| match (l.outcome.as_str(), l.detail.as_ref()) {
+                    ("armed", _) => true,
+                    ("filed" | "already-filed", Some(id)) => built.contains_key(id),
+                    ("gate-accepted", Some(id)) => built_gates.contains(id),
+                    _ => false,
+                })
+                .count();
+            Some(ReviewOutcome {
+                ts: answered,
+                surfaced: run.items.len() + run.gates.len(),
+                applied,
+                source: READER_SOURCE.to_string(),
+            })
+        })
+        .collect();
+    out.sort_by_key(|o| o.ts);
+    out
+}
+
+/// The weekly reviews on this machine, judged on what was built.
+#[cfg(not(test))]
+fn live_reader_outcomes(now: DateTime<Utc>) -> Vec<ReviewOutcome> {
+    let Some(home) = dirs::home_dir() else { return Vec::new() };
+    let proposals = std::fs::read_to_string(home.join(".claude/proposals.jsonl")).unwrap_or_default();
+    let built_gates: Vec<String> = crate::reader::gate::load_all(&home.join(".claude/i-dream/gate-changes"))
+        .into_iter()
+        .filter(|g| g.state == "built")
+        .map(|g| g.id)
+        .collect();
+    reader_outcomes(&crate::reader::all_runs(), &proposals, &built_gates, now)
+}
+
+/// In tests the weekly reviews are whatever the test passes to
+/// `evaluate_with`, never the reviews of the machine the suite runs on.
+#[cfg(test)]
+fn live_reader_outcomes(_now: DateTime<Utc>) -> Vec<ReviewOutcome> {
+    Vec::new()
+}
+
+/// Record one review's outcome as it stood when written. Only the retired
+/// audit and manual flows wrote these; the tests still do.
+#[cfg(test)]
 pub fn record_review_outcome(
     store: &Store,
     surfaced: usize,
     applied: usize,
     source: &str,
-) -> Result<()> {
+) -> anyhow::Result<()> {
     store.append_jsonl(
         OUTCOMES_PATH,
         &ReviewOutcome {
@@ -114,7 +185,15 @@ pub fn record_review_outcome(
 /// `CONSECUTIVE_LOW` judged reviews can never trip maintenance — the SLO
 /// starts pessimism only once it has enough history to mean something.
 pub fn evaluate(store: &Store) -> YieldState {
-    let outcomes = read_outcomes(store);
+    evaluate_with(store, live_reader_outcomes(Utc::now()))
+}
+
+/// As `evaluate`, with the weekly reviews' outcomes passed in.
+pub fn evaluate_with(store: &Store, reader: Vec<ReviewOutcome>) -> YieldState {
+    let mut outcomes: Vec<ReviewOutcome> =
+        read_outcomes(store).into_iter().filter(|o| o.source != READER_SOURCE).collect();
+    outcomes.extend(reader);
+    outcomes.sort_by_key(|o| o.ts);
     let judged: Vec<&ReviewOutcome> = outcomes.iter().filter(|o| o.surfaced > 0).collect();
 
     let window: Vec<f64> = judged
@@ -152,6 +231,95 @@ mod tests {
             record_review_outcome(&store, *surfaced, *applied, "test").unwrap();
         }
         (dir, store)
+    }
+
+    fn now() -> DateTime<Utc> {
+        "2026-11-23T00:00:00Z".parse().unwrap()
+    }
+
+    /// A weekly review answered `days_ago`, showing as many findings as it
+    /// has `landed` rows, each row an outcome and the id it points at.
+    fn review(days_ago: i64, landed: &[(&str, &str)]) -> crate::reader::WeeklyRun {
+        let ts = now() - chrono::Duration::days(days_ago);
+        let mut run = crate::reader::WeeklyRun { week: format!("w-{days_ago}"), ..Default::default() };
+        for (i, (outcome, id)) in landed.iter().enumerate() {
+            run.items.push(
+                serde_json::from_value(serde_json::json!({"cluster": format!("c{i}"), "kind": "repeat", "title": "t"}))
+                    .unwrap(),
+            );
+            run.landed.push(crate::reader::land::Landed {
+                cluster: format!("c{i}"),
+                title: "t".into(),
+                outcome: outcome.to_string(),
+                detail: Some(id.to_string()),
+                ts,
+                proposal_status: None,
+            });
+        }
+        run
+    }
+
+    fn proposal(id: &str, status: &str) -> String {
+        format!(r#"{{"id":"{id}","ts":"2026-10-01T00:00:00Z","status":"{status}","decided_ts":"2026-11-01T00:00:00Z"}}"#)
+    }
+
+    #[test]
+    fn filing_a_fix_is_not_yield_until_it_is_built() {
+        let runs = [
+            review(40, &[("filed", "p1"), ("filed", "p2"), ("already-filed", "p1")]),
+            review(20, &[("filed", "p3"), ("filed", "p4")]),
+        ];
+        let open = ["p1", "p2", "p3", "p4"].map(|id| proposal(id, "open")).join("\n");
+        let outcomes = reader_outcomes(&runs, &open, &[], now());
+        assert_eq!(outcomes.iter().map(|o| (o.surfaced, o.applied)).collect::<Vec<_>>(), vec![(3, 0), (2, 0)]);
+        let (_d, store) = store_with_outcomes(&[]);
+        assert!(evaluate_with(&store, outcomes).maintenance, "two reviews that built nothing trip the brake");
+
+        let built = [proposal("p1", "done"), proposal("p2", "open"), proposal("p3", "done"), proposal("p4", "open")].join("\n");
+        let outcomes = reader_outcomes(&runs, &built, &[], now());
+        assert_eq!(outcomes.iter().map(|o| o.applied).collect::<Vec<_>>(), vec![2, 1]);
+        assert!(!evaluate_with(&store, outcomes).maintenance);
+    }
+
+    #[test]
+    fn a_review_is_not_judged_before_its_fixes_could_be_built() {
+        let runs = [review(JUDGE_AFTER_DAYS - 1, &[("filed", "p1")]), review(JUDGE_AFTER_DAYS, &[("filed", "p2")])];
+        let outcomes = reader_outcomes(&runs, "", &[], now());
+        assert_eq!(outcomes.len(), 1, "only the review that has had its fortnight");
+        assert_eq!(outcomes[0].ts, now() - chrono::Duration::days(JUDGE_AFTER_DAYS));
+    }
+
+    #[test]
+    fn an_armed_hook_and_a_built_gate_change_count_as_built() {
+        let runs = [review(30, &[("armed", "~/.claude/.no-x"), ("gate-accepted", "gate-a"), ("gate-accepted", "gate-b"), ("noted", "")])];
+        let outcomes = reader_outcomes(&runs, "", &["gate-a".to_string()], now());
+        assert_eq!((outcomes[0].surfaced, outcomes[0].applied), (4, 2));
+    }
+
+    #[test]
+    fn a_row_written_when_filing_counted_cannot_clear_the_brake() {
+        // The ledger still holds rows from when the weekly reader scored a
+        // filed proposal as acted on: every one of them reads as full yield.
+        let (_d, store) = store_with_outcomes(&[]);
+        for _ in 0..2 {
+            record_review_outcome(&store, 7, 7, READER_SOURCE).unwrap();
+        }
+        let runs = [review(40, &[("filed", "p1")]), review(20, &[("filed", "p2")])];
+        let state = evaluate_with(&store, reader_outcomes(&runs, "", &[], now()));
+        assert!(state.maintenance);
+        assert_eq!(state.reviews_counted, 2, "the old rows are not counted beside the built count");
+    }
+
+    /// Prints each real weekly review's built count from this machine's own
+    /// records. `cargo test -- --ignored --nocapture live_recount`
+    #[test]
+    #[ignore]
+    fn live_recount() {
+        let home = dirs::home_dir().unwrap();
+        let proposals = std::fs::read_to_string(home.join(".claude/proposals.jsonl")).unwrap();
+        for o in reader_outcomes(&crate::reader::all_runs(), &proposals, &[], Utc::now()) {
+            println!("{} shown {} built {} yield {:.2}", o.ts.format("%Y-%m-%d"), o.surfaced, o.applied, o.yield_fraction());
+        }
     }
 
     #[test]

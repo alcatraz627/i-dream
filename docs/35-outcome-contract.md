@@ -68,20 +68,53 @@ This row has no comparison group. A mistake reaches the page because it just spi
 
 ### The three rows about getting a gate in the way
 
-- **`fixes-built`** fails when an accepted fix has sat unbuilt for over 30 days. A rejected or replaced proposal is not owed. An accepted gate change counts the same way until it is built.
+- **`fixes-built`** fails when an accepted fix has sat unbuilt for over 30 days. A rejected or replaced proposal is not owed. One that was put off, or that has gone from the backlog file, still is. An accepted gate change counts the same way until it is built.
 - **`gate-replay`** reads `i-dream/gate-replay/summary.json`, written by `scripts/gate-replay/replay_cases.py`. That script runs each real Stop gate over the replies that drew a correction. The row fails when a gate blocked fewer of its kind than there were, and when the replay is over 35 days old.
 - **`class-count`** reads `i-dream/class-count/latest.json`, written by `scripts/gate-replay/class_count.py` from cases two readers both judged real. A count that found no cases reads as missing.
 
 Nothing runs the replay or the count on a schedule. Both are run by hand, about monthly, so either row turning red after 35 days means that run is due, not that something broke.
 
+### The brake judges a review on what was built
+
+The nightly run stands down from promoting new candidates when two weekly reviews in a row lead to almost nothing: under 15% of what the review showed. It used to score a review the moment you answered it, and a filed proposal counted as action, so every review read 100% and the brake could never trip.
+
+A review is now judged 14 days after you answer it, on what was built by then or since:
+
+- a proposal marked done
+- a hook armed on the spot
+- a gate change that was applied
+
+A review younger than 14 days is not judged at all. The score is worked out again on every nightly run from the review's record and the backlog, so building an old accepted fix raises that review's score and can release the brake.
+
+Recounted on 2026-11-23, the five reviews old enough to judge score 57%, 29%, 57%, 100% and 100%, where each read 100% before. None is under the floor, so the brake stays off today.
+
 ### How a gate change gets built
 
 A gate is a hook in `~/.claude/scripts/hooks`, and it is yours. i-dream never changes one by itself. The path has four steps, and only the last edits a hook.
 
-1. An agent session, or you, writes the change as a patch and replays the gate with it. `i-dream reader gate propose` stores the patch with the gate's test script and the replay numbers. It refuses a patch that touches anything outside the hooks folder, and one whose replay shows more clean replies stopped or nothing gained.
-2. The next weekly page shows it as a card after the week's findings, with the numbers: how many held-back corrected replies the gate catches today and with the change, and how many clean replies it wrongly stops.
-3. The daily job reads your answer and marks the change accepted or declined. It edits no hook.
-4. An agent session runs `i-dream reader gate build <id>`. That applies the patch, runs the gate's tests and commits when they pass. If a test fails or the commit is refused, the hook goes back as it was and the change stays accepted, with the reason kept. It refuses a change you have not accepted, and a hook file with edits that are not committed.
+| Step | Who | What happens |
+|---|---|---|
+| 1. Propose | An agent session, or you | The change is written as a patch and stored with its replay numbers |
+| 2. Show | The weekly page | A card after the week's findings |
+| 3. Rule | You, then the daily job | Your answer marks it accepted or declined. No hook is edited |
+| 4. Build | An agent session | The patch is applied, tested and committed |
+
+**Propose** is `i-dream reader gate propose`. It takes the patch, the gate's test script and what a replay showed. It refuses a patch when:
+
+- it touches a file outside the hooks folder
+- its replay shows more clean replies stopped
+- its replay shows nothing gained
+
+**The card** shows two pairs of numbers, each as today against with the change:
+
+- held-back corrected replies the gate catches
+- clean replies it wrongly stops
+
+**Build** is `i-dream reader gate build <id>`. It runs the gate's tests after applying the patch and commits when they pass.
+
+- If a test fails or the commit is refused, the hook goes back as it was. The change stays accepted and the reason is kept.
+- It refuses a change you have not accepted.
+- It refuses a hook file with edits that are not committed.
 
 `i-dream reader gate list` shows every change and where it stands. The changes are kept in `~/.claude/i-dream/gate-changes/`.
 
@@ -92,6 +125,8 @@ The fixes come from the `landed` rows of each run. The counts come from the aton
 A row has three verdicts: PASS, FAIL, or UNKNOWN. UNKNOWN means its data is missing or not yet measurable.
 
 UNKNOWN never counts as passing. It is reported, not hidden.
+
+A row that stays UNKNOWN for more than 14 days turns to FAIL, and its message says how long it has gone unmeasured. Without that, a row nobody can measure would say nothing for ever while the run still exits clean. The day each row first read UNKNOWN is kept in `~/.claude/i-dream/verify-unknown.json`. A row that is measured again starts over.
 
 ### When data is missing
 

@@ -46,7 +46,7 @@ pub struct FixEffect {
 
 /// When each done proposal was marked done, by proposal id. A later row for
 /// the same id wins, since the file is rewritten as proposals change state.
-fn built_dates(proposals: &str) -> HashMap<String, DateTime<Utc>> {
+pub(crate) fn built_dates(proposals: &str) -> HashMap<String, DateTime<Utc>> {
     let mut out = HashMap::new();
     for v in proposals.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
         let Some(id) = v.get("id").and_then(|x| x.as_str()) else { continue };

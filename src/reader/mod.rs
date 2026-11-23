@@ -743,14 +743,13 @@ fn land_gates(
 
 /// Apply the owner's answers on every reader page that has one. Pages still
 /// unanswered stay pending.
-pub fn apply_answers(store: &Store, now: DateTime<Utc>) -> Result<Vec<(String, Vec<land::Landed>)>> {
-    apply_answers_with(store, now, false)
+pub fn apply_answers(now: DateTime<Utc>) -> Result<Vec<(String, Vec<land::Landed>)>> {
+    apply_answers_with(now, false)
 }
 
 /// As `apply_answers`; with `agree_all`, every pending page is applied as
 /// agreed without waiting for a Submit (the owner said so in chat).
 pub fn apply_answers_with(
-    store: &Store,
     now: DateTime<Utc>,
     agree_all: bool,
 ) -> Result<Vec<(String, Vec<land::Landed>)>> {
@@ -802,12 +801,6 @@ pub fn apply_answers_with(
             }
         }
         std::fs::write(run_dir(&week)?.join("answer.txt"), &text)?;
-        // The yield monitor judges whether reviews lead to action.
-        let acted = landed
-            .iter()
-            .filter(|l| matches!(l.outcome.as_str(), "filed" | "armed" | "already-filed"))
-            .count();
-        crate::consolidation::yield_slo::record_review_outcome(store, run.items.len(), acted, "idream-reader")?;
         let log = reader_dir()?.join("landed.jsonl");
         let mut body = std::fs::read_to_string(&log).unwrap_or_default();
         for l in &landed {
@@ -834,7 +827,7 @@ pub async fn daily(
 ) -> Result<(Recon, Vec<(String, Vec<land::Landed>)>, Option<WeeklyRun>, ExtractorOutcome)> {
     let (recon, rows) = recon_at(store, now, since);
     persist_recon(&recon, &rows)?;
-    let applied = apply_answers(store, now)?;
+    let applied = apply_answers(now)?;
     // The LLM extractors (dreaming, metacog, introspection) run here, once a
     // day and usage-gated, instead of in the daemon's idle cycle (ruling D9).
     // Each hold costs nothing and is retried by the daemon.

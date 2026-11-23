@@ -14,7 +14,7 @@
 use anyhow::Result;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::BufRead;
 use std::path::Path;
 
@@ -460,8 +460,13 @@ pub fn effect_check(effects: &[crate::reader::effect::FixEffect], now: DateTime<
     Check::new("effect", verdict, msg)
 }
 
-/// The acceptance date of every accepted fix whose proposal is still open,
-/// once per proposal. A rejected or replaced proposal is not owed.
+/// Proposal states that settle an accepted fix: it was built, or the owner
+/// dropped or replaced it.
+const SETTLED: [&str; 4] = ["done", "rejected", "obsolete", "superseded"];
+
+/// The acceptance date of every accepted fix that is still owed, once per
+/// proposal. A fix is owed until its proposal is settled, so one that was
+/// put off, or whose proposal has gone from the file, still counts.
 fn open_accepted(runs: &[crate::reader::WeeklyRun], proposals: &str) -> Vec<DateTime<Utc>> {
     let mut status: std::collections::HashMap<String, String> = Default::default();
     for v in proposals.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
@@ -471,8 +476,12 @@ fn open_accepted(runs: &[crate::reader::WeeklyRun], proposals: &str) -> Vec<Date
     }
     let mut first: std::collections::BTreeMap<&str, DateTime<Utc>> = Default::default();
     for l in runs.iter().flat_map(|r| r.landed.iter()) {
-        let (true, Some(id)) = (matches!(l.outcome.as_str(), "filed" | "already-filed"), l.detail.as_deref()) else { continue };
-        if status.get(id).map(String::as_str) == Some("open") {
+        if !matches!(l.outcome.as_str(), "filed" | "already-filed") {
+            continue;
+        }
+        // A landing that recorded no proposal id is tracked by its problem.
+        let id = l.detail.as_deref().unwrap_or(&l.cluster);
+        if !status.get(id).is_some_and(|s| SETTLED.contains(&s.as_str())) {
             let e = first.entry(id).or_insert(l.ts);
             *e = (*e).min(l.ts);
         }
@@ -740,7 +749,39 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
         .filter(|v| v.get("cases_both_readers").and_then(|n| n.as_u64()).unwrap_or(0) > 0)
         .and_then(|v| v.get("ts")?.as_str()?.parse::<DateTime<Utc>>().ok());
     checks.push(class_count_check(counted, now));
+    let since_path = home.join(UNKNOWN_SINCE_PATH);
+    let mut since: BTreeMap<String, DateTime<Utc>> = std::fs::read_to_string(&since_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let before = since.clone();
+    age_unknowns(&mut checks, &mut since, now);
+    // Losing this file only restarts the clocks, so a failed write is not an error.
+    if since != before && let Ok(body) = serde_json::to_string_pretty(&since) {
+        let _ = std::fs::write(&since_path, body);
+    }
     Ok(Report { as_of: now, checks })
+}
+
+/// How long a row may go unmeasured before that fails the run.
+const UNKNOWN_LIMIT_DAYS: i64 = 14;
+/// Where the day each row first read as unmeasured is kept, under home.
+const UNKNOWN_SINCE_PATH: &str = ".claude/i-dream/verify-unknown.json";
+
+/// Fail a row that has been unmeasurable for too long. A row nobody can
+/// measure says nothing, and left alone it says nothing for ever while the
+/// run still exits clean. `since` holds when each row first read as
+/// unmeasured; a row that is measured again leaves it.
+pub fn age_unknowns(checks: &mut [Check], since: &mut BTreeMap<String, DateTime<Utc>>, now: DateTime<Utc>) {
+    since.retain(|row, _| checks.iter().any(|c| c.row == row && c.verdict == Verdict::Unknown));
+    for c in checks.iter_mut().filter(|c| c.verdict == Verdict::Unknown) {
+        let first = *since.entry(c.row.to_string()).or_insert(now);
+        let days = (now - first).num_days();
+        if days > UNKNOWN_LIMIT_DAYS {
+            c.verdict = Verdict::Fail;
+            c.detail = format!("{}; not measurable for {days} days (limit {UNKNOWN_LIMIT_DAYS})", c.detail);
+        }
+    }
 }
 
 /// One line per calendar day from the first journal entry through `today`,
@@ -815,6 +856,44 @@ mod tests {
         let c = fixes_built_check(&[now - Duration::days(10), now - Duration::days(47)], now);
         assert_eq!(c.verdict, Verdict::Fail);
         assert!(c.detail.contains("1 of 2") && c.detail.contains("47 days"), "{}", c.detail);
+        // The limit itself is still in time; the day after is late.
+        assert_eq!(fixes_built_check(&[now - Duration::days(UNBUILT_LIMIT_DAYS)], now).verdict, Verdict::Pass);
+        assert_eq!(fixes_built_check(&[now - Duration::days(UNBUILT_LIMIT_DAYS + 1)], now).verdict, Verdict::Fail);
+    }
+
+    #[test]
+    fn an_accepted_fix_is_owed_until_its_proposal_is_settled() {
+        let day = |n: i64| "2026-10-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + Duration::days(n);
+        let landed = |outcome: &str, id: Option<&str>, n: i64| crate::reader::land::Landed {
+            cluster: format!("c-{n}"),
+            title: "t".into(),
+            outcome: outcome.into(),
+            detail: id.map(str::to_string),
+            ts: day(n),
+            proposal_status: None,
+        };
+        let run = |rows: Vec<crate::reader::land::Landed>| crate::reader::WeeklyRun { landed: rows, ..Default::default() };
+        let runs = [
+            run(vec![
+                landed("filed", Some("p-open"), 1),
+                landed("filed", Some("p-done"), 2),
+                landed("filed", Some("p-rejected"), 3),
+                landed("filed", Some("p-deferred"), 4),
+                landed("filed", Some("p-gone"), 5),
+                landed("filed", None, 6),
+                landed("declined", Some("p-open"), 7),
+                landed("noted", None, 8),
+            ]),
+            // The same fix accepted again later counts once, from the first time.
+            run(vec![landed("already-filed", Some("p-open"), 20), landed("filed", Some("p-obsolete"), 21)]),
+        ];
+        let proposals = ["open", "done", "rejected", "deferred", "obsolete"]
+            .map(|s| format!(r#"{{"id":"p-{s}","status":"{s}"}}"#))
+            .join("\n");
+        let mut owed = open_accepted(&runs, &proposals);
+        owed.sort();
+        // Owed: still open, put off, gone from the file, and filed with no id.
+        assert_eq!(owed, vec![day(1), day(4), day(5), day(6)]);
     }
 
     #[test]
@@ -1121,6 +1200,36 @@ mod tests {
         assert!(report(vec![Verdict::Pass, Verdict::Unknown]).ok());
         assert!(!report(vec![Verdict::Pass, Verdict::Fail]).ok());
         assert!(!report(vec![Verdict::Unknown, Verdict::Fail]).ok());
+    }
+
+    #[test]
+    fn a_row_unmeasured_for_too_long_fails() {
+        let day = |n: i64| "2026-11-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + Duration::days(n);
+        let rows = || vec![Check::new("effect", Verdict::Unknown, "no fix to judge"), Check::new("cycle-ran", Verdict::Pass, "ok")];
+        let mut since = BTreeMap::new();
+
+        let mut c = rows();
+        age_unknowns(&mut c, &mut since, day(0));
+        assert_eq!(c[0].verdict, Verdict::Unknown, "the first unmeasured day starts the clock");
+        assert_eq!(since.get("effect"), Some(&day(0)));
+
+        let mut c = rows();
+        age_unknowns(&mut c, &mut since, day(UNKNOWN_LIMIT_DAYS));
+        assert_eq!(c[0].verdict, Verdict::Unknown, "at the limit it is still only unmeasured");
+
+        let mut c = rows();
+        age_unknowns(&mut c, &mut since, day(UNKNOWN_LIMIT_DAYS + 1));
+        assert_eq!(c[0].verdict, Verdict::Fail);
+        assert!(c[0].detail.contains("no fix to judge; not measurable for 15 days"), "{}", c[0].detail);
+        assert_eq!(c[1].verdict, Verdict::Pass);
+
+        // Measured once, the clock starts over.
+        let mut measured = vec![Check::new("effect", Verdict::Pass, "ok")];
+        age_unknowns(&mut measured, &mut since, day(20));
+        assert!(since.is_empty());
+        let mut c = rows();
+        age_unknowns(&mut c, &mut since, day(21));
+        assert_eq!(c[0].verdict, Verdict::Unknown);
     }
 
     #[test]
