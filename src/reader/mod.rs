@@ -13,6 +13,8 @@ pub mod gate;
 pub mod join;
 pub mod land;
 pub mod name;
+pub mod recheck;
+pub mod triage;
 
 use crate::store::Store;
 use anyhow::{Context, Result};
@@ -240,6 +242,31 @@ pub struct WeeklyRun {
     /// check's source, when it was not. The page says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources_unchecked: Option<String>,
+    /// The backlog cleanup cards the page carried, kept so the owner's
+    /// answer maps back to the proposals they were about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triage: Vec<triage::TriageRow>,
+    /// Triage candidates that did not fit on the page.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub triage_hidden: usize,
+    /// The re-check cards for recently closed backlog items the page carried.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recheck: Vec<recheck::RecheckRow>,
+    /// Owed re-checks that did not fit on the page.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub recheck_hidden: usize,
+}
+
+/// Whether the week earns a page. Findings and gate changes always do. Backlog
+/// cleanup cards ride on a page that exists and never earn one. Re-check cards
+/// do earn one, because each closed item is owed exactly two pages and a week
+/// with nothing else would otherwise let that lapse unseen.
+fn earns_page(items: usize, gates: usize, recheck: usize) -> bool {
+    items > 0 || gates > 0 || recheck > 0
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 fn run_dir(week: &str) -> Result<PathBuf> {
@@ -513,9 +540,13 @@ pub fn attach_proposal_status(landed: &mut [land::Landed], proposals_body: &str)
     }
 }
 
+/// The gcc backlog file's text, read only.
+fn backlog_text() -> Option<String> {
+    std::fs::read_to_string(dirs::home_dir()?.join(".claude/proposals.jsonl")).ok()
+}
+
 fn backlog_open() -> Option<usize> {
-    let body = std::fs::read_to_string(dirs::home_dir()?.join(".claude/proposals.jsonl")).ok()?;
-    Some(count_open_proposals(&body))
+    Some(count_open_proposals(&backlog_text()?))
 }
 
 /// The weekly deep run: recon, one bounded naming call, the decision page.
@@ -675,12 +706,39 @@ async fn run_weekly_inner(
     // Gate changes waiting for a verdict ride on the week's page, and earn a
     // page of their own in a week with no findings.
     let gates = if dry_run { vec![] } else { gate::awaiting_verdict(&gate::store_dir()?) };
-    if !dry_run && (!run.items.is_empty() || !gates.is_empty()) {
+    // Backlog cleanup cards ride on whatever page the week has; a week with
+    // nothing else to ask does not get a page for them alone.
+    let (triage_rows, triage_hidden) = match triage::sidecar_path() {
+        Some(p) => triage::load_rows(&p, backlog_text().as_deref()),
+        None => (vec![], 0),
+    };
+    run.triage = triage_rows;
+    run.triage_hidden = triage_hidden;
+    // Closed backlog items owed a re-check. Reading the ledger counts nothing;
+    // the countdown moves only once the page below is published.
+    let ledger = recheck::ledger_path();
+    let (recheck_rows, recheck_hidden) = match &ledger {
+        Some(p) => recheck::load_rows(p, &week, backlog_text().as_deref()),
+        None => (vec![], 0),
+    };
+    run.recheck = recheck_rows;
+    run.recheck_hidden = recheck_hidden;
+    if !dry_run && earns_page(run.items.len(), gates.len(), run.recheck.len()) {
         let slug = land::page_slug(&week);
         run.gates = gates.iter().map(|g| g.id.clone()).collect();
-        let cfg = land::page_config(&week, &run.items, &gates, now, &land::report_url(&slug));
+        let mut cfg = land::page_config(&week, &run.items, &gates, now, &land::report_url(&slug));
+        triage::add_to_page(&mut cfg, &run.triage, run.triage_hidden);
+        recheck::add_to_page(&mut cfg, &run.recheck, run.recheck_hidden);
         let url = land::publish(&slug, &cfg, &land::report_markdown(&run, &rows))
             .context("publish the decision page (the named answer is saved; a rerun this week reuses it)")?;
+        // The page exists, so each card on it is one page closer to done. Keyed
+        // on the week, so a forced rerun of this week does not count again.
+        if let Some(p) = &ledger {
+            let shown: Vec<String> = run.recheck.iter().map(|r| r.id.clone()).collect();
+            if let Err(e) = recheck::commit(p, &week, &shown) {
+                tracing::warn!("reader: the re-check countdown was not updated: {e:#}");
+            }
+        }
         run.page_slug = Some(slug.clone());
         run.page_url = Some(url);
         state = ReaderState::load();
@@ -790,6 +848,9 @@ pub fn apply_answers_with(
             land::arm_with_trash,
         )?;
         landed.extend(land_gates(&gate::store_dir()?, &text, run.items.len(), &run.gates, now)?);
+        let script = triage::propose_script();
+        landed.extend(triage::apply(&run.triage, &text, &week, now, |args| triage::run_propose(&script, args)));
+        landed.extend(recheck::apply(&run.recheck, &text, &week, now, |args| triage::run_propose(&script, args)));
         // A note on an item the owner agreed to travels with its proposal.
         let notes = land::notes_by_cluster(&text, &run.items);
         for l in &landed {
@@ -971,7 +1032,9 @@ pub fn republish(week: &str) -> Result<String> {
     let slug = land::page_slug(week);
     let store = gate::store_dir()?;
     let gates: Vec<gate::GateChange> = run.gates.iter().filter_map(|id| gate::load(&store, id).ok()).collect();
-    let cfg = land::page_config(week, &run.items, &gates, at, &land::report_url(&slug));
+    let mut cfg = land::page_config(week, &run.items, &gates, at, &land::report_url(&slug));
+    triage::add_to_page(&mut cfg, &run.triage, run.triage_hidden);
+    recheck::add_to_page(&mut cfg, &run.recheck, run.recheck_hidden);
     land::publish(&slug, &cfg, &land::report_markdown(&run, &rows))
 }
 
@@ -986,6 +1049,33 @@ mod tests {
 
     fn failed_run() -> ExtractorOutcome {
         ExtractorOutcome::Ran(ExtractorRun { tokens: 0, failed: vec!["dreaming", "metacog"] })
+    }
+
+    #[test]
+    fn a_week_with_only_re_checks_still_gets_a_page_but_one_with_only_cleanup_cards_does_not() {
+        assert!(earns_page(1, 0, 0) && earns_page(0, 1, 0));
+        assert!(earns_page(0, 0, 3), "closed items are owed two pages, so they earn one");
+        assert!(!earns_page(0, 0, 0), "backlog cleanup cards alone never earn a page");
+    }
+
+    #[test]
+    fn the_run_record_keeps_the_re_check_cards_and_old_records_still_load() {
+        let mut run = WeeklyRun { week: "2026w48".into(), ..Default::default() };
+        run.recheck.push(recheck::RecheckRow {
+            key: "R1".into(),
+            id: "prop-a".into(),
+            title: "A".into(),
+            closed: "done".into(),
+            closed_at: "2026-11-27".into(),
+            why: "w".into(),
+            category: None,
+            effort: None,
+        });
+        let back: WeeklyRun = serde_json::from_str(&serde_json::to_string(&run).unwrap()).unwrap();
+        assert_eq!(back.recheck, run.recheck);
+        let old: WeeklyRun = serde_json::from_str(&serde_json::to_string(&WeeklyRun::default()).unwrap()).unwrap();
+        assert!(old.recheck.is_empty() && old.recheck_hidden == 0);
+        assert!(!serde_json::to_string(&WeeklyRun::default()).unwrap().contains("recheck"), "an empty list is not written");
     }
 
     #[test]

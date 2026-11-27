@@ -1315,6 +1315,44 @@ mod tests {
         assert!(scan_delivered(&dir.path().join("absent"), Utc::now()).is_none());
     }
 
+    /// A home whose daemon state is the daemon's own `DaemonState`, written the
+    /// way the daemon writes it, so a renamed field breaks these tests.
+    fn home_with_last_cycle(last: Option<DateTime<Utc>>) -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let d = home.path().join(".claude/subconscious");
+        std::fs::create_dir_all(&d).unwrap();
+        let state = crate::daemon::DaemonState { last_consolidation: last, total_cycles: 1902, ..Default::default() };
+        std::fs::write(d.join("state.json"), serde_json::to_string_pretty(&state).unwrap()).unwrap();
+        home
+    }
+
+    #[test]
+    fn the_idle_cycle_row_reads_the_age_from_the_daemons_state_file() {
+        let now = at(20);
+        let fresh = home_with_last_cycle(Some(now - Duration::hours(5)));
+        let r = gather(fresh.path(), now).unwrap();
+        assert_eq!(verdict(&r.checks, "idle-cycle"), Verdict::Pass);
+        let detail = &r.checks.iter().find(|c| c.row == "idle-cycle").unwrap().detail;
+        assert!(detail.contains("5h ago"), "{detail}");
+
+        // The 14-day stall: the daemon was alive and every other row green.
+        let stale = home_with_last_cycle(Some(now - Duration::days(14)));
+        let r = gather(stale.path(), now).unwrap();
+        assert_eq!(verdict(&r.checks, "idle-cycle"), Verdict::Fail);
+        assert!(!r.ok(), "a stale idle cycle must fail the whole report");
+        let detail = &r.checks.iter().find(|c| c.row == "idle-cycle").unwrap().detail;
+        assert!(detail.contains("336h ago"), "{detail}");
+    }
+
+    #[test]
+    fn an_unrecorded_idle_cycle_is_unknown_not_a_pass() {
+        let now = at(20);
+        let never = home_with_last_cycle(None);
+        assert_eq!(verdict(&gather(never.path(), now).unwrap().checks, "idle-cycle"), Verdict::Unknown);
+        let no_file = tempfile::tempdir().unwrap();
+        assert_eq!(verdict(&gather(no_file.path(), now).unwrap().checks, "idle-cycle"), Verdict::Unknown);
+    }
+
     #[test]
     fn a_broken_interventions_file_leaves_the_other_rows_standing() {
         let home = tempfile::tempdir().unwrap();

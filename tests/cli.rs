@@ -495,3 +495,35 @@ fn inspect_known_module_succeeds_on_empty_store() {
         .assert()
         .success();
 }
+
+// ── `verify` command: the idle-cycle row ───────────────────────
+// The daemon went 14 days without an idle cycle while `verify` passed.
+// These run the real binary against a state file, so the row is proven
+// from the command the owner types and not only from its parts.
+
+fn verify_line_for_last_cycle(hours_ago: i64) -> String {
+    let (dir, data_dir) = sandbox();
+    let last = chrono::Utc::now() - chrono::Duration::hours(hours_ago);
+    std::fs::write(
+        data_dir.join("state.json"),
+        format!(r#"{{"last_consolidation":"{}","total_cycles":1902,"total_tokens_used":0}}"#, last.to_rfc3339()),
+    )
+    .unwrap();
+    let out = cmd_in(dir.path()).arg("verify").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.lines().find(|l| l.contains("idle-cycle")).unwrap_or("<no idle-cycle row>").to_string()
+}
+
+#[test]
+fn verify_fails_the_idle_cycle_row_after_a_14_day_stall() {
+    let line = verify_line_for_last_cycle(14 * 24);
+    assert!(line.starts_with("FAIL"), "{line}");
+    assert!(line.contains("336h ago"), "{line}");
+}
+
+#[test]
+fn verify_passes_the_idle_cycle_row_after_a_recent_cycle() {
+    let line = verify_line_for_last_cycle(3);
+    assert!(line.starts_with("PASS"), "{line}");
+    assert!(line.contains("3h ago"), "{line}");
+}
