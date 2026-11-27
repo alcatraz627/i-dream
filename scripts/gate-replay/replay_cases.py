@@ -47,11 +47,13 @@ SKIP = {
     "credential-ask-stop.sh": "keyed on live credential state",
 }
 
-# Which gate is meant to stop which kind of mistake. A kind with no entry has
-# no gate at all, and the summary says so.
+# Which gates are meant to stop which kind of mistake; a case counts as caught when
+# any of its kind's gates blocks it. A kind with no entry has no gate at all, and the
+# summary says so. A done-claim on a screen is held by the screen gates, not only the
+# general one.
 GATE_FOR = {
-    "halted-or-waited": "named-next-work-stop.sh",
-    "unverified-done": "declared-ready-stop.sh",
+    "halted-or-waited": ["named-next-work-stop.sh"],
+    "unverified-done": ["declared-ready-stop.sh", "tui-smoke-stop.py", "ui-verified-stop.py"],
 }
 
 
@@ -64,9 +66,10 @@ def write_summary(rows, labels_path):
     blocked = {(r["id"], r["gate"]) for r in rows if r["kind"] == "case" and r["outcome"] == "BLOCK"}
     replayed = {r["id"] for r in rows if r["kind"] == "case"}
     kinds = Counter(l["class"] for cid, l in labels.items() if cid in replayed)
-    classes = [{"class": kind, "gate": gate, "cases": kinds[kind],
-                "caught": sum(1 for cid, l in labels.items() if l["class"] == kind and (cid, gate) in blocked)}
-               for kind, gate in GATE_FOR.items() if kinds[kind]]
+    classes = [{"class": kind, "gate": ", ".join(gates), "cases": kinds[kind],
+                "caught": sum(1 for cid, l in labels.items()
+                              if l["class"] == kind and any((cid, g) in blocked for g in gates))}
+               for kind, gates in GATE_FOR.items() if kinds[kind]]
     summary = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "cases": len(replayed),
                "agreed_real": sum(kinds.values()), "classes": classes,
                "no_gate": {k: n for k, n in kinds.items() if k not in GATE_FOR}}
@@ -182,8 +185,11 @@ def run_gate(gate, turn, idx, run_dir, fallback_cwd):
     rl.write_edit_list(sid8, rl.turn_edit_paths(pairs))
     payload = json.dumps({"session_id": sid, "transcript_path": slice_path,
                           "cwd": rl.turn_cwd(pairs, fallback_cwd)})
+    # Each job gets its own state for gates that remember what they already blocked, or
+    # one case's block silences a later case that touches the same files.
     env = dict(os.environ, HOOK_TEST="1", PROSE_SMELL_ENFORCE="1",
-               WARN_LOG_STORE=os.path.join(run_dir, "warn-events.jsonl"))
+               WARN_LOG_STORE=os.path.join(run_dir, "warn-events.jsonl"),
+               TUI_SMOKE_GATE_STATE=os.path.join(run_dir, "tui-smoke-%s" % sid8))
     try:
         proc = subprocess.run(gate["argv"], input=payload.encode(), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=60, env=env)
