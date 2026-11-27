@@ -69,7 +69,7 @@ This row has no comparison group. A mistake reaches the page because it just spi
 ### The three rows about getting a gate in the way
 
 - **`fixes-built`** fails when an accepted fix has sat unbuilt for over 30 days. A rejected or replaced proposal is not owed. One that was put off, or that has gone from the backlog file, still is. An accepted gate change counts the same way until it is built.
-- **`gate-replay`** reads `i-dream/gate-replay/summary.json`, written by `scripts/gate-replay/replay_cases.py`. That script runs each real Stop gate over the replies that drew a correction. The row fails when a gate blocked fewer of its kind than there were, and when the replay is over 35 days old.
+- **`gate-replay`** reads `i-dream/gate-replay/summary.json`, written by `scripts/gate-replay/replay_cases.py`. That script runs each real Stop gate over the replies that drew a correction. The row fails when a gate blocked fewer of its kind than there were, and when the replay is over 35 days old. To refresh it after a gate changes, run `scripts/gate-replay/rerun.sh`; it replays the same cases and clean sessions as the first run.
 - **`class-count`** reads `i-dream/class-count/latest.json`, written by `scripts/gate-replay/class_count.py` from cases two readers both judged real. A count that found no cases reads as missing.
 
 Nothing runs the replay or the count on a schedule. Both are run by hand, about monthly, so either row turning red after 35 days means that run is due, not that something broke.
