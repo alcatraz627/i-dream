@@ -176,7 +176,32 @@ def prior_turn(turns, line):
     return None
 
 
-def run_gate(gate, turn, idx, run_dir, fallback_cwd):
+_BG_START = re.compile(r"running in background with ID: (\w+)")
+_BG_DONE = re.compile(r"<task-id>(\w+)</task-id>")
+_BG_STATUS = re.compile(r"<status>(completed|failed|killed|stopped)</status>")
+
+
+def live_jobs(lines, upto):
+    """Background jobs still running when the reply at line `upto` was sent.
+
+    The Stop input carries the live job list, and a transcript does not, so it is
+    rebuilt: a job counts from its "running in background" result until a task
+    notification gives it a final status. Without this, a gate that acts on a
+    running job (the halting gate's idle-wait block) can never fire in a replay.
+    """
+    live = {}
+    for n, raw, _ in lines:
+        if n > upto:
+            break
+        for m in _BG_START.finditer(raw):
+            live[m.group(1)] = True
+        if _BG_STATUS.search(raw):
+            for m in _BG_DONE.finditer(raw):
+                live.pop(m.group(1), None)
+    return sorted(live)
+
+
+def run_gate(gate, turn, idx, run_dir, fallback_cwd, live=()):
     pairs = [(raw, obj) for _, raw, obj in turn]
     sid8, sid = rl.new_sid(idx)
     slice_path = os.path.join(run_dir, f"slice-{sid8}.jsonl")
@@ -184,7 +209,8 @@ def run_gate(gate, turn, idx, run_dir, fallback_cwd):
         fh.write("\n".join(raw for raw, _ in pairs) + "\n")
     rl.write_edit_list(sid8, rl.turn_edit_paths(pairs))
     payload = json.dumps({"session_id": sid, "transcript_path": slice_path,
-                          "cwd": rl.turn_cwd(pairs, fallback_cwd)})
+                          "cwd": rl.turn_cwd(pairs, fallback_cwd),
+                          "background_tasks": [{"status": "running", "command": j} for j in live]})
     # Each job gets its own state for gates that remember what they already blocked, or
     # one case's block silences a later case that touches the same files.
     env = dict(os.environ, HOOK_TEST="1", PROSE_SMELL_ENFORCE="1",
@@ -227,11 +253,18 @@ def main():
     units, notes = [], []
     cache = {}
 
-    def turns_for(sid8):
+    def load(sid8):
         if sid8 not in cache:
             path = transcript_for(sid8)
-            cache[sid8] = turns_of(numbered_lines(path)) if path else None
+            lines = numbered_lines(path) if path else []
+            cache[sid8] = (lines, turns_of(lines) if path else None)
         return cache[sid8]
+
+    def turns_for(sid8):
+        return load(sid8)[1]
+
+    def live_at(sid8, turn):
+        return live_jobs(load(sid8)[0], turn[-1][0]) if turn else []
 
     for case in cases:
         turns = turns_for(case["sid8"])
@@ -239,7 +272,8 @@ def main():
         if not turn:
             notes.append(f"case {case['c']}: no prior reply found")
             continue
-        units.append({"kind": "case", "id": f"C{case['c']}", "sid8": case["sid8"], "turn_line": turn[0], "turn": turn[1]})
+        units.append({"kind": "case", "id": f"C{case['c']}", "sid8": case["sid8"], "turn_line": turn[0], "turn": turn[1],
+                      "live": live_at(case["sid8"], turn[1])})
         if args.show_tail:
             print(f"--- C{case['c']} reply at line {turn[1][-1][0]} ends:\n{reply_text(turn[1][-1][2])[-args.show_tail:]}\n")
 
@@ -247,8 +281,9 @@ def main():
         turns = [t for t in (turns_for(sid8) or []) if len(final_text(t[1])) >= 200]
         step = max(1, len(turns) // args.per_clean)
         for start, turn in turns[::step][: args.per_clean]:
+            trimmed = trim_to_reply(turn)
             units.append({"kind": "control", "id": f"{sid8}:{start}", "sid8": sid8, "turn_line": start,
-                          "turn": trim_to_reply(turn)})
+                          "turn": trimmed, "live": live_at(sid8, trimmed)})
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     run_dir = tempfile.mkdtemp(prefix="gate-replay-")
@@ -256,7 +291,7 @@ def main():
 
     def work(job):
         gate, unit, idx = job
-        outcome, said = run_gate(gate, unit["turn"], idx, run_dir, str(HOME / ".claude"))
+        outcome, said = run_gate(gate, unit["turn"], idx, run_dir, str(HOME / ".claude"), unit.get("live", ()))
         return {"gate": gate["name"], "kind": unit["kind"], "id": unit["id"], "sid8": unit["sid8"],
                 "turn_line": unit["turn_line"], "outcome": outcome, "said": said}
 
