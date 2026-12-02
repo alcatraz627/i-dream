@@ -531,6 +531,12 @@ enum Probe {
             render(DashboardView(model: d, fullHeight: true), appearance, out.appendingPathComponent("drive-\(p.rawValue)-\(tag).png"), width: 1280)
         }
 
+        // The menu bar tooltip: one idea per line, each short enough to read at a glance.
+        let tip = StatusFace.tooltip(model(status, reader).record)
+        let longest = tip.split(separator: "\n").map(\.count).max() ?? 0
+        log.append(longest <= 100 ? "PASS tooltip: \(tip.split(separator: "\n").count) line(s), longest \(longest) characters"
+                                  : "FAIL tooltip: a line runs \(longest) characters: \(tip.prefix(120))")
+
         // ⌘1 to ⌘5 reach the five work panes from a list, and close a search.
         let ck = model(status, reader)
         ck.pane = .hints
