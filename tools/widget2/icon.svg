@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img">
+  <title>i-dream bar</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3B2A6B"/>
+      <stop offset="1" stop-color="#140F2A"/>
+    </linearGradient>
+    <linearGradient id="moon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F4EEFF"/>
+      <stop offset="1" stop-color="#BBA6EE"/>
+    </linearGradient>
+    <mask id="crescent">
+      <rect width="1024" height="1024" fill="#000"/>
+      <circle cx="500" cy="450" r="230" fill="#fff"/>
+      <circle cx="600" cy="380" r="200" fill="#000"/>
+    </mask>
+    <filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sky)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#FFFFFF" stroke-opacity=".08"/>
+
+  <!-- a few stars -->
+  <circle cx="712" cy="250" r="9" fill="#FFFFFF" opacity=".85"/>
+  <circle cx="790" cy="400" r="6" fill="#FFFFFF" opacity=".6"/>
+  <circle cx="260" cy="260" r="6" fill="#FFFFFF" opacity=".55"/>
+  <circle cx="660" cy="560" r="5" fill="#FFFFFF" opacity=".5"/>
+
+  <!-- the crescent, with a soft glow behind it -->
+  <rect width="1024" height="1024" fill="#BBA6EE" opacity=".35" mask="url(#crescent)" filter="url(#glow)"/>
+  <rect width="1024" height="1024" fill="url(#moon)" mask="url(#crescent)"/>
+
+  <!-- the dream cycle: SWS, REM, Wake -->
+  <circle cx="392" cy="790" r="34" fill="#4A8FE7"/>
+  <circle cx="512" cy="790" r="34" fill="#9B6BE8"/>
+  <circle cx="632" cy="790" r="34" fill="#4CC38A"/>
+</svg>

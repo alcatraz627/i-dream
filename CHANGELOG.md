@@ -4,6 +4,10 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 
 ## [Unreleased]
 
+### Added
+- The menu bar widget (`i-dream-bar`) has an app icon, shown in the Dock and the app switcher while the dashboard is open. The source is `tools/widget2/icon.svg`, built by `tools/widget2/make-icon.sh`.
+- `tools/widget2/AGENTS.md`, the setup guide for working on the widget.
+
 ---
 
 ## [0.5.4] — 2026-10-03 Audit fixes: stop the idle churn, record honestly
