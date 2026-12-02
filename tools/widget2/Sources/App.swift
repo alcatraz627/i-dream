@@ -167,8 +167,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if popover.isShown { popover.performClose(nil) }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "i-dream"
+            w.titlebarAppearsTransparent = true
+            // The translucent backdrop needs a see-through window, and the app
+            // icon sits beside the title the way document windows show theirs.
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.representedURL = Bundle.main.bundleURL
+            w.standardWindowButton(.documentIconButton)?.image = NSApp.applicationIconImage
             w.isReleasedWhenClosed = false
             w.contentMinSize = NSSize(width: 1000, height: 600)
             let host = NSHostingView(rootView: DashboardView(model: model))

@@ -20,10 +20,12 @@ struct DashboardView: View {
                 if fullHeight { content } else { ScrollView { content } }
                 statusLine
             }
-            .background(P.win)
+            // Live, the window's backdrop is the system's translucent material;
+            // the probe renders offscreen, where that draws nothing, so it keeps P.win.
+            .background(fullHeight ? AnyView(P.win) : AnyView(VisualEffect(material: .underWindowBackground).ignoresSafeArea()))
         }
         .fixedSize(horizontal: false, vertical: fullHeight)
-        .background(P.win)
+        .background(fullHeight ? AnyView(P.win) : AnyView(Color.clear))
         .overlay(alignment: .top) {
             if model.globalSearch.open {
                 ZStack(alignment: .top) {
@@ -84,7 +86,7 @@ struct DashboardView: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 12)
         .frame(width: 184)
-        .background(P.side)
+        .background(fullHeight ? AnyView(P.side) : AnyView(VisualEffect(material: .sidebar).ignoresSafeArea()))
     }
 
     private func navItem(_ p: Pane) -> some View {

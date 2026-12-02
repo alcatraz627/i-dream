@@ -19,7 +19,9 @@ enum P {
     static let bg = dyn(0x1E1E20, 0xF6F6F8)
     static let win = dyn(0x1C1C1E, 0xF5F5F7)
     static let side = dyn(0x232326, 0xEBEBEE)
-    static let card = dyn(0xFFFFFF, 0x000000, 0.055, 0.045)
+    /// A card on the dashboard's translucent backdrop: near-solid, so its text
+    /// reads on any wallpaper while the backdrop around it shows through.
+    static let card = dyn(0x2A2A2E, 0xFFFFFF, 0.94, 0.92)
     static let card2 = dyn(0xFFFFFF, 0x000000, 0.10, 0.08)
     static let hair = dyn(0xFFFFFF, 0x000000, 0.10, 0.10)
     static let fg = dyn(0xECECF0, 0x1D1D1F)
