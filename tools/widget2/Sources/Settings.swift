@@ -280,6 +280,7 @@ struct ControlsTab: View {
     private var jobs: [JobRow] { model.record?.jobs ?? [] }
     @AppStorage("ui.scale") private var scale = "S"
     @AppStorage("ui.appearance") private var appearance = "system"
+    @AppStorage(AppDelegate.switcherKey) private var inSwitcher = true
 
     private static let modules: [(key: String, name: String, what: String)] = [
         ("dreaming", "Dreaming", "Finds patterns and links across your sessions"),
@@ -433,6 +434,13 @@ struct ControlsTab: View {
                 }
                 .pickerStyle(.segmented).frame(width: 240)
                 .onChange(of: appearance) { _, v in applyAppearance(v) }
+            }
+            HStack {
+                Text("Dock").font(F.body).frame(width: 110, alignment: .leading)
+                Toggle("Show in Dock and app switcher", isOn: $inSwitcher)
+                    .toggleStyle(.switch).controlSize(.small)
+                    .help("While this window is open. macOS shows the Dock icon and the app switcher entry together.")
+                    .onChange(of: inSwitcher) { _, _ in AppDelegate.applySwitcher(windowOpen: true) }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Refresh: every 20 seconds while a surface is open, every 2 minutes otherwise, paused while the display sleeps.").font(F.meta).foregroundStyle(P.fg2)

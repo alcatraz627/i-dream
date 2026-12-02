@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             let typing = w.firstResponder is NSText
             let bareCommand = e.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
             if bareCommand, self.model.commandKey(e.charactersIgnoringModifiers ?? "") { return nil }
+            if e.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command, .shift],
+               e.charactersIgnoringModifiers?.lowercased() == "g" { self.model.stepResult(-1); return nil }
             if self.model.globalSearch.open { return self.model.searchKey(e.keyCode) ? nil : e }
             let key: String? = e.keyCode == 53 ? "esc" : e.keyCode == 36 ? "\r" : e.charactersIgnoringModifiers
             guard let key, e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return e }
@@ -190,8 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.visible = true
         model.logOpen("dashboard")
         // While the window is open the app is a regular app: Dock icon,
-        // app-switcher entry, and its own menu bar.
-        NSApp.setActivationPolicy(.regular)
+        // app-switcher entry, and its own menu bar, unless Settings turns that off.
+        if Self.showsInSwitcher { NSApp.setActivationPolicy(.regular) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -206,6 +208,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.visible = popover.isShown
         // Back to a menu bar item only once the window has gone.
         DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// The Settings switch "Show in Dock and app switcher", the same key every
+    /// Claude-made Mac app uses. On unless switched off.
+    static let switcherKey = "appSwitcher"
+    static var showsInSwitcher: Bool { UserDefaults.standard.object(forKey: switcherKey) as? Bool ?? true }
+
+    /// Apply the switch now, while the dashboard that holds it is open.
+    static func applySwitcher(windowOpen: Bool) {
+        NSApp.setActivationPolicy(windowOpen && showsInSwitcher ? .regular : .accessory)
+        if windowOpen { NSApp.activate(ignoringOtherApps: true) }
     }
 
     /// Clicking the Dock icon with the window closed reopens it.

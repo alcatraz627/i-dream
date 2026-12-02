@@ -68,6 +68,8 @@ struct DashboardView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
+            header
+            searchButton.padding(.bottom, 6)
             ForEach([Pane.flow, .ledger, .patterns, .reader, .landing]) { p in navItem(p) }
             SectionLabel(text: "lists").padding(.horizontal, 6).padding(.top, 10)
             navItem(.changes)
@@ -87,6 +89,47 @@ struct DashboardView: View {
         .padding(.horizontal, 8).padding(.vertical, 12)
         .frame(width: 184)
         .background(fullHeight ? AnyView(P.side) : AnyView(VisualEffect(material: .sidebar).ignoresSafeArea()))
+    }
+
+    /// Whose window this is: the app icon, name and version, so the sidebar
+    /// does not open on a bare list. Not a button.
+    private var header: some View {
+        HStack(spacing: 9) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("i-dream").font(F.body.weight(.semibold)).foregroundStyle(P.fg)
+                Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+                    .font(F.meta).foregroundStyle(P.fg3).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 9).fill(P.fg.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(P.fg.opacity(0.08)))
+        .padding(.top, fullHeight ? 0 : 26)   // clears the window buttons in the see-through title bar
+        .padding(.bottom, 8)
+    }
+
+    /// The search, findable without knowing its keys; shows the last query.
+    private var searchButton: some View {
+        Button { model.openSearch() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(P.fg3)
+                Text(lastSearch.isEmpty ? "Search  ⌘F" : lastSearch).font(F.meta)
+                    .foregroundStyle(lastSearch.isEmpty ? P.fg3 : P.fg2).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 6).fill(P.fg.opacity(0.06)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .help("Search everything (⌘F). ⌘G and ⇧⌘G step through the results.")
+    }
+
+    private var lastSearch: String {
+        model.globalSearch.query.isEmpty ? (model.defaults.string(forKey: AppModel.savedQueryKey) ?? "") : model.globalSearch.query
     }
 
     private func navItem(_ p: Pane) -> some View {
@@ -136,10 +179,10 @@ struct DashboardView: View {
 
     private var keyHint: String {
         switch model.pane {
-        case .ledger, .patterns, .reader, .landing: "j k move · return opens · esc backs out · / search this pane · ⌘K search everything · f first filter · ⌘1–5 panes"
-        case .flow: "j k move between cycles · return loads one · esc clears the range · ⌘K search everything · ⌘1–5 panes"
-        case .changes: "click a change to open where it happened · ⌘K search everything"
-        case .proposals, .hints, .intentions, .insights, .sessions, .evidence, .gates, .runs: "j k move · return opens · esc backs out · / search this list · f first chip · ⌘[ back · ⌘K search everything"
+        case .ledger, .patterns, .reader, .landing: "j k move · return opens · esc backs out · / search this pane · ⌘F search everything · f first filter · ⌘1–5 panes"
+        case .flow: "j k move between cycles · return loads one · esc clears the range · ⌘F search everything · ⌘1–5 panes"
+        case .changes: "click a change to open where it happened · ⌘F search everything"
+        case .proposals, .hints, .intentions, .insights, .sessions, .evidence, .gates, .runs: "j k move · return opens · esc backs out · / search this list · f first chip · ⌘[ back · ⌘F search everything"
         case .settings: ""
         }
     }

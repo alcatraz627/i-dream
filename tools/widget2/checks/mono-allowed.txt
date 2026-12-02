@@ -1,4 +1,4 @@
-Search.swift: Text(indexNote).font(F.mono).foregroundStyle(model.indexError != nil && model.index == nil ? P.amber : P.fg3).lineLimit(1).fixedSize()
+Search.swift: Text(indexNote(flat.count)).font(F.mono).foregroundStyle(model.indexError != nil && model.index == nil ? P.amber : P.fg3).lineLimit(1).fixedSize()
 Lenses.swift: ctx.draw(Text(label).font(.system(size: 9, design: .monospaced)).foregroundStyle(P.fg3),
 Lenses.swift: ctx.draw(Text(label).font(.system(size: 9, design: .monospaced)).foregroundStyle(P.fg3),
 Lists.swift: Text(cmd).font(F.mono).foregroundStyle(P.fg3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)

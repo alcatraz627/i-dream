@@ -220,6 +220,31 @@ enum Probe {
                     let ok = opened && h.pane == pane && !h.globalSearch.open && h.home(e).map { scopeHolds(h, $0) } == true
                     log.append(ok ? "PASS search home \(kind): return opens \(pane.title) at \(e.id)" : "FAIL search home \(kind): went to \(h.pane.title), search open=\(h.globalSearch.open)")
                 }
+                // ⌘F reopens the last search after a relaunch; ⌘G and ⇧⌘G step through
+                // its results without the panel; clearing forgets it. Scratch defaults.
+                do {
+                    let suite = "i-dream-probe-search"
+                    let store = UserDefaults(suiteName: suite)!
+                    store.removePersistentDomain(forName: suite)
+                    let a = model(status, reader); a.defaults = store; a.indexFixture = indexFile; a.loadIndex(sync: true)
+                    a.setSearchQuery("claim")
+                    let b = model(status, reader); b.defaults = store; b.indexFixture = indexFile; b.loadIndex(sync: true)
+                    let opened = b.commandKey("f") && b.globalSearch.open && b.globalSearch.query == "claim"
+                    log.append(opened ? "PASS search ⌘F: a relaunch opens on the last query"
+                                      : "FAIL search ⌘F: open=\(b.globalSearch.open) query=\"\(b.globalSearch.query)\"")
+                    let n = SearchIndex.flat(SearchIndex.results(b.index, "claim")).count
+                    b.globalSearch.open = false
+                    _ = b.commandKey("g"); let s1 = b.globalSearch.selected
+                    _ = b.commandKey("g"); let s2 = b.globalSearch.selected
+                    b.stepResult(-1); let s3 = b.globalSearch.selected
+                    let stepped = n >= 3 && s1 == 1 && s2 == 2 && s3 == 1
+                    log.append(stepped ? "PASS search ⌘G: steps 1, 2, then ⇧⌘G back to 1 of \(n)"
+                                       : "FAIL search ⌘G: \(n) results, steps \(s1), \(s2), back \(s3)")
+                    b.setSearchQuery("")
+                    log.append(store.string(forKey: AppModel.savedQueryKey) == nil ? "PASS search clear: the saved query is forgotten"
+                                                                                    : "FAIL search clear: the saved query is still kept")
+                    store.removePersistentDomain(forName: suite)
+                }
                 ms.pane = .reader
                 ms.globalSearch = GlobalSearch(open: true, query: "claim reading")
                 render(DashboardView(model: ms, fullHeight: false).frame(height: 760), appearance, out.appendingPathComponent("search-\(tag).png"), width: 1280)

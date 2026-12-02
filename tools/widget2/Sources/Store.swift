@@ -395,10 +395,13 @@ final class AppModel: ObservableObject {
         .sorted { abs($0.delta) != abs($1.delta) ? abs($0.delta) > abs($1.delta) : $0.total > $1.total }
     }
 
-    /// The ⌘ shortcuts, which work anywhere in the dashboard: ⌘K searches
-    /// everything, ⌘[ goes back, ⌘1 to ⌘5 open the five work panes.
+    /// The ⌘ shortcuts, which work anywhere in the dashboard: ⌘F and ⌘K search
+    /// everything, ⌘G steps to the next result, ⌘[ goes back, ⌘1 to ⌘5 open
+    /// the five work panes.
     func commandKey(_ c: String) -> Bool {
         if c == "k" { toggleSearch(); return true }
+        if c == "f" { openSearch(); return true }
+        if c == "g" { stepResult(1); return true }
         if c == "[" { goBack(); return true }
         if let n = Int(c), let p = Pane.work[safe: n - 1] {
             globalSearch.open = false
