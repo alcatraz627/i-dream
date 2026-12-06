@@ -80,10 +80,8 @@ enum StatusFace {
         var parts = ["last productive cycle " + ageText(r.lastProductive.map { r.now.timeIntervalSince($0) }) + " ago"]
         if !r.since.unseen.isEmpty { parts.insert("\(plural(r.since.unseen.count, "change")) since you last looked", at: 0) }
         if r.awaitingItems > 0 { parts.append("\(plural(r.awaitingItems, "item")) waiting on you") }
-        if let d = r.dead.first {
-            let why = d.reason.count > 60 ? String(d.reason.prefix(59)) + "…" : d.reason
-            parts.append("\(plural(r.dead.count, "dead source")), \(d.id): \(why)")
-        }
+        // The source's id and its raw reason belong in the Ledger pane, not a tooltip.
+        if !r.dead.isEmpty { parts.append("\(plural(r.dead.count, "source")) stopped sending") }
         if !r.daemonRunning { parts.append("daemon \(r.daemonWord), last cycle \(ageText(r.lastCycle.map { r.now.timeIntervalSince($0) })) ago") }
         // One idea per line: a tooltip that runs on is read as noise.
         return parts.joined(separator: "\n")

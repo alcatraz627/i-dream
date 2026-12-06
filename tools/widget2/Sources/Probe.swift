@@ -532,10 +532,19 @@ enum Probe {
         }
 
         // The menu bar tooltip: one idea per line, each short enough to read at a glance.
-        let tip = StatusFace.tooltip(model(status, reader).record)
-        let longest = tip.split(separator: "\n").map(\.count).max() ?? 0
-        log.append(longest <= 100 ? "PASS tooltip: \(tip.split(separator: "\n").count) line(s), longest \(longest) characters"
-                                  : "FAIL tooltip: a line runs \(longest) characters: \(tip.prefix(120))")
+        // A stopped source is added so its line is always checked, whatever today's data holds.
+        var tipRecord = model(status, reader).record
+        tipRecord?.sources.append(Source(id: "ingest-queue", icon: "tray", health: .dead,
+                                         reason: "oldest unconsumed 4d (SLA 48h)", consumer: "", writtenAge: nil,
+                                         readAge: nil, cadence: nil, events: nil, path: nil, fix: nil,
+                                         isLane: true, isDomain: false))
+        let tip = StatusFace.tooltip(tipRecord)
+        // Plain words only: a colon or bracket means an id or raw reason leaked in.
+        let tipLines = tip.split(separator: "\n")
+        let longest = tipLines.map(\.count).max() ?? 0
+        let coded = tipLines.first { $0.contains(":") || $0.contains("(") }
+        log.append(longest <= 60 && coded == nil ? "PASS tooltip: \(tipLines.count) line(s), longest \(longest) characters"
+                   : "FAIL tooltip: \(coded.map { "a line carries a code: \($0)" } ?? "a line runs \(longest) characters: \(tip.prefix(120))")")
 
         // ⌘1 to ⌘5 reach the five work panes from a list, and close a search.
         let ck = model(status, reader)
