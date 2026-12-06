@@ -19,6 +19,7 @@ struct DropdownView: View {
     /// The height the owner dragged the popover to; the grip at the bottom sets it.
     @AppStorage("ui.dropdownHeight") private var savedHeight: Double = Double(DropdownView.height)
     @State private var dragStart: Double?
+    @State private var overAge = false
 
     private var maxHeight: Double { Double((NSScreen.main?.visibleFrame.height ?? 900) - 60) }
     private var liveHeight: CGFloat? {
@@ -61,7 +62,11 @@ struct DropdownView: View {
         Capsule().fill(P.fg3.opacity(0.5)).frame(width: 36, height: 4)
             .frame(maxWidth: .infinity).frame(height: 10)
             .contentShape(Rectangle())
-            .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
+            .onHover { inside in
+                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+                help.text = inside ? "Drag to resize" : ""
+            }
+            .accessibilityLabel("Resize the menu")
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { v in
                     let start = dragStart ?? savedHeight
@@ -82,8 +87,7 @@ struct DropdownView: View {
                 band(r)
                 ribbon(r)
                 schedule(r)
-                group("System", r.system, empty: "nothing wrong",
-                      note: "i-dream's own health. Failing outcomes are re-checked on their own \(r.nextRecheck.map { whenText($0, r.now) } ?? "at the next run"); nothing here needs you unless You above says so.")
+                systemGroup(r)
                 group("Quiet", r.quiet, empty: nil)
                 if !r.checks.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
@@ -95,6 +99,30 @@ struct DropdownView: View {
         }
     }
 
+    /// i-dream's own health. While the outcome checks (about two seconds) have
+    /// not answered, it says "Checking" and not "nothing wrong"; if they could
+    /// not run, it says so and offers another try.
+    private func systemGroup(_ r: Record) -> some View {
+        let waiting = model.verifying && r.outcomes == nil
+        let broken = model.verifyError != nil && r.outcomes == nil
+        return group("System", r.system, empty: (waiting || broken) ? nil : "nothing wrong",
+                     note: "i-dream's own health. Failing outcomes are re-checked on their own \(r.nextRecheck.map { whenText($0, r.now) } ?? "at the next run"); nothing here needs you unless You above says so.",
+                     footer: AnyView(VStack(alignment: .leading, spacing: 3) {
+            if waiting { Busy(text: "Checking outcomes") }
+            if let why = model.verifyError {
+                HStack(spacing: 8) {
+                    Label(r.outcomes == nil ? "Outcome checks did not run: \(why)" : "The last outcome check failed, these are from before: \(why)", systemImage: "xmark.octagon")
+                        .font(F.meta).foregroundStyle(P.red).fixedSize(horizontal: false, vertical: true)
+                    Button { model.refreshVerifyIfDue(force: true) } label: { Text("Try again").font(F.meta).foregroundStyle(P.blue) }
+                        .buttonStyle(.plain)
+                        .hint("Run the outcome checks again", help)
+                }
+            } else if model.verifying && !waiting {
+                Busy(text: "Checking outcomes", color: P.fg3).afterDelay(0.5)
+            }
+        }.padding(.horizontal, 14).padding(.bottom, 6)))
+    }
+
     // MARK: strip
 
     private func strip(_ r: Record) -> some View {
@@ -103,23 +131,26 @@ struct DropdownView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 7) {
                     Dot(color: r.daemonRunning ? P.green : P.red)
+                        .hint(r.daemonRunning ? "Daemon running" : "Daemon stopped", help)
                     Image(systemName: r.idleNow ? "moon.zzz" : "sun.max").font(.system(size: 11)).foregroundStyle(P.fg2)
+                        .hint(r.idleNow ? "Idle now, a cycle may start" : "Active now", help)
                     Text("i-dream").font(F.title).foregroundStyle(P.fg)
                     Text(metaLine(r)).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                        .hint(r.lastProductive.map { "Last productive cycle \(absoluteTime($0))" } ?? "No productive cycle yet", help)
                     Spacer(minLength: 4)
                     HStack(spacing: 5) {
                         Dot(color: P.sev(mood.sev))
                         Text(mood.word).font(F.meta).foregroundStyle(P.fg2)
                     }
-                    .help(mood.sentence)
+                    .hint("\(r.awaitingItems) for you, \(r.count(.stale)) stale, \(plural(r.dead.count, "dead source"))", help)
                 }
                 HStack(spacing: 12) {
                     stripLink("person.crop.circle.badge.exclamationmark", "\(r.awaitingItems)", "for you",
-                              Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")))
-                    stripLink("clock.badge.exclamationmark", "\(r.count(.stale))", "stale", Dive(pane: .ledger, scope: .sourceState(.stale)))
+                              Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")), "Items waiting on you (opens Reader)")
+                    stripLink("clock.badge.exclamationmark", "\(r.count(.stale))", "stale", Dive(pane: .ledger, scope: .sourceState(.stale)), "Stale sources (opens Ledger)")
                     let broken = r.system.filter { $0.sev == .bad }.count
-                    stripLink("exclamationmark.triangle", "\(broken)", "broken", Dive(pane: .flow), alert: broken > 0)
-                    stripLink("link", "\(r.interventions.fired_7d)", "nudges matched 7d", Dive(pane: .landing))
+                    stripLink("exclamationmark.triangle", "\(broken)", "broken", Dive(pane: .flow), "Broken checks (opens Flow)", alert: broken > 0)
+                    stripLink("link", "\(r.interventions.fired_7d)", "nudges matched 7d", Dive(pane: .landing), "Nudges that matched in 7 days (opens Landing)")
                     Spacer(minLength: 0)
                 }
             }
@@ -139,7 +170,7 @@ struct DropdownView: View {
         return "\(r.version) · \(prod)" + (cyc.isEmpty ? "" : " · \(cyc)")
     }
 
-    private func stripLink(_ icon: String, _ n: String, _ noun: String, _ d: Dive, alert: Bool = false) -> some View {
+    private func stripLink(_ icon: String, _ n: String, _ noun: String, _ d: Dive, _ phrase: String, alert: Bool = false) -> some View {
         Button { model.open(d) } label: {
             HStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 10)).foregroundStyle(alert ? P.red : P.fg2)
@@ -148,7 +179,7 @@ struct DropdownView: View {
             }
         }
         .buttonStyle(.plain)
-        .onHover { help.text = $0 ? "opens \(d.pane.title)" : "" }
+        .hint(phrase, help)
     }
 
     @ViewBuilder private var readingAge: some View {
@@ -213,9 +244,11 @@ struct DropdownView: View {
         }()
         let open = model.openJobs.contains(j.name)
         let running = started != nil || j.running
+        let busyNow = model.jobBusy[j.name] != nil
         return HStack(alignment: .top, spacing: 8) {
             // A run in progress outranks the last outcome: it is neither failed nor fine yet.
             Dot(color: running || j.held != nil ? P.amber : j.lastFailed ? P.red : P.green).padding(.top, 5)
+                .hint(running ? "Running now" : j.held != nil ? "Delayed" : j.lastFailed ? "Last run failed" : "Last run ok", help)
             VStack(alignment: .leading, spacing: 1) {
                 Button {
                     if open { model.openJobs.remove(j.name) } else { model.openJobs.insert(j.name) }
@@ -227,13 +260,16 @@ struct DropdownView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .onHover { help.text = $0 ? (open ? "hide what it does" : j.what) : "" }
+                .hint(open ? "Hide the command and log" : "Show the command and log", help)
                 Text("\(when) · \(last)").font(F.meta).foregroundStyle(j.lastFailed && !running ? P.red : P.fg2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .hint(j.lastRun.map { "Last ran \(absoluteTime($0))" } ?? "Never run", help)
+                if let doing = model.jobBusy[j.name] { Busy(text: doing, color: P.fg2) }
                 // What the job does is what tells a newcomer it runs by itself;
                 // without it, the probe's first-look check reads the run button as a chore.
                 Text(j.what).font(F.meta).foregroundStyle(P.fg3).lineLimit(open ? nil : 1).truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: open)
+                    .hint(open ? "" : "Open the row to read all of it", help)
                 if model.confirmRun == j.name { runConfirm(j) }
                 if open { jobDetail(j) }
             }
@@ -243,17 +279,18 @@ struct DropdownView: View {
                     // Optional, so it reads as a link, not a call to action.
                     Text("Run early").font(F.meta).foregroundStyle(P.fg2)
                 }
-                .buttonStyle(.plain).disabled(started != nil || model.confirmRun == j.name)
-                .onHover { help.text = $0 ? "starts \(j.title.lowercased()) now" : "" }
+                .buttonStyle(.plain).disabled(started != nil || model.confirmRun == j.name || busyNow)
+                .opacity(started != nil || model.confirmRun == j.name || busyNow ? 0.5 : 1)
+                .hint(runPhrase(j, started: started != nil), help)
                 // The command to run it yourself, without opening the row.
                 if let manual = j.manual {
-                    CopyButton(value: manual)
-                        .onHover { help.text = $0 ? "copies the command to run it in a terminal" : "" }
+                    CopyButton(value: manual, what: "Copy the terminal command", help: help)
                 }
                 if j.held != nil {
                     Button { model.cancelHold(j.name) } label: {
                         Text("Cancel delay").font(F.meta).foregroundStyle(P.blue)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).disabled(busyNow).opacity(busyNow ? 0.5 : 1)
+                    .hint(busyNow ? "Wait for the last request to finish" : "Run it at its usual time again", help)
                 } else if j.delayable && started == nil {
                     Menu {
                         Button("In 1 hour") { model.delayJob(j.name, hours: 1) }
@@ -263,11 +300,21 @@ struct DropdownView: View {
                         Text("Later").font(F.meta).foregroundStyle(P.blue)
                     }
                     .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
+                    .disabled(busyNow).opacity(busyNow ? 0.5 : 1)
+                    .hint(busyNow ? "Wait for the last request to finish" : "Delay the next run", help)
                 }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
         .overlay(alignment: .top) { Rectangle().fill(P.hair).frame(height: 0.5) }
+    }
+
+    /// What Run early says under the pointer, including why it is switched off.
+    private func runPhrase(_ j: JobRow, started: Bool) -> String {
+        if let doing = model.jobBusy[j.name] { return doing }
+        if started { return "Already running" }
+        if model.confirmRun == j.name { return "Answer the question below first" }
+        return "Run \(j.title.lowercased()) now"
     }
 
     /// The question a review asks before it starts early: what it will do and
@@ -276,12 +323,14 @@ struct DropdownView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(j.runEarlyWarning).font(F.meta).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                Button { model.confirmRun = nil; model.runJob(j.name) } label: {
+                Button { model.confirmRun = nil; model.runJob(j.name, title: j.title.lowercased()) } label: {
                     Text("Run it now").font(F.meta.weight(.semibold)).foregroundStyle(P.blue)
                 }.buttonStyle(.plain)
+                .hint("Start it and spend the tokens it names", help)
                 Button { model.confirmRun = nil } label: {
                     Text("Not now").font(F.meta).foregroundStyle(P.fg2)
                 }.buttonStyle(.plain)
+                .hint("Leave it on its schedule", help)
             }
         }
         .padding(8)
@@ -299,7 +348,7 @@ struct DropdownView: View {
             if let manual = j.manual {
                 HStack(spacing: 6) {
                     Text("Run it yourself").font(F.label).tracking(0.4).foregroundStyle(P.fg3)
-                    CopyButton(value: manual)
+                    CopyButton(value: manual, what: "Copy the command", help: help)
                 }
                 if let note = j.manualNote {
                     Text(note).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
@@ -312,7 +361,7 @@ struct DropdownView: View {
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 Text("Last log lines").font(F.label).tracking(0.4).foregroundStyle(P.fg3)
-                if !j.logPath.isEmpty { CopyButton(value: j.logPath) }
+                if !j.logPath.isEmpty { CopyButton(value: j.logPath, what: "Copy the log path", help: help) }
             }
             if j.logTail.isEmpty {
                 Text("the log is empty").font(F.meta).foregroundStyle(P.fg3)
@@ -345,13 +394,14 @@ struct DropdownView: View {
                 }
             }
             ForEach(Array(shown)) { c in
-                ChangeRow(change: c, now: r.now, unseen: c.counts) { model.open($0) }
+                ChangeRow(change: c, now: r.now, unseen: c.counts, help: help) { model.open($0) }
             }
             if s.changes.count > shown.count {
                 Button { model.open(Dive(pane: .changes)) } label: {
                     Text("and \(s.changes.count - shown.count) more · open Changes").font(F.meta).foregroundStyle(P.teal)
                 }
                 .buttonStyle(.plain)
+                .hint("Open Changes", help)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 7)
@@ -374,6 +424,7 @@ struct DropdownView: View {
                         .font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
                 }
                 .buttonStyle(.plain)
+                .hint("Open Landing", help)
                 Text("\(r.patterns.count) of \(r.patternTotal) patterns drawn, \(plural(r.associations.count, "link"))").font(F.meta).foregroundStyle(P.fg3)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -390,20 +441,22 @@ struct DropdownView: View {
         HStack(spacing: 0) {
             box("antenna.radiowaves.left.and.right", "Signals", r.sources.count, "sources",
                 "\(r.count(.fresh)) fresh · \(r.count(.stale)) stale · \(r.eventsTotal.formatted()) events",
-                sev: !r.dead.isEmpty ? .bad : r.count(.stale) > 0 ? .warn : .ok, Dive(pane: .ledger))
+                sev: !r.dead.isEmpty ? .bad : r.count(.stale) > 0 ? .warn : .ok, Dive(pane: .ledger),
+                !r.dead.isEmpty ? "Open Ledger: \(plural(r.dead.count, "dead source"))" : r.count(.stale) > 0 ? "Open Ledger: \(plural(r.count(.stale), "stale source"))" : "Open Ledger")
             Connector(moving: r.since.newClusters > 0)
             box("text.magnifyingglass", "Reader", r.findings.filter { $0.week == r.runs.first?.week }.count, "findings",
                 "\(r.runs.first?.week ?? "no run") · \(ageText(parseDate(r.runs.first?.at).map { r.now.timeIntervalSince($0) })) ago · \(r.awaitingItems) for you",
-                sev: r.weeklyBroken != nil ? .bad : r.awaitingItems > 0 ? .wait : .ok, Dive(pane: .reader))
+                sev: r.weeklyBroken != nil ? .bad : r.awaitingItems > 0 ? .wait : .ok, Dive(pane: .reader),
+                r.weeklyBroken != nil ? "Open Reader: the weekly review failed" : r.awaitingItems > 0 ? "Open Reader: \(r.awaitingItems) waiting on you" : "Open Reader")
             Connector(moving: r.since.newLanded > 0)
             box("tray.and.arrow.down", "Landing", r.filed.count, "filed",
                 [r.filedStatusLine, r.armed.isEmpty ? "" : "\(r.armed.count) armed"].filter { !$0.isEmpty }.joined(separator: " · "),
-                sev: r.landed.isEmpty ? .none : .ok, Dive(pane: .landing))
+                sev: r.landed.isEmpty ? .none : .ok, Dive(pane: .landing), "Open Landing")
         }
         .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
     }
 
-    private func box(_ icon: String, _ name: String, _ n: Int, _ noun: String, _ sub: String, sev: Sev, _ d: Dive) -> some View {
+    private func box(_ icon: String, _ name: String, _ n: Int, _ noun: String, _ sub: String, sev: Sev, _ d: Dive, _ phrase: String) -> some View {
         Button { model.open(d) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
@@ -424,12 +477,13 @@ struct DropdownView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(P.hair, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
+        .hint(phrase, help)
     }
 
     // MARK: rows
 
     private func group(_ title: String, _ rows: [Row], empty: String?, note: String? = nil,
-                       emptyProminent: Bool = false) -> some View {
+                       emptyProminent: Bool = false, footer: AnyView? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionLabel(text: title).padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 4)
             if rows.isEmpty, let empty {
@@ -441,6 +495,7 @@ struct DropdownView: View {
                     .padding(.horizontal, 14).padding(.bottom, 4)
             }
             ForEach(rows) { row in rowView(row) }
+            if let footer { footer.padding(.top, rows.isEmpty ? 0 : 4) }
         }
     }
 
@@ -448,6 +503,7 @@ struct DropdownView: View {
         HoverRow(action: { model.open(row.dive) }) {
             HStack(alignment: .top, spacing: 8) {
                 Dot(color: P.sev(row.sev)).padding(.top, 5)
+                    .hint(Self.sevPhrase(row.sev), help, rest: "Open \(row.dive.pane.title)")
                 Icon(name: row.icon, color: row.dim ? P.fg3 : P.fg2).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.title).font(F.body).foregroundStyle(row.dim ? P.fg2 : P.fg).fixedSize(horizontal: false, vertical: true)
@@ -455,57 +511,105 @@ struct DropdownView: View {
                 }
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 3) {
-                    if row.age != nil { AgeText(age: row.age, note: row.ageNote) }
+                    if row.age != nil { AgeText(age: row.age, note: row.ageNote, now: model.record?.now, help: help, rest: "Open \(row.dive.pane.title)") }
                     if let a = row.action, let url = row.url {
                         Button { model.openURL(url) } label: {
                             Text(a + " ›").font(F.meta.weight(.semibold)).foregroundStyle(P.blue)
                         }.buttonStyle(.plain)
+                        .hint("Open the decision page", help, rest: "Open \(row.dive.pane.title)")
                     }
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
             .overlay(alignment: .top) { Rectangle().fill(P.hair).frame(height: 0.5) }
         }
-        .onHover { help.text = $0 ? "opens \(row.dive.pane.title)" : "" }
+        .onHover { help.text = $0 ? "Open \(row.dive.pane.title)" : "" }
+    }
+
+    private static func sevPhrase(_ s: Sev) -> String {
+        switch s {
+        case .ok: "Fine"
+        case .wait: "Waiting on you"
+        case .warn: "Needs a look"
+        case .bad: "Failing"
+        case .none: "For your information"
+        }
     }
 
     // MARK: empty and footer
 
     @ViewBuilder private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: "moon.zzz").foregroundStyle(P.fg2)
                 Text("i-dream").font(F.title)
             }
             switch model.reading {
-            case .loading: Text("reading status…").font(F.meta).foregroundStyle(P.fg2)
-            case .unavailable(let why): Label(why, systemImage: "minus.circle").font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+            case .loading, .fresh, .stale: loadingSkeleton
+            case .unavailable(let why):
+                Label(why, systemImage: "minus.circle").font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                Text("Install i-dream, then open this menu again").font(F.meta).foregroundStyle(P.fg3)
             case .failed(let why):
                 Label(why, systemImage: "xmark.octagon").font(F.meta).foregroundStyle(P.red).fixedSize(horizontal: false, vertical: true)
                 Button("Retry") { model.refresh() }.font(F.meta)
-            default: EmptyView()
             }
         }
         .padding(14)
+    }
+
+    /// The menu drawn in grey at its real sizes: the strip, the next line and
+    /// three rows. The first read takes about 0.15 s, so it shows only when
+    /// that read is slow.
+    private var loadingSkeleton: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ForEach([62, 54, 58, 120], id: \.self) { SkeletonBar(width: CGFloat($0), height: 9) }
+            }
+            SkeletonBar(width: 250, height: 9)
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(alignment: .top, spacing: 8) {
+                    Circle().fill(P.fg3.opacity(0.25)).frame(width: 7, height: 7).padding(.top, 3)
+                    VStack(alignment: .leading, spacing: 5) {
+                        SkeletonBar(width: 220, height: 10)
+                        SkeletonBar(width: 300, height: 8)
+                    }
+                    Spacer(minLength: 0)
+                    SkeletonBar(width: 28, height: 8)
+                }
+            }
+            Busy(text: "Reading status", color: P.fg3)
+        }
+        .afterDelay(1)
     }
 
     private var footer: some View {
         HStack(spacing: 14) {
             Button { model.open(Dive(pane: .flow)) } label: { Label("Dashboard", systemImage: "moon.zzz").font(F.meta).fixedSize() }
                 .buttonStyle(.plain).foregroundStyle(P.fg2)
+                .hint("Open the dashboard window", help)
             Button(action: openLogs) { Label("Logs", systemImage: "text.alignleft").font(F.meta).fixedSize() }
                 .buttonStyle(.plain).foregroundStyle(P.fg2)
-            if help.text.isEmpty { readingAge }
+                .hint("Open today's daemon log", help)
+            if help.text.isEmpty || overAge { readingAge.onHover { inside in overAge = inside; help.text = inside ? readingPhrase : "" } }
             Spacer(minLength: 6)
             // One line at a small size, cut to fit, so a hover never changes the
             // footer's height or pushes the panel wider than the window.
-            Text(help.text.isEmpty ? "click a row to open it" : help.text)
+            Text(help.text.isEmpty ? (model.record == nil ? "" : "Click a row to open it") : help.text)
                 .font(.system(size: 10)).italic().foregroundStyle(P.fg3)
                 .lineLimit(1).truncationMode(.tail).frame(minWidth: 0, alignment: .trailing)
         }
         .padding(.horizontal, 14)
         .frame(height: 32)
         .overlay(alignment: .top) { Rectangle().fill(P.hair).frame(height: 0.5) }
+    }
+
+    /// The clock time behind "read 1m ago".
+    private var readingPhrase: String {
+        switch model.reading {
+        case .fresh(let at): "Read from the CLI at \(absoluteTime(at))"
+        case .stale(let at, _): "Last good read at \(absoluteTime(at))"
+        default: ""
+        }
     }
 }
 

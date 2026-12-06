@@ -302,15 +302,30 @@ enum Probe {
                 var calls: [[String]] = []
                 let callsLock = NSLock()
                 // Each flip runs off the main thread, so the stub records under a lock.
-                flip.runCLI = { a in callsLock.lock(); calls.append(a); callsLock.unlock(); return (true, "✓ stubbed") }
+                let stub: ([String]) -> (ok: Bool, out: String) = { a in callsLock.lock(); calls.append(a); callsLock.unlock(); return (true, "✓ stubbed") }
+                flip.runCLI = stub
+                let flipDemote = model(status, reader); flipDemote.indexFixture = indexFile; flipDemote.loadIndex(sync: true)
+                flipDemote.runCLI = stub
                 if let h = doc.entries.first(where: { $0.kind == "hint" }) {
                     flip.flipIntervention(h.id, promote: true)
-                    flip.flipIntervention(h.id, promote: false)
+                    flipDemote.flipIntervention(h.id, promote: false)
                     for _ in 0..<20 where calls.count < 2 { Thread.sleep(forTimeInterval: 0.05) }
                     let want = [["promotions", "--promote", h.id], ["promotions", "--demote", h.id]]
                     log.append(Set(calls.map { $0.joined(separator: " ") }) == Set(want.map { $0.joined(separator: " ") })
                                ? "PASS flip: promote and demote run i-dream promotions with the row id"
                                : "FAIL flip: ran \(calls)")
+                    // A second click while the first is still running does nothing.
+                    var dbl = 0
+                    let dblLock = NSLock()
+                    let twice = model(status, reader); twice.indexFixture = indexFile; twice.loadIndex(sync: true)
+                    twice.runCLI = { _ in dblLock.lock(); dbl += 1; dblLock.unlock(); Thread.sleep(forTimeInterval: 0.3); return (true, "✓ stubbed") }
+                    twice.flipIntervention(h.id, promote: true)
+                    twice.flipIntervention(h.id, promote: true)
+                    twice.flipIntervention(h.id, promote: false)
+                    let busyWhile = twice.flipBusy.contains(h.id)
+                    Thread.sleep(forTimeInterval: 0.6)
+                    log.append(dbl == 1 && busyWhile ? "PASS flip double click: three clicks in a row start one promotion and the row is busy meanwhile"
+                                                      : "FAIL flip double click: \(dbl) promotions started, busy while running=\(busyWhile)")
                 }
                 // An opened row past the first 200 is drawn: pinned at the top.
                 let pin = model(status, reader); pin.indexFixture = indexFile; pin.loadIndex(sync: true)
@@ -542,7 +557,11 @@ enum Probe {
         // Plain words only: a colon or bracket means an id or raw reason leaked in.
         let tipLines = tip.split(separator: "\n")
         let longest = tipLines.map(\.count).max() ?? 0
-        let coded = tipLines.first { $0.contains(":") || $0.contains("(") }
+        // A clock time ("Sun 6 Dec 04:31") is plain words too; strip it before looking for codes.
+        let coded = tipLines.first { line in
+            let plain = line.replacingOccurrences(of: #"\d{1,2}:\d{2}"#, with: "", options: .regularExpression)
+            return plain.contains(":") || plain.contains("(")
+        }
         log.append(longest <= 60 && coded == nil ? "PASS tooltip: \(tipLines.count) line(s), longest \(longest) characters"
                    : "FAIL tooltip: \(coded.map { "a line carries a code: \($0)" } ?? "a line runs \(longest) characters: \(tip.prefix(120))")")
 
@@ -567,7 +586,55 @@ enum Probe {
         if let c = f.record!.cycles.dropLast().last { f.flow.cycle = c.id }
         render(DashboardView(model: f, fullHeight: true), appearance, out.appendingPathComponent("drive-flow-\(tag).png"), width: 1280)
 
-        if demo { demoStates(status, reader, at, now, suite, appearance, tag, out, &log) }
+        // A second click on a job's buttons while its first request runs does nothing.
+        do {
+            let jb = model(status, reader)
+            var jobCalls: [[String]] = []
+            let jobLock = NSLock()
+            jb.runJobCLI = { a in jobLock.lock(); jobCalls.append(a); jobLock.unlock(); Thread.sleep(forTimeInterval: 0.3); return (true, "started", false) }
+            if let j = jb.record!.jobs.first {
+                jb.runJob(j.name, title: j.title)
+                jb.runJob(j.name, title: j.title)
+                jb.delayJob(j.name, hours: 1)
+                jb.cancelHold(j.name)
+                let busyWhile = jb.jobBusy[j.name]
+                Thread.sleep(forTimeInterval: 0.7)
+                log.append(jobCalls.count == 1 && busyWhile != nil ? "PASS job double click: four clicks in a row send one request, busy meanwhile (\(busyWhile ?? ""))"
+                                                                   : "FAIL job double click: \(jobCalls.count) requests sent, busy=\(busyWhile ?? "no")")
+            }
+        }
+
+        // The record shows as soon as status and the reader are read; the slow
+        // outcome check fills in later, or says why it could not.
+        if let fixture {
+            func pump(_ seconds: Double, until done: () -> Bool) {
+                let end = Date().addingTimeInterval(seconds)
+                while !done() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+            }
+            for (name, answer) in [("lands", verify.map { (doc: Optional($0), error: Optional<String>.none) }),
+                                   ("fails", (doc: Optional<VerifyDoc>.none, error: Optional("the outcome check did not finish in 25 s")))] {
+                guard let answer else { continue }
+                let g = AppModel(); g.defaults = suite; g.openLogEnabled = false; g.openURL = { _ in }
+                g.fixture = fixture
+                var verifyCalls = 0
+                g.verifyFetch = { verifyCalls += 1; Thread.sleep(forTimeInterval: 1.2); return answer }
+                g.refresh()
+                g.refresh()
+                pump(1.0) { g.record != nil }
+                let early = g.record != nil && g.verifying && g.record?.outcomes == nil
+                g.refreshVerifyIfDue()
+                pump(4.0) { !g.verifying && g.verifyAt != nil }
+                let settled = name == "lands" ? (g.record?.outcomes != nil && g.verifyError == nil) : (g.verifyError != nil && g.record?.outcomes == nil)
+                log.append(early && verifyCalls == 1 && settled
+                           ? "PASS verify \(name): status shows while the outcome check runs, one check runs, then \(name == "lands" ? "its rows join the record" : "the failure is said, the record stays")"
+                           : "FAIL verify \(name): record before verify=\(early), checks run=\(verifyCalls), settled=\(settled)")
+            }
+        }
+
+        if demo {
+            demoStates(status, reader, at, now, suite, appearance, tag, out, &log)
+            waitStates(model, status, reader, indexFile, out, tag, appearance)
+        }
 
         let text = log.joined(separator: "\n") + "\n"
         try? text.write(to: out.appendingPathComponent("drive-\(tag).txt"), atomically: true, encoding: .utf8)
@@ -621,6 +688,80 @@ enum Probe {
         m.reading = .unavailable("the i-dream CLI is not installed (demo)")
         renderStatusItem(nil, m.reading, ap, out.appendingPathComponent("demo-status-unavailable-\(tag).png"))
         render(DropdownView(model: m), ap, out.appendingPathComponent("demo-dropdown-unavailable-\(tag).png"))
+    }
+
+    /// Every wait and hint state this app has, drawn one by one: the first load, a
+    /// failed or absent CLI, the outcome check running or failed, a job or hint
+    /// being changed, the index and settings reads, and the footer's hint lines.
+    /// The scale is 0 so a wait that shows only after a second shows at once.
+    private static func waitStates(_ model: (StatusDoc, ReaderDoc) -> AppModel, _ status: StatusDoc, _ reader: ReaderDoc,
+                                   _ indexFile: URL?, _ out: URL, _ tag: String, _ ap: NSAppearance) {
+        WaitDelay.scale = 0
+        defer { WaitDelay.scale = 1 }
+        func shot(_ name: String) -> URL { out.appendingPathComponent("wait-\(name)-\(tag).png") }
+        let suite = UserDefaults(suiteName: "dev.i-dream.bar.probe")!
+
+        let loading = AppModel(); loading.defaults = suite; loading.reading = .loading
+        render(DropdownView(model: loading, height: DropdownView.height), ap, shot("dropdown-loading"))
+        render(DashboardView(model: loading, fullHeight: true), ap, shot("dash-loading"), width: 1280)
+        let failed = AppModel(); failed.defaults = suite; failed.reading = .failed("i-dream status --json did not finish in 25 s")
+        render(DropdownView(model: failed, height: DropdownView.height), ap, shot("dropdown-failed"))
+        render(DashboardView(model: failed, fullHeight: true), ap, shot("dash-failed"), width: 1280)
+        let gone = AppModel(); gone.defaults = suite; gone.reading = .unavailable("the i-dream CLI is not installed (looked in ~/.local/bin, ~/.cargo/bin, /opt/homebrew/bin)")
+        render(DropdownView(model: gone, height: DropdownView.height), ap, shot("dropdown-unavailable"))
+        render(DashboardView(model: gone, fullHeight: true), ap, shot("dash-unavailable"), width: 1280)
+
+        // The outcome check: running with no earlier answer, and failed.
+        // Built with no outcome document, as the first read is before the check answers.
+        func withoutVerify() -> AppModel {
+            let m = model(status, reader)
+            m.record = RecordBuilder.build(status: status, reader: reader, now: Date(), fetchedAt: Date(), lastLook: m.lastLook, verify: nil)
+            return m
+        }
+        let checking = withoutVerify(); checking.verifying = true
+        render(DropdownView(model: checking), ap, shot("dropdown-checking"))
+        render(DashboardView(model: checking, fullHeight: true), ap, shot("dash-checking"), width: 1280)
+        let broke = withoutVerify()
+        broke.verifyError = "the outcome check did not finish in 25 s"
+        render(DropdownView(model: broke), ap, shot("dropdown-verify-failed"))
+        render(DashboardView(model: broke, fullHeight: true), ap, shot("dash-verify-failed"), width: 1280)
+
+        // A job being started, with the footer line on it.
+        let jb = model(status, reader)
+        if let j = jb.record?.jobs.first {
+            jb.jobBusy[j.name] = "Starting \(j.title.lowercased())"
+            jb.help.text = "Starting \(j.title.lowercased())"
+            render(DropdownView(model: jb, height: DropdownView.height), ap, shot("dropdown-job-busy"))
+        }
+
+        // The footer line over the things it explains.
+        let ago = absoluteTime(Date().addingTimeInterval(-11 * 3600))
+        for (name, text) in [("hint-age", "Last ran \(ago)"), ("hint-disabled", "Answer the question below first"),
+                             ("hint-strip", "Nudges that matched in 7 days (opens Landing)"), ("hint-read", "Read from the CLI at \(ago)")] {
+            let h = model(status, reader); h.help.text = text
+            render(DropdownView(model: h, height: DropdownView.height), ap, shot(name))
+        }
+
+        // The lists: index not read yet, index failed, a hint being changed.
+        let waiting = model(status, reader); waiting.pane = .hints
+        render(DashboardView(model: waiting, fullHeight: true), ap, shot("dash-index-waiting"), width: 1280)
+        let nope = model(status, reader); nope.pane = .hints; nope.indexError = "index --json did not finish"
+        render(DashboardView(model: nope, fullHeight: true), ap, shot("dash-index-failed"), width: 1280)
+        if let indexFile {
+            let mf = model(status, reader); mf.indexFixture = indexFile; mf.loadIndex(sync: true); mf.pane = .hints
+            if let h = mf.listRows(.hints).first(where: { $0.kind == "hint" }) {
+                mf.lists[.hints] = ListState(expanded: h.id)
+                mf.flipBusy.insert(h.id)
+                render(DashboardView(model: mf, fullHeight: true), ap, shot("dash-hint-busy"), width: 1280)
+            }
+        }
+
+        // Settings: a change saving, and one that failed.
+        let sb = model(status, reader); sb.pane = .settings; sb.settings.load(sync: true); sb.settings.busy = "Saving the setting"
+        render(DashboardView(model: sb, fullHeight: true), ap, shot("dash-settings-busy"), width: 1280)
+        let se = model(status, reader); se.pane = .settings; se.settings.load(sync: true)
+        se.settings.error = "Not done: config set did not finish in 40 s. Try again, or run the same command in a terminal"
+        render(DashboardView(model: se, fullHeight: true), ap, shot("dash-settings-failed"), width: 1280)
     }
 
     private static func describe(_ s: Scope) -> String {

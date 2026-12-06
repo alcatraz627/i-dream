@@ -204,7 +204,15 @@ struct SearchPanel: View {
                     Button { model.setSearchQuery("") } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(P.fg3) }
                         .buttonStyle(.plain).help("Clear the search")
                 }
-                Text(indexNote(flat.count)).font(F.mono).foregroundStyle(model.indexError != nil && model.index == nil ? P.amber : P.fg3).lineLimit(1).fixedSize()
+                if model.index == nil && model.indexError == nil {
+                    Busy(text: "Reading the index", color: P.fg3).afterDelay(1)
+                } else {
+                    if model.index == nil {
+                        Button("Try again") { model.loadIndex(force: true) }.buttonStyle(.plain).font(F.meta).foregroundStyle(P.blue)
+                    }
+                    Text(indexNote(flat.count)).font(F.mono).foregroundStyle(model.indexError != nil && model.index == nil ? P.amber : P.fg3).lineLimit(1).fixedSize()
+                        .help(indexHelp(flat.count))
+                }
             }
             .padding(12)
             .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
@@ -249,9 +257,15 @@ struct SearchPanel: View {
     }
 
     private func indexNote(_ found: Int) -> String {
-        guard let i = model.index else { return model.indexError == nil ? "reading the index…" : "index unavailable" }
+        guard let i = model.index else { return "index unavailable" }
         if found > 0 { return "\(min(model.globalSearch.selected, found - 1) + 1) of \(found) · \(i.entries.count.formatted()) items" }
         return "\(i.entries.count.formatted()) items"
+    }
+
+    private func indexHelp(_ found: Int) -> String {
+        guard let i = model.index else { return model.indexError ?? "" }
+        if found > 0 { return "Result \(min(model.globalSearch.selected, found - 1) + 1) of \(found), \(i.entries.count.formatted()) items indexed" }
+        return "\(i.entries.count.formatted()) items indexed"
     }
 
     private func resultRow(_ e: IndexEntry, selected: Bool) -> some View {
@@ -266,6 +280,7 @@ struct SearchPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(e.title)
     }
 }
 
@@ -281,7 +296,7 @@ struct DetailCard: View {
             FieldLines(detail: e.detail, fields: e.fields ?? [:])
             HStack(spacing: 6) {
                 IdChip(model: model, id: e.id)
-                if let at = e.at.flatMap(parseDate) { Text("· \(ageText(Date().timeIntervalSince(at))) ago").font(F.meta).foregroundStyle(P.fg3) }
+                if let at = e.at.flatMap(parseDate) { Text("· \(ageText(Date().timeIntervalSince(at))) ago").font(F.meta).foregroundStyle(P.fg3).help(absoluteTime(at)) }
             }
             if let rel = e.related, !rel.isEmpty {
                 SectionLabel(text: "points at")
@@ -291,6 +306,7 @@ struct DetailCard: View {
                         Text(target.map { "\($0.kind): \($0.title)" } ?? id).font(F.meta).foregroundStyle(P.teal).lineLimit(1)
                     }
                     .buttonStyle(.plain)
+                    .help(target.map { "\($0.kind): \($0.title)" } ?? id)
                 }
                 if rel.count > 24 { Text("and \(rel.count - 24) more").font(F.meta).foregroundStyle(P.fg3) }
             }

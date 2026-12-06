@@ -91,11 +91,15 @@ extension AppModel {
 
     /// Flip a hint or nudge, then re-read the index so the row shows its new state.
     func flipIntervention(_ id: String, promote: Bool) {
+        guard !flipBusy.contains(id) else { return }
+        flipBusy.insert(id)
+        flipNote = nil
         let args = ["promotions", promote ? "--promote" : "--demote", id]
         let run = runCLI
         DispatchQueue.global(qos: .userInitiated).async {
             let (ok, out) = run(args)
             DispatchQueue.main.async {
+                self.flipBusy.remove(id)
                 self.flipNote = (id, ok ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "could not flip: \(out)", !ok || out.contains("✗"))
                 self.loadIndex(force: true)
             }
@@ -261,6 +265,8 @@ struct IdChip: View {
     @ObservedObject var model: AppModel
     var id: String
     var label: String?
+    /// The item's whole title when the label is cut short.
+    var title: String? = nil
 
     var body: some View {
         HStack(spacing: 3) {
@@ -268,12 +274,13 @@ struct IdChip: View {
                 Text(label ?? id).font(.system(size: 9.5 * F.k, design: label == nil ? .monospaced : .default)).foregroundStyle(P.blue).lineLimit(1)
             }
             .buttonStyle(.plain)
-            .help("open \(id)")
+            .help("Open \(title ?? id)")
             Button {
                 NSPasteboard.general.clearContents(); NSPasteboard.general.setString(id, forType: .string)
             } label: { Image(systemName: "doc.on.doc").font(.system(size: 8)).foregroundStyle(P.fg3) }
             .buttonStyle(.plain)
-            .help("copy \(id)")
+            .help("Copy the id")
+            .accessibilityLabel("Copy the id")
         }
         .padding(.horizontal, 5).padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 4).fill(P.card2))
@@ -293,9 +300,7 @@ struct ListPane: View {
         let st = model.list(pane)
         VStack(alignment: .leading, spacing: 10) {
             PaneHeader(pane: pane)
-            if model.index == nil {
-                Text(model.indexError ?? "reading the index…").font(F.meta).foregroundStyle(P.fg3)
-            }
+            if model.index == nil { IndexWait(model: model) }
             SearchField(text: st.search, prompt: "search \(pane.title.lowercased())", token: model.searchFocusToken)
             if let col = spec.chipColumn { chips(col, spec) }
             VStack(alignment: .leading, spacing: 0) {
@@ -332,12 +337,39 @@ struct ListPane: View {
     private func header(_ spec: ListSpec) -> some View {
         HStack(spacing: 8) {
             Text("ITEM").frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(spec.columns, id: \.self) { c in Text(c.uppercased()).frame(width: width(c), alignment: .leading) }
-            Text("WHEN").frame(width: 60, alignment: .trailing)
+            ForEach(spec.columns, id: \.self) { c in Text(c.uppercased()).frame(width: width(c), alignment: .leading).help(Self.columnHelp(c)) }
+            Text("WHEN").frame(width: 60, alignment: .trailing).help("How long ago it happened")
         }
         .font(F.label).tracking(0.6).foregroundStyle(P.fg3)
         .padding(.horizontal, 8).padding(.vertical, 5)
         .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
+    }
+
+    /// One phrase per column, from the glossary's longer definitions.
+    static func columnHelp(_ c: String) -> String {
+        switch c {
+        case "cited": "Sessions that echoed its tag, of those checked"
+        case "shown to": "Sessions that saw it at their start"
+        case "votes": "Down for a correction, up for praise"
+        case "fires": "Times it was shown, of the most it may be"
+        case "promoted by": "You, or its own evidence"
+        case "corrections": "Prompts that corrected or praised Claude"
+        case "exit": "The exit code of the run"
+        case "by": "Who made it"
+        case "confidence": "How sure the insight is"
+        case "intention": "The intention it supports"
+        case "sessions": "Sessions that saw it"
+        case "shown": "Items shown to the session"
+        case "state": "Live, candidate or shadow"
+        case "status": "Where it stands"
+        case "category": "What kind it is"
+        case "finding": "The finding it answers"
+        case "domain": "The signal area it came from"
+        case "job": "The job that ran"
+        case "outcome": "How the run ended"
+        case "week": "The week of the reader run"
+        default: c
+        }
     }
 
     private func width(_ c: String) -> CGFloat {
@@ -365,12 +397,13 @@ struct ListPane: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(e.title.isEmpty ? e.id : e.title).font(F.meta).foregroundStyle(P.fg).lineLimit(open ? nil : 1)
                     }
-                    .help(e.id)
+                    .help(e.title.isEmpty ? e.id : e.title)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(spec.columns, id: \.self) { c in
                         Text(e.fields?[c] ?? "").font(F.meta).foregroundStyle(P.fg2).lineLimit(1).frame(width: width(c), alignment: .leading)
+                            .help(e.fields?[c] ?? "")
                     }
-                    AgeText(age: e.at.flatMap(parseDate).map { r.now.timeIntervalSince($0) }).frame(width: 60, alignment: .trailing)
+                    AgeText(age: e.at.flatMap(parseDate).map { r.now.timeIntervalSince($0) }, now: r.now).frame(width: 60, alignment: .trailing)
                 }
                 .contentShape(Rectangle())
             }
@@ -401,7 +434,8 @@ struct ListPane: View {
                 SectionLabel(text: "points at")
                 WrapLayout(spacing: 4) {
                     ForEach(rel.prefix(40), id: \.self) { id in
-                        IdChip(model: model, id: id, label: model.index.flatMap { AppModel.resolve(id, in: $0) }.map { "\($0.kind): \($0.title.prefix(48))" })
+                        IdChip(model: model, id: id, label: model.index.flatMap { AppModel.resolve(id, in: $0) }.map { "\($0.kind): \($0.title.prefix(48))" },
+                               title: model.index.flatMap { AppModel.resolve(id, in: $0) }.map(\.title))
                     }
                 }
                 if rel.count > 40 { Text("and \(rel.count - 40) more").font(F.meta).foregroundStyle(P.fg3) }
@@ -410,7 +444,7 @@ struct ListPane: View {
             if !back.isEmpty {
                 SectionLabel(text: "pointed at by")
                 WrapLayout(spacing: 4) {
-                    ForEach(back.prefix(40), id: \.uid) { b in IdChip(model: model, id: b.id, label: "\(b.kind): \(b.title.prefix(48))") }
+                    ForEach(back.prefix(40), id: \.uid) { b in IdChip(model: model, id: b.id, label: "\(b.kind): \(b.title.prefix(48))", title: b.title) }
                 }
             }
         }
@@ -420,16 +454,23 @@ struct ListPane: View {
     /// Promote to live or demote to shadow, through `i-dream promotions`.
     private func flipControls(_ e: IndexEntry) -> some View {
         let state = e.fields?["state"] ?? ""
+        let busy = model.flipBusy.contains(e.id)
         return HStack(spacing: 10) {
-            if state != "live" {
-                Button { model.flipIntervention(e.id, promote: true) } label: { Label("Promote to live", systemImage: "arrow.up.circle").font(F.meta) }
-                    .buttonStyle(.plain).foregroundStyle(P.blue)
+            if busy {
+                Busy(text: "Changing the hint")
+            } else {
+                if state != "live" {
+                    Button { model.flipIntervention(e.id, promote: true) } label: { Label("Promote to live", systemImage: "arrow.up.circle").font(F.meta) }
+                        .buttonStyle(.plain).foregroundStyle(P.blue)
+                        .help("Show it to sessions from now on")
+                }
+                if state != "shadow" {
+                    Button { model.flipIntervention(e.id, promote: false) } label: { Label("Demote to shadow", systemImage: "arrow.down.circle").font(F.meta) }
+                        .buttonStyle(.plain).foregroundStyle(P.blue)
+                        .help("Stop showing it and only count it")
+                }
             }
-            if state != "shadow" {
-                Button { model.flipIntervention(e.id, promote: false) } label: { Label("Demote to shadow", systemImage: "arrow.down.circle").font(F.meta) }
-                    .buttonStyle(.plain).foregroundStyle(P.blue)
-            }
-            if let n = model.flipNote, n.id == e.id {
+            if let n = model.flipNote, n.id == e.id, !busy {
                 Text(n.text).font(F.meta).foregroundStyle(n.failed ? P.red : P.fg2)
             }
         }
@@ -438,5 +479,38 @@ struct ListPane: View {
     /// Items whose related ids name this one: the way back along a link.
     private func backlinks(_ e: IndexEntry) -> [IndexEntry] {
         (model.index?.entries ?? []).filter { $0.related?.contains(e.id) == true && $0.uid != e.uid }
+    }
+}
+
+/// The index is not here yet. Under a second it shows nothing; after that, a
+/// spinner; when the read failed, the reason and a way to try again.
+struct IndexWait: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        if let why = model.indexError {
+            HStack(spacing: 8) {
+                Label("Could not read the index: \(why)", systemImage: "xmark.octagon").font(F.meta).foregroundStyle(P.red)
+                Button("Try again") { model.loadIndex(force: true) }.buttonStyle(.plain).font(F.meta).foregroundStyle(P.blue)
+            }
+        } else {
+            Busy(text: "Reading the index", color: P.fg3).afterDelay(1)
+        }
+    }
+}
+
+extension View {
+    /// Shows nothing for the first `seconds`, so a wait that ends sooner never flashes.
+    func afterDelay(_ seconds: Double) -> some View { modifier(AfterDelay(seconds: seconds)) }
+}
+
+/// The headless probe sets the scale to 0 so a picture can show a wait that a person would see after the delay.
+enum WaitDelay { static var scale = 1.0 }
+
+private struct AfterDelay: ViewModifier {
+    var seconds: Double
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content.opacity(shown ? 1 : 0)
+            .task { try? await Task.sleep(nanoseconds: UInt64(seconds * WaitDelay.scale * 1_000_000_000)); shown = true }
     }
 }

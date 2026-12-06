@@ -51,19 +51,11 @@ struct DashboardView: View {
                             case .settings: SettingsPane(model: model)
                             }
                         } else {
-                            Text(stateText).font(F.body).foregroundStyle(P.fg2).padding(30)
+                            DashboardEmpty(model: model)
                         }
                     }
                     .padding(.horizontal, 18).padding(.vertical, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var stateText: String {
-        switch model.reading {
-        case .loading: "reading status…"
-        case .failed(let w), .unavailable(let w): w
-        default: ""
-        }
     }
 
     private var sidebar: some View {
@@ -81,7 +73,7 @@ struct DashboardView: View {
                     .frame(height: 44)
                     .background(RoundedRectangle(cornerRadius: 6).fill(P.card))
                     .padding(.horizontal, 4).padding(.bottom, 6)
-                    .onHover { help.text = $0 ? "the week's cycles; click opens Flow" : "" }
+                    .onHover { help.text = $0 ? "Cycles of the last 7 days (opens Flow)" : "" }
             }
             SidebarPrefs(model: model, help: help).padding(.bottom, 6)
             navItem(.settings)
@@ -125,7 +117,7 @@ struct DashboardView: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .help("Search everything (⌘F). ⌘G and ⇧⌘G step through the results.")
+        .help(lastSearch.isEmpty ? "Search everything (⌘F)" : "Search everything, last: \(lastSearch) (⌘F)")
     }
 
     private var lastSearch: String {
@@ -138,7 +130,7 @@ struct DashboardView: View {
                 Image(systemName: p.icon).font(.system(size: 12)).frame(width: 16)
                 Text(p.title).font(F.body.weight(model.pane == p ? .semibold : .regular))
                 Spacer()
-                if let s = attention(p) { Dot(color: P.sev(s), size: 6) }
+                if let s = attention(p) { Dot(color: P.sev(s), size: 6).help(attentionPhrase(p)).accessibilityLabel(attentionPhrase(p)) }
             }
             .foregroundStyle(model.pane == p ? P.fg : P.fg2)
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -148,6 +140,19 @@ struct DashboardView: View {
         .buttonStyle(.plain)
         // The selected place is already highlighted; a focus ring here reads as a second selection.
         .focusEffectDisabled()
+        .help(Pane.work.firstIndex(of: p).map { "\(p.title) (⌘\($0 + 1))" } ?? p.title)
+    }
+
+    /// What a sidebar dot counts, in words.
+    private func attentionPhrase(_ p: Pane) -> String {
+        guard let r = model.record else { return "" }
+        switch p {
+        case .ledger: return !r.dead.isEmpty ? plural(r.dead.count, "dead source") : "\(plural(r.count(.stale), "stale source"))"
+        case .reader: return "\(plural(r.awaitingItems, "item")) waiting on you"
+        case .landing: return plural(r.effects.filter(\.gateCandidate).count, "gate candidate")
+        case .changes: return plural(r.since.unseen.count, "unseen change")
+        default: return ""
+        }
     }
 
     /// A dot beside a place only when something there is not green.
@@ -167,9 +172,19 @@ struct DashboardView: View {
             Text(help.text.isEmpty ? keyHint : help.text).font(F.meta).foregroundStyle(P.fg3)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
+            if model.verifying {
+                Busy(text: "Checking outcomes", color: P.fg3)
+            } else if let why = model.verifyError {
+                Button { model.refreshVerifyIfDue(force: true) } label: {
+                    Text("Outcome checks did not run, try again").font(F.meta).foregroundStyle(P.amber)
+                }
+                .buttonStyle(.plain).help(why)
+            }
             switch model.reading {
             case .fresh(let at): Text("read \(ageText(Date().timeIntervalSince(at))) ago").font(F.meta).foregroundStyle(P.fg3)
+                .help("Read from the CLI at \(absoluteTime(at))")
             case .stale(let at, let why): Text("as of \(ageText(Date().timeIntervalSince(at))): \(why)").font(F.meta).foregroundStyle(P.amber)
+                .help("Last good read at \(absoluteTime(at))")
             default: EmptyView()
             }
         }
@@ -233,7 +248,6 @@ struct SidebarPrefs: View {
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
                     .help("\(name): \(label)")
-                    .onHover { help.text = $0 ? "\(name.lowercased()): \(label.lowercased())" : "" }
                     .accessibilityLabel("\(name) \(label)")
                 }
             }
@@ -269,7 +283,7 @@ struct PaneHeader: View {
             }
             let line = status ?? about.line
             if !line.isEmpty {
-                Text(line).font(F.meta).foregroundStyle(P.fg2).lineLimit(status == nil ? 1 : 2).truncationMode(.tail)
+                Text(line).font(F.meta).foregroundStyle(P.fg2).lineLimit(status == nil ? 1 : 2).truncationMode(.tail).help(line)
             }
             if showing {
                 VStack(alignment: .leading, spacing: 3) {
@@ -304,6 +318,7 @@ struct SearchField: View {
                 .onExitCommand { focused = false }
             Text("/").font(F.mono).foregroundStyle(P.fg3)
                 .padding(.horizontal, 4).overlay(RoundedRectangle(cornerRadius: 3).stroke(P.hair, lineWidth: 0.5))
+                .help("Focus search (/)")
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
         .frame(width: 300)
@@ -383,36 +398,36 @@ struct FlowPane: View {
         let landedIn = r.armed.filter { parseDate($0.ts).map(inRange) ?? false }
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 7), alignment: .leading, spacing: 8) {
             stage("antenna.radiowaves.left.and.right", "Signals", r.sources.count, "sources",
-                  age: r.sources.compactMap(\.writtenAge).min(),
+                  age: r.sources.compactMap(\.writtenAge).min(), tip: "newest write",
                   ["\(r.eventsTotal.formatted()) events, 28-day window", "\(r.count(.fresh)) fresh · \(r.count(.stale)) stale · \(r.dead.count) dead", "not ranged: a window, not a time series"],
                   Dive(pane: .ledger))
             stage("sparkles", "Patterns", extracted, "extracted",
-                  age: r.lastProductive.map { r.now.timeIntervalSince($0) },
+                  age: r.lastProductive.map { r.now.timeIntervalSince($0) }, tip: "last productive cycle",
                   ["\(r.patternTotal) in the store", "\(r.patterns.filter { $0.trend == "worsening" }.count) worsening this week", "from \(plural(journal.count, "cycle")) in range"],
                   Dive(pane: .patterns))
             stage("point.3.connected.trianglepath.dotted", "Associations", linked, "found",
-                  age: r.lastProductive.map { r.now.timeIntervalSince($0) },
+                  age: r.lastProductive.map { r.now.timeIntervalSince($0) }, tip: "last productive cycle",
                   ["\(r.associations.count) live links", "\(r.patterns.filter { $0.links.isEmpty }.count) drawn patterns unlinked"],
                   Dive(pane: .patterns))
             stage("text.magnifyingglass", "Findings", findingsIn.count, "named",
-                  age: r.reconAt.map { r.now.timeIntervalSince($0) },
+                  age: r.reconAt.map { r.now.timeIntervalSince($0) }, tip: "latest daily recon",
                   ["\(r.reconClusters.count) clusters in the latest recon", "\(r.noiseNamed) named as noise", "\(plural(runsIn.count, "weekly run")) in range"],
                   Dive(pane: .reader))
             stage("tray.and.arrow.down", "Filed", filedIn, "on a page",
-                  age: parseDate(r.runs.first?.at).map { r.now.timeIntervalSince($0) },
+                  age: parseDate(r.runs.first?.at).map { r.now.timeIntervalSince($0) }, tip: "latest weekly run",
                   ["items the weekly run put on a page for you", "\(r.filed.count) filed as proposals from your answers" + (r.filed.isEmpty ? "" : ": " + r.filedStatusLine), "\(r.awaitingItems) still waiting on you"],
                   Dive(pane: .reader))
             stage("lock.shield", "Landed", landedIn.count, "armed",
-                  age: r.armed.compactMap { parseDate($0.ts) }.max().map { r.now.timeIntervalSince($0) },
+                  age: r.armed.compactMap { parseDate($0.ts) }.max().map { r.now.timeIntervalSince($0) }, tip: "latest gate armed",
                   ["gates armed from your answers", "\(r.interventions.live) live nudges overall"],
                   Dive(pane: .landing))
             stage("ruler", "Effect", r.effects.filter { $0.delta != 0 }.count, "moved, not measured",
-                  age: 7 * 86400, [r.recordingShort, "a real measure waits on the before/after design"],
+                  age: nil, tip: nil, [r.recordingShort, "a real measure waits on the before/after design"],
                   Dive(pane: .landing))
         }
     }
 
-    private func stage(_ icon: String, _ name: String, _ n: Int, _ noun: String, age: TimeInterval?, _ lines: [String], _ d: Dive) -> some View {
+    private func stage(_ icon: String, _ name: String, _ n: Int, _ noun: String, age: TimeInterval?, tip: String?, _ lines: [String], _ d: Dive) -> some View {
         Button { model.open(d) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
@@ -423,7 +438,7 @@ struct FlowPane: View {
                     Text("\(n)").font(F.big).foregroundStyle(P.fg)
                     Text(noun).font(F.meta).foregroundStyle(P.fg2)
                     Spacer(minLength: 0)
-                    AgeText(age: age)
+                    if age != nil { AgeText(age: age, now: r.now, tip: tip) }
                 }
                 ForEach(lines, id: \.self) { l in
                     Text(l).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
@@ -433,6 +448,7 @@ struct FlowPane: View {
             .card()
         }
         .buttonStyle(.plain)
+        .help("Open \(d.pane.title)")
     }
 
     private var cycleLog: some View {
@@ -549,5 +565,50 @@ struct ChainRow: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Before there is a record
+
+/// What the dashboard shows until the first read lands: nothing for the first
+/// second (the read takes about 0.15 s), then the pane's own header over grey
+/// bars where the numbers will be. A read that failed or found no CLI says what
+/// to do next.
+struct DashboardEmpty: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        switch model.reading {
+        case .loading, .fresh, .stale: loading
+        case .failed(let why):
+            VStack(alignment: .leading, spacing: 8) {
+                Label(why, systemImage: "xmark.octagon").font(F.body).foregroundStyle(P.red).fixedSize(horizontal: false, vertical: true)
+                Button("Try again") { model.refresh() }.font(F.meta)
+            }.padding(30)
+        case .unavailable(let why):
+            VStack(alignment: .leading, spacing: 6) {
+                Label(why, systemImage: "minus.circle").font(F.body).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                Text("Install i-dream, then reopen this window").font(F.meta).foregroundStyle(P.fg3)
+            }.padding(30)
+        }
+    }
+
+    private var loading: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PaneHeader(pane: model.pane)
+            SkeletonBar(width: nil, height: 120).frame(maxWidth: .infinity)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), alignment: .leading, spacing: 8) {
+                ForEach(0..<8, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 8) {
+                        SkeletonBar(width: 70, height: 8)
+                        SkeletonBar(width: 40, height: 18)
+                        SkeletonBar(width: nil, height: 8)
+                        SkeletonBar(width: 110, height: 8)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 100, alignment: .topLeading).card()
+                }
+            }
+            Busy(text: "Reading status", color: P.fg3)
+        }
+        .afterDelay(1)
     }
 }

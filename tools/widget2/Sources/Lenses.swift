@@ -242,9 +242,9 @@ struct Constellation: View {
             .overlay(alignment: .bottomTrailing) {
                 if big {
                     HStack(spacing: 4) {
-                        zoomButton("minus.magnifyingglass") { zoom = max(0.6, zoom / 1.3); zoomStart = zoom }
-                        zoomButton("arrow.counterclockwise") { zoom = 1; zoomStart = 1; pan = .zero; panStart = .zero }
-                        zoomButton("plus.magnifyingglass") { zoom = min(4, zoom * 1.3); zoomStart = zoom }
+                        zoomButton("minus.magnifyingglass", "Zoom out") { zoom = max(0.6, zoom / 1.3); zoomStart = zoom }
+                        zoomButton("arrow.counterclockwise", "Reset the view") { zoom = 1; zoomStart = 1; pan = .zero; panStart = .zero }
+                        zoomButton("plus.magnifyingglass", "Zoom in") { zoom = min(4, zoom * 1.3); zoomStart = zoom }
                     }
                     .padding(8)
                 }
@@ -279,7 +279,7 @@ struct Constellation: View {
 
     private func dist(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
 
-    private func zoomButton(_ icon: String, _ action: @escaping () -> Void) -> some View {
+    private func zoomButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 11)).foregroundStyle(P.fg2)
                 .frame(width: 24, height: 22)
@@ -288,6 +288,8 @@ struct Constellation: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 

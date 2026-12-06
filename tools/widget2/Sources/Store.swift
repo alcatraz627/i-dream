@@ -55,7 +55,15 @@ final class AppModel: ObservableObject {
     /// Last `verify --json` read, kept between its slower refreshes (the check
     /// scans a week of transcripts, about a second and a half).
     private var verify: VerifyDoc?
-    private var verifyAt: Date?
+    private(set) var verifyAt: Date?
+    private var refreshing = false
+    private var lastOK: (status: StatusDoc, reader: ReaderDoc, at: Date)?
+    /// True while the outcome checks run, so System says "Checking" and not "nothing wrong".
+    @Published var verifying = false
+    /// Why the last outcome check gave nothing; nil when it answered.
+    @Published var verifyError: String?
+    /// The probe swaps this to stand in for the slow `verify --json`.
+    var verifyFetch: (() -> (doc: VerifyDoc?, error: String?))?
     var fixedNow: Date?
     private var timer: Timer?
     private var asleep = false
@@ -71,6 +79,8 @@ final class AppModel: ObservableObject {
     var indexFixture: URL?
     /// What the last promote or demote said, for the row it was on.
     @Published var flipNote: (id: String, text: String, failed: Bool)?
+    /// Hints being promoted or demoted right now; their buttons wait.
+    @Published var flipBusy: Set<String> = []
     /// Runs an `i-dream` subcommand; the probe swaps it so it never flips a live hint.
     var runCLI: ([String]) -> (ok: Bool, out: String) = { args in
         guard let bin = Runner.idreamBinary() else { return (false, "i-dream binary not found") }
@@ -162,42 +172,58 @@ final class AppModel: ObservableObject {
     /// The Run early click. A review (it makes a model call and fills a page
     /// for the owner) asks first; anything else starts at once.
     func requestRun(_ j: JobRow) {
-        if j.asksFirst { confirmRun = j.name } else { runJob(j.name) }
+        guard jobBusy[j.name] == nil else { return }
+        if j.asksFirst { confirmRun = j.name } else { runJob(j.name, title: j.title.lowercased()) }
     }
 
     /// The probe swaps this so a drive never starts a real job.
     var onRunJob: ((String) -> Void)?
 
+    /// Jobs with a request in flight, by name, each with the phrase that says what
+    /// is happening. A second click on the same job does nothing until it lands.
+    @Published var jobBusy: [String: String] = [:]
+
     /// Start a job now; it runs detached, so this returns at once.
-    func runJob(_ name: String) {
+    func runJob(_ name: String, title: String? = nil) {
+        guard jobBusy[name] == nil else { return }
         if let onRunJob { onRunJob(name); return }
         let clicked = Date()
-        jobAction(["jobs", "run", name]) { ok in if ok { self.jobStarted[name] = clicked } }
+        jobAction(name, "Starting \(title ?? name)", ["jobs", "run", name]) { ok in if ok { self.jobStarted[name] = clicked } }
     }
 
     /// Hold a job and run it `hours` from now instead.
     func delayJob(_ name: String, hours: Double) {
-        jobAction(["jobs", "delay", name, "--hours", String(hours)])
+        jobAction(name, "Delaying", ["jobs", "delay", name, "--hours", String(hours)])
     }
 
     /// Hold a job until a given local time.
     func delayJob(_ name: String, until: Date) {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd'T'HH:mm"
-        jobAction(["jobs", "delay", name, "--until", f.string(from: until)])
+        jobAction(name, "Delaying", ["jobs", "delay", name, "--until", f.string(from: until)])
     }
 
     func cancelHold(_ name: String) {
-        jobAction(["jobs", "cancel", name])
+        jobAction(name, "Cancelling the delay", ["jobs", "cancel", name])
     }
 
-    private func jobAction(_ args: [String], after: @escaping (Bool) -> Void = { _ in }) {
-        guard let bin = Runner.idreamBinary() else { jobNote = ("the i-dream CLI is not installed", true); return }
+    /// Runs a `jobs` subcommand; the probe swaps it so a drive never touches the scheduler.
+    var runJobCLI: ([String]) -> (ok: Bool, text: String, failed: Bool) = { args in
+        guard let bin = Runner.idreamBinary() else { return (false, "the i-dream CLI is not installed", true) }
+        let r = Runner.run(bin, args, timeout: 40)
+        let text = r.failure ?? String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (r.ok, text, r.failure != nil)
+    }
+
+    private func jobAction(_ name: String, _ busy: String, _ args: [String], after: @escaping (Bool) -> Void = { _ in }) {
+        guard jobBusy[name] == nil else { return }
+        jobBusy[name] = busy
+        let run = runJobCLI
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Runner.run(bin, args, timeout: 40)
-            let text = r.failure ?? String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let r = run(args)
             DispatchQueue.main.async {
-                self.jobNote = (text, r.failure != nil)
+                self.jobBusy[name] = nil
+                self.jobNote = (r.text, r.failed)
                 after(r.ok)
                 self.refresh()
             }
@@ -232,17 +258,43 @@ final class AppModel: ObservableObject {
         timer = t
     }
 
+    /// Reads status and the reader at once (about 0.15 s) and shows them; the
+    /// outcome checks, which take about two seconds, fill in when they land.
+    /// A tick that arrives while a read is still running is skipped.
     func refresh(completion: (() -> Void)? = nil) {
+        if refreshing { completion?(); return }
+        refreshing = true
         let fixture = self.fixture
-        let due = fixture == nil && (verifyAt.map { Date().timeIntervalSince($0) > 300 } ?? true)
         DispatchQueue.global(qos: .utility).async {
             let result = Self.fetch(fixture: fixture)
-            let fresh = due ? Self.fetchVerify() : nil
             DispatchQueue.main.async {
-                if due { self.verifyAt = Date() }
-                if let fresh { self.verify = fresh }
+                self.refreshing = false
                 self.apply(result)
+                if case .ok(let s, let r, let at) = result {
+                    self.lastOK = (s, r, at)
+                    self.refreshVerifyIfDue()
+                }
                 completion?()
+            }
+        }
+    }
+
+    /// Re-run the outcome checks when the last answer is over five minutes old,
+    /// or a minute after a failed one. `force` is the Retry button.
+    func refreshVerifyIfDue(force: Bool = false) {
+        guard fixture == nil || verifyFetch != nil, !verifying else { return }
+        let limit: TimeInterval = verifyError == nil ? 300 : 60
+        if !force, let at = verifyAt, Date().timeIntervalSince(at) < limit { return }
+        verifying = true
+        let fetch = verifyFetch ?? { Self.fetchVerifyResult() }
+        DispatchQueue.global(qos: .utility).async {
+            let res = fetch()
+            DispatchQueue.main.async {
+                self.verifying = false
+                self.verifyAt = Date()
+                if let doc = res.doc { self.verify = doc; self.verifyError = nil } else { self.verifyError = res.error }
+                // Rebuild from the last read so the outcome rows join the record.
+                if let ok = self.lastOK { self.apply(.ok(ok.status, ok.reader, ok.at)) }
             }
         }
     }
@@ -250,21 +302,25 @@ final class AppModel: ObservableObject {
     /// Synchronous load for the headless probe, which has no run loop to wait on.
     func loadNow() { apply(Self.fetch(fixture: fixture)) }
 
-    /// The outcome rows. A feed that cannot be read is nil and the dropdown
-    /// shows no outcome rows; it never fails the whole record.
-    static func fetchVerify(file: URL? = nil) -> VerifyDoc? {
+    /// The outcome rows, or a sentence saying why there are none. A feed that
+    /// cannot be read never fails the whole record, but it is said on screen.
+    static func fetchVerifyResult(file: URL? = nil) -> (doc: VerifyDoc?, error: String?) {
         let data: Data
         if let file {
-            guard let d = try? Data(contentsOf: file) else { return nil }
+            guard let d = try? Data(contentsOf: file) else { return (nil, "the outcome file could not be read") }
             data = d
         } else {
-            guard let bin = Runner.idreamBinary() else { return nil }
+            guard let bin = Runner.idreamBinary() else { return (nil, "the i-dream CLI is not installed") }
             let r = Runner.run(bin, ["verify", "--json"], timeout: 25)
-            guard r.launched, !r.timedOut else { return nil }
+            guard r.launched else { return (nil, "the outcome check could not start") }
+            guard !r.timedOut else { return (nil, "the outcome check did not finish in 25 s") }
             data = r.out
         }
-        return try? JSONDecoder().decode(VerifyDoc.self, from: data)
+        guard let doc = try? JSONDecoder().decode(VerifyDoc.self, from: data) else { return (nil, "the outcome check gave an answer that could not be read") }
+        return (doc, nil)
     }
+
+    static func fetchVerify(file: URL? = nil) -> VerifyDoc? { fetchVerifyResult(file: file).doc }
 
     enum Fetch { case ok(StatusDoc, ReaderDoc, Date), fail(String), absent(String) }
 

@@ -30,10 +30,10 @@ struct LedgerPane: View {
             Chip(icon: "clock.badge.exclamationmark", text: "stale", count: r.count(.stale), on: model.ledger.states == [.stale]) { model.ledger.states = model.ledger.states == [.stale] ? [] : [.stale] }
             Chip(icon: "minus.circle", text: "idle", count: r.count(.idle), on: model.ledger.states == [.idle]) { model.ledger.states = model.ledger.states == [.idle] ? [] : [.idle] }
             if let b = busiest {
-                Chip(icon: b.icon, text: "busiest: \(b.id), \(b.events ?? 0) events") { model.open(Dive(pane: .ledger, scope: .source(b.id))) }
+                Chip(icon: b.icon, text: "busiest: \(b.id), \(b.events ?? 0) events", help: "Open the busiest source") { model.open(Dive(pane: .ledger, scope: .source(b.id))) }
             }
             if let o = oldest {
-                Chip(icon: o.icon, text: "oldest write: \(o.id), \(ageText(o.writtenAge))") { model.open(Dive(pane: .ledger, scope: .source(o.id))) }
+                Chip(icon: o.icon, text: "oldest write: \(o.id), \(ageText(o.writtenAge))", help: "Open the source written longest ago") { model.open(Dive(pane: .ledger, scope: .source(o.id))) }
             }
         }
     }
@@ -47,7 +47,7 @@ struct LedgerPane: View {
             return model.ledgerRows(f).count
         }
         return HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 11)).foregroundStyle(P.fg3)
+            Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 11)).foregroundStyle(P.fg3).help("Filter").accessibilityLabel("Filter")
             ForEach(Health.allCases, id: \.self) { h in
                 Chip(icon: h.icon, text: h.word, count: count(states: base.states.union([h])), on: base.states.contains(h)) { toggle(&model.ledger.states, h) }
             }
@@ -65,11 +65,11 @@ struct LedgerPane: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("SOURCE").frame(width: 170, alignment: .leading)
-                Text("STATE").frame(width: 80, alignment: .leading)
-                Text("WRITTEN").frame(width: 170, alignment: .leading)
-                Text("READ").frame(width: 70, alignment: .leading)
-                Text("EVENTS").frame(width: 60, alignment: .trailing)
-                Text("CONSUMER").frame(maxWidth: .infinity, alignment: .leading)
+                Text("STATE").frame(width: 80, alignment: .leading).help("Fresh, stale, dead, idle or retired")
+                Text("WRITTEN").frame(width: 170, alignment: .leading).help("When the source last wrote")
+                Text("READ").frame(width: 70, alignment: .leading).help("When its consumer last read it")
+                Text("EVENTS").frame(width: 60, alignment: .trailing).help("Events in the 28-day window")
+                Text("CONSUMER").frame(maxWidth: .infinity, alignment: .leading).help("What reads the source")
             }
             .font(F.label).foregroundStyle(P.fg3).padding(.horizontal, 8).padding(.vertical, 5)
             .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
@@ -113,9 +113,10 @@ struct LedgerPane: View {
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 2).fill(s.health == .fresh || s.health == .idle || s.health == .retired ? P.fg3.opacity(0.5) : P.health(s.health))
                     .frame(width: max(3, 90 * CGFloat(log1p(s.writtenAge ?? 0) / log1p(maxAge))), height: 5)
-                AgeText(age: s.writtenAge, cadence: s.cadence, warn: s.health == .stale || s.health == .dead)
+                    .help("Age of the last write, log scale")
+                AgeText(age: s.writtenAge, cadence: s.cadence, warn: s.health == .stale || s.health == .dead, now: r.now)
             }.frame(width: 170, alignment: .leading)
-            AgeText(age: s.readAge).frame(width: 70, alignment: .leading)
+            AgeText(age: s.readAge, now: r.now).frame(width: 70, alignment: .leading)
             Text(s.events.map { $0.formatted() } ?? "—").font(F.mono).foregroundStyle(P.fg2).frame(width: 60, alignment: .trailing)
             Text(s.consumer).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -227,8 +228,8 @@ struct PatternsPane: View {
         let strongest = r.patterns.first
         let reinforced = r.patterns.filter { $0.trend == "reinforced" }.max { ($0.last7 - $0.prior7) < ($1.last7 - $1.prior7) }
         return HStack(spacing: 8) {
-            if let s = strongest { Chip(icon: "sparkles", text: "strongest: rank 1, \(String(format: "%.2f", s.strength))") { model.open(Dive(pane: .patterns, scope: .pattern(s.id))) } }
-            if let s = reinforced { Chip(icon: "arrow.up.right", text: "most reinforced: +\(s.last7 - s.prior7) this week") { model.open(Dive(pane: .patterns, scope: .pattern(s.id))) } }
+            if let s = strongest { Chip(icon: "sparkles", text: "strongest: rank 1, \(String(format: "%.2f", s.strength))", help: "Open the strongest pattern") { model.open(Dive(pane: .patterns, scope: .pattern(s.id))) } }
+            if let s = reinforced { Chip(icon: "arrow.up.right", text: "most reinforced: +\(s.last7 - s.prior7) this week", help: "Open the most reinforced pattern") { model.open(Dive(pane: .patterns, scope: .pattern(s.id))) } }
             Chip(icon: "exclamationmark.triangle", text: "worsening", count: r.patterns.filter { $0.trend == "worsening" }.count, on: model.patterns.trends == ["worsening"]) {
                 model.patterns.trends = model.patterns.trends == ["worsening"] ? [] : ["worsening"]
             }
@@ -246,13 +247,13 @@ struct PatternsPane: View {
         }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 11)).foregroundStyle(P.fg3)
+                Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 11)).foregroundStyle(P.fg3).help("Filter").accessibilityLabel("Filter")
                 ForEach(r.patternsByCategory.keys.sorted(), id: \.self) { c in
                     Chip(icon: "circle.fill", text: c, count: count(cats: base.cats.union([c])), on: base.cats.contains(c), tint: P.category(c)) { toggle(&model.patterns.cats, c) }
                 }
             }
             HStack(spacing: 6) {
-                Image(systemName: "chart.line.uptrend.xyaxis").font(.system(size: 11)).foregroundStyle(P.fg3)
+                Image(systemName: "chart.line.uptrend.xyaxis").font(.system(size: 11)).foregroundStyle(P.fg3).help("Trend").accessibilityLabel("Trend")
                 ForEach(["new", "worsening", "reinforced", "easing", "steady", "quiet"], id: \.self) { t in
                     Chip(icon: nil, text: t, count: count(trends: base.trends.union([t])), on: base.trends.contains(t)) { toggle(&model.patterns.trends, t) }
                 }
@@ -308,7 +309,7 @@ struct PatternsPane: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(a.hypothesis).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
                         if let o = byId[other] {
-                            Chip(icon: "point.3.connected.trianglepath.dotted", text: "linked: rank \(o.rank), \(String(format: "%.2f", a.confidence)) confidence") {
+                            Chip(icon: "point.3.connected.trianglepath.dotted", text: "linked: rank \(o.rank), \(String(format: "%.2f", a.confidence)) confidence", help: "Open the linked pattern") {
                                 model.open(Dive(pane: .patterns, scope: .pattern(o.id)))
                             }
                         }
@@ -358,10 +359,10 @@ struct ReaderPane: View {
     private var runsTimeline: some View {
         let f = DateFormatter(); f.dateFormat = "EEE d MMM HH:mm"
         return HStack(spacing: 8) {
-            Image(systemName: "calendar").font(.system(size: 11)).foregroundStyle(P.fg3)
+            Image(systemName: "calendar").font(.system(size: 11)).foregroundStyle(P.fg3).help("Weekly runs").accessibilityLabel("Weekly runs")
             ForEach(r.runs, id: \.week) { run in
                 let on = (model.reader.run ?? r.runs.first?.week) == run.week
-                Chip(icon: "text.magnifyingglass", text: "\(run.week) · \(parseDate(run.at).map { f.string(from: $0) } ?? "no date") · \(plural(run.items.count, "item"))", on: on, clearable: false) {
+                Chip(icon: "text.magnifyingglass", text: "\(run.week) · \(parseDate(run.at).map { f.string(from: $0) } ?? "no date") · \(plural(run.items.count, "item"))", on: on, clearable: false, help: "Show the \(run.week) run") {
                     model.reader.run = run.week; model.reader.selected = 0; model.reader.expanded = nil
                 }
             }
@@ -379,7 +380,7 @@ struct ReaderPane: View {
             Stat(icon: "square.stack.3d.up", n: run?.forwarded.count ?? 0, noun: "clusters forwarded to naming")
             Stat(icon: "text.magnifyingglass", n: named.filter { $0.kind != "noise" }.count, noun: "named findings")
             if awaiting > 0, let u = run?.page_url.flatMap(URL.init(string:)) {
-                Chip(icon: "person.crop.circle.badge.exclamationmark", text: "awaiting you, open the page", count: awaiting) { model.openURL(u) }
+                Chip(icon: "person.crop.circle.badge.exclamationmark", text: "awaiting you, open the page", count: awaiting, help: "Open the decision page") { model.openURL(u) }
             } else {
                 Stat(icon: "person.crop.circle.badge.exclamationmark", n: awaiting, noun: "awaiting you")
             }
@@ -399,7 +400,7 @@ struct ReaderPane: View {
             return model.readerCards(f).count
         }
         return HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 11)).foregroundStyle(P.fg3)
+            Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 11)).foregroundStyle(P.fg3).help("Filter").accessibilityLabel("Filter")
             ForEach(kinds, id: \.self) { k in
                 Chip(icon: findingIcon(k), text: k, count: count(kinds: base.kinds.union([k])), on: base.kinds.contains(k)) { toggle(&model.reader.kinds, k) }
             }
@@ -611,11 +612,11 @@ struct LandingPane: View {
             Stat(icon: "lock.shield", n: r.armed.count, noun: "gates armed from your answers")
             Stat(icon: "tray.and.arrow.down", n: r.filed.count, noun: "proposals filed from your answers")
             if let u = r.awaitingPages.first?.url, r.findings.contains(where: \.awaiting) {
-                Chip(icon: "person.crop.circle.badge.exclamationmark", text: "awaiting you, open the page", count: r.findings.filter(\.awaiting).count) { model.openURL(u) }
+                Chip(icon: "person.crop.circle.badge.exclamationmark", text: "awaiting you, open the page", count: r.findings.filter(\.awaiting).count, help: "Open the decision page") { model.openURL(u) }
             } else {
                 Stat(icon: "person.crop.circle.badge.exclamationmark", n: r.findings.filter(\.awaiting).count, noun: "awaiting you")
             }
-            Chip(icon: "lock.shield", text: "gate candidates", count: r.effects.filter(\.gateCandidate).count, on: model.landing.groups == ["gate candidate"]) {
+            Chip(icon: "lock.shield", text: "gate candidates", count: r.effects.filter(\.gateCandidate).count, on: model.landing.groups == ["gate candidate"], help: "Filter to slugs that need a hook") {
                 model.landing.groups = model.landing.groups == ["gate candidate"] ? [] : ["gate candidate"]
             }
         }
@@ -628,7 +629,7 @@ struct LandingPane: View {
             return model.landingEffects(f).count
         }
         return HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 11)).foregroundStyle(P.fg3)
+            Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 11)).foregroundStyle(P.fg3).help("Filter").accessibilityLabel("Filter")
             ForEach(["worsening", "easing", "flat", "credited", "unattributed", "gate candidate"], id: \.self) { g in
                 Chip(icon: nil, text: g, count: count(g), on: base.groups.contains(g)) { toggle(&model.landing.groups, g) }
             }
@@ -643,11 +644,11 @@ struct LandingPane: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("SLUG").frame(maxWidth: .infinity, alignment: .leading)
-                Text("WEEK BEFORE · THIS WEEK").frame(width: 190, alignment: .leading)
-                Text("MOVE").frame(width: 44, alignment: .trailing)
-                Text("TOTAL").frame(width: 44, alignment: .trailing)
-                Text("LAST").frame(width: 50, alignment: .trailing)
-                Text("CREDITED TO").frame(width: 170, alignment: .leading)
+                Text("WEEK BEFORE · THIS WEEK").frame(width: 190, alignment: .leading).help("Atone events, the week before and this week")
+                Text("MOVE").frame(width: 44, alignment: .trailing).help("Change from the week before to this week")
+                Text("TOTAL").frame(width: 44, alignment: .trailing).help("All atone events for the slug")
+                Text("LAST").frame(width: 50, alignment: .trailing).help("Time since the last event")
+                Text("CREDITED TO").frame(width: 170, alignment: .leading).help("The landing that gets the credit for the move")
             }
             .font(F.label).foregroundStyle(P.fg3).padding(.horizontal, 8).padding(.vertical, 5)
             .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
@@ -656,7 +657,7 @@ struct LandingPane: View {
                 Button { model.landing.selected = i; model.landing.focus = model.landing.focus == e.slug ? nil : e.slug } label: {
                     HStack(spacing: 8) {
                         HStack(spacing: 6) {
-                            if e.gateCandidate { Image(systemName: "lock.shield").font(.system(size: 10)).foregroundStyle(P.amber) }
+                            if e.gateCandidate { Image(systemName: "lock.shield").font(.system(size: 10)).foregroundStyle(P.amber).help("Gate candidate: needs a hook").accessibilityLabel("Gate candidate") }
                             Text(e.slug).font(F.meta).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 4) {
@@ -665,7 +666,7 @@ struct LandingPane: View {
                         }.frame(width: 190, alignment: .leading)
                         Text("\(e.delta > 0 ? "+" : "")\(e.delta)").font(F.mono).foregroundStyle(e.delta > 0 ? P.amber : e.delta < 0 ? (e.landing == nil ? P.fg2 : P.green) : P.fg3).frame(width: 44, alignment: .trailing)
                         Text("\(e.total)").font(F.mono).foregroundStyle(P.fg2).frame(width: 44, alignment: .trailing)
-                        AgeText(age: e.last.map { r.now.timeIntervalSince($0) }).frame(width: 50, alignment: .trailing)
+                        AgeText(age: e.last.map { r.now.timeIntervalSince($0) }, now: r.now).frame(width: 50, alignment: .trailing)
                         Text(e.landing ?? e.recentLanding ?? "unattributed").font(F.meta).foregroundStyle(e.landing == nil ? P.fg3 : P.fg2).fixedSize(horizontal: false, vertical: true).frame(width: 170, alignment: .leading)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 5)
@@ -710,23 +711,27 @@ struct ChangeRow: View {
     var change: Change
     var now: Date
     var unseen: Bool
+    /// Set in the popover, where tooltips never show; the hints go to its footer.
+    var help: HoverHelp? = nil
     var open: (Dive) -> Void
 
     var body: some View {
         Button { open(change.dive) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Dot(color: unseen ? P.amber : P.fg3, size: 6)
+                    .hint(unseen ? "Not seen yet" : "Seen", help, rest: "Open where it happened")
                 Text(change.kindWord.uppercased()).font(F.label).tracking(0.6).foregroundStyle(P.fg3).frame(width: 74, alignment: .leading)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(change.text).font(F.meta).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
                     Text("because " + change.cause).font(F.meta).foregroundStyle(P.fg2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 6)
-                AgeText(age: now.timeIntervalSince(change.seen))
+                AgeText(age: now.timeIntervalSince(change.seen), now: now, help: help, rest: "Open where it happened")
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hint("Open where it happened", help)
     }
 }
 

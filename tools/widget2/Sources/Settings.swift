@@ -34,7 +34,7 @@ enum JSONValue: Decodable {
         case .number(let n): return n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n)
         case .bool(let b): return b ? "on" : "off"
         case .array(let a): return a.map(\.display).joined(separator: ", ")
-        case .object: return "…"
+        case .object: return "a group of settings"
         case .null: return "not set"
         }
     }
@@ -112,16 +112,16 @@ final class SettingsModel: ObservableObject {
     }
 
     /// Queue one command, say what happened, then reload the report.
-    private func perform(_ what: String, _ exe: String?, _ args: [String], after: @escaping (Bool) -> Void = { _ in }) {
-        guard let exe else { error = "could not find the command to run"; return }
-        busy = what
+    private func perform(_ what: String, doing: String, _ exe: String?, _ args: [String], after: @escaping (Bool) -> Void = { _ in }) {
+        guard let exe else { error = "Could not find the command to run"; return }
+        busy = doing
         queued += 1
         serial.async {
             let r = Runner.run(exe, args, timeout: 40)
             DispatchQueue.main.async {
                 self.queued -= 1
                 if self.queued == 0 { self.busy = nil }
-                if let f = r.failure { self.error = f; self.notice = nil } else { self.error = nil; self.notice = what }
+                if let f = r.failure { self.error = "Not done: \(f). Try again, or run the same command in a terminal"; self.notice = nil } else { self.error = nil; self.notice = what }
                 after(r.ok)
                 self.revision += 1
                 if self.queued == 0 { self.load() }
@@ -132,7 +132,7 @@ final class SettingsModel: ObservableObject {
     func set(_ key: String, _ value: String) {
         let applies = doc?.applies(key)
         if applies == "restart", original[key] == nil, let was = current(key) { original[key] = was }
-        perform("saved", Runner.idreamBinary(), ["config", "set", key, value]) { ok in
+        perform("saved", doing: "Saving the setting", Runner.idreamBinary(), ["config", "set", key, value]) { ok in
             guard ok, applies == "restart" else { return }
             // Setting a key back to where it started needs no restart.
             if self.original[key] == value { self.pendingRestart.remove(key) } else { self.pendingRestart.insert(key) }
@@ -140,7 +140,7 @@ final class SettingsModel: ObservableObject {
     }
 
     func restartDaemon() {
-        perform("daemon restarted", Runner.idreamBinary(), ["service", "start"]) { ok in
+        perform("daemon restarted", doing: "Restarting the daemon", Runner.idreamBinary(), ["service", "start"]) { ok in
             if ok { self.pendingRestart = []; self.original = [:] }
         }
     }
@@ -148,7 +148,7 @@ final class SettingsModel: ObservableObject {
     /// Pause or resume one of the reader's scheduled runs through gcc-schedule,
     /// which keeps launchd, its registry and the Calendar companion in step.
     func setSchedule(_ name: String, on: Bool) {
-        perform(on ? "schedule resumed" : "schedule paused", Self.scheduleTool(), [on ? "enable" : "disable", name]) { ok in
+        perform(on ? "schedule resumed" : "schedule paused", doing: on ? "Resuming the schedule" : "Pausing the schedule", Self.scheduleTool(), [on ? "enable" : "disable", name]) { ok in
             if ok { self.switched[name] = on }
         }
     }
@@ -198,7 +198,7 @@ struct SettingsPane: View {
         if let e = s.error {
             Label(e, systemImage: "xmark.octagon").font(F.meta).foregroundStyle(P.red).fixedSize(horizontal: false, vertical: true)
         } else if let b = s.busy {
-            Label("\(b)…", systemImage: "hourglass").font(F.meta).foregroundStyle(P.fg2)
+            Busy(text: b)
         } else if let n = s.notice {
             Label(n, systemImage: "checkmark.circle").font(F.meta).foregroundStyle(P.green)
         }
@@ -208,6 +208,7 @@ struct SettingsPane: View {
                 Text("\(plural(s.pendingRestart.count, "change")) waits for a daemon restart").font(F.body)
                 Spacer()
                 Button("Restart daemon") { s.restartDaemon() }.disabled(s.busy != nil)
+                    .help(s.busy != nil ? "Wait for the current change to finish" : "Restart so the change takes effect")
             }
             .card()
         }
@@ -301,10 +302,11 @@ struct ControlsTab: View {
                     modules(d)
                 }
                 .disabled(s.busy != nil)
+                .help(s.busy != nil ? "Waiting for the last change to save" : "")
                 widget
             }
         } else if s.error == nil {
-            Text("reading settings…").font(F.meta).foregroundStyle(P.fg2)
+            Busy(text: "Reading the settings").afterDelay(1)
         }
     }
 
@@ -334,6 +336,7 @@ struct ControlsTab: View {
                     Toggle("", isOn: Binding(get: { s.isOn(sc, jobs: jobs) }, set: { s.setSchedule(sc.name, on: $0) }))
                         .toggleStyle(.switch).labelsHidden()
                         .disabled(!sc.registered || SettingsModel.scheduleTool() == nil)
+                        .help(!sc.registered ? "Not registered in gcc-schedule" : SettingsModel.scheduleTool() == nil ? "The gcc-schedule tool was not found" : "")
                 }
             }
         }
@@ -375,6 +378,7 @@ struct ControlsTab: View {
                     s.set("limits.output_tokens_5h", new ? "40000" : "0")
                     s.set("limits.output_tokens_7d", new ? "500000" : "0")
                 })).toggleStyle(.switch).labelsHidden().disabled(inactive)
+                    .help(inactive ? "The account-wide gate is in charge" : "")
             }
             if on {
                 Group {
@@ -389,6 +393,7 @@ struct ControlsTab: View {
                     }
                 }
                 .disabled(inactive)
+                .help(inactive ? "The account-wide gate is in charge" : "")
             }
         }
     }
@@ -439,7 +444,7 @@ struct ControlsTab: View {
                 Text("Dock").font(F.body).frame(width: 110, alignment: .leading)
                 Toggle("Show in Dock and app switcher", isOn: $inSwitcher)
                     .toggleStyle(.switch).controlSize(.small)
-                    .help("While this window is open. macOS shows the Dock icon and the app switcher entry together.")
+                    .help("Dock icon and app switcher entry while open")
                     .onChange(of: inSwitcher) { _, _ in AppDelegate.applySwitcher(windowOpen: true) }
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -449,6 +454,7 @@ struct ControlsTab: View {
             }
             Button("Forget my last look") { model.defaults.removeObject(forKey: AppModel.lookKey); model.refresh() }
                 .font(F.meta)
+                .help("Reset what counts as new since you last looked")
         }
     }
 }
@@ -549,7 +555,7 @@ struct AllSettingsTab: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else if s.error == nil {
-            Text("reading settings…").font(F.meta).foregroundStyle(P.fg2)
+            Busy(text: "Reading the settings").afterDelay(1)
         }
     }
 

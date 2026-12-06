@@ -119,6 +119,17 @@ func tomorrowAt(_ hour: Int, _ now: Date) -> Date {
     return cal.date(bySettingHour: hour, minute: 0, second: 0, of: t) ?? t
 }
 
+/// A moment as a person writes it down: "Sun 6 Dec 04:31". The tooltip behind
+/// every relative age says this, so "11h" can be checked against the clock.
+func absoluteTime(_ at: Date) -> String {
+    let f = DateFormatter()
+    f.dateFormat = "EEE d MMM HH:mm"
+    return f.string(from: at)
+}
+
+/// The moment an age counted back from `now` points at.
+func absoluteTime(age: TimeInterval, now: Date) -> String { absoluteTime(now.addingTimeInterval(-age)) }
+
 struct Dot: View {
     var color: Color
     var size: CGFloat = 7
@@ -140,7 +151,9 @@ struct SectionLabel: View {
 }
 
 /// The age of a reading. Grey while fresh; amber with "as of" once past twice
-/// its cadence, the old value staying on screen.
+/// its cadence, the old value staying on screen. Hovering it gives the clock
+/// time: in the popover on the footer line (pass `help`, and `rest`, the line
+/// to fall back to when the pointer leaves), in a window as a tooltip.
 struct AgeText: View {
     var age: TimeInterval?
     var cadence: TimeInterval? = nil
@@ -148,10 +161,23 @@ struct AgeText: View {
     /// Amber only when the row's own verdict is stale or dead, so the age
     /// never contradicts the row's dot.
     var warn = true
+    /// The moment the age was counted from; the clock time is worked back from it.
+    var now: Date? = nil
+    /// What the moment is, for the tooltip: "Last productive cycle".
+    var tip: String? = nil
+    var help: HoverHelp? = nil
+    var rest = ""
     var body: some View {
         let stale = (cadence.map { c in (age ?? 0) > 2 * c } ?? false)
-        Text((note.map { "\($0) " } ?? "") + (stale ? "as of " : "") + ageText(age))
+        let label = Text((note.map { "\($0) " } ?? "") + (stale ? "as of " : "") + ageText(age))
             .font(F.mono).foregroundStyle(stale && warn ? P.amber : P.fg3).fixedSize()
+        if let age {
+            let when = absoluteTime(age: age, now: now ?? Date())
+            let phrase = (tip ?? note).map { "\($0.prefix(1).uppercased())\($0.dropFirst()) \(when)" } ?? when
+            label.hint(phrase, help, rest: rest)
+        } else {
+            label
+        }
     }
 }
 
@@ -165,6 +191,8 @@ struct Chip: View {
     /// False for a chip that selects rather than filters, so no clear mark shows.
     var clearable = true
     var tint: Color? = nil
+    /// What the chip does; by default it names the filter and what it holds.
+    var help: String? = nil
     var action: () -> Void
     var body: some View {
         Button(action: action) {
@@ -179,6 +207,12 @@ struct Chip: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? P.blue : P.hair, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
+        .help(help ?? defaultHelp)
+    }
+
+    private var defaultHelp: String {
+        if on { return "Clear the \(text) filter" }
+        return count.map { "Show only \(text) (\($0))" } ?? ""
     }
 }
 
@@ -201,8 +235,71 @@ final class HoverHelp: ObservableObject {
     @Published var text: String = ""
 }
 
+extension View {
+    /// The phrase for what the pointer is over: the footer line when a
+    /// `HoverHelp` is given (the popover, where tooltips never show), a tooltip
+    /// otherwise. `rest` is what the line falls back to on leaving, for an
+    /// element inside a row that has a phrase of its own.
+    @ViewBuilder func hint(_ text: String, _ help: HoverHelp?, rest: String = "") -> some View {
+        if let help {
+            self.onHover { help.text = $0 ? text : rest }
+        } else {
+            self.help(text)
+        }
+    }
+}
+
+/// A small spinner for a wait of a few seconds on one part. Still under Reduce Motion.
+struct Spinner: View {
+    var size: CGFloat = 10
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduce)) { t in
+            let turn = reduce ? 0 : t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9 * 360
+            Circle().trim(from: 0, to: 0.72)
+                .stroke(P.fg2, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                .rotationEffect(.degrees(turn))
+                .frame(width: size, height: size)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A spinner and the verb for what is happening: "Checking outcomes".
+struct Busy: View {
+    var text: String
+    var color: Color = P.fg2
+    var body: some View {
+        HStack(spacing: 5) {
+            Spinner()
+            Text(text).font(F.meta).foregroundStyle(color).lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}
+
+/// A grey bar standing where text will land; breathes slowly, still under Reduce Motion.
+struct SkeletonBar: View {
+    var width: CGFloat? = nil
+    var height: CGFloat = 9
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 15, paused: reduce)) { t in
+            let phase = reduce ? 0.5 : 0.5 + 0.5 * sin(t.date.timeIntervalSinceReferenceDate * 2.4)
+            RoundedRectangle(cornerRadius: min(height / 2, 8)).fill(P.fg3.opacity(0.18 + 0.14 * phase))
+                .frame(width: width, height: height)
+        }
+        .frame(width: width, height: height)
+        .accessibilityHidden(true)
+    }
+}
+
 struct CopyButton: View {
     var value: String
+    /// What gets copied, in a phrase: "Copy the command".
+    var what = "Copy"
+    var help: HoverHelp? = nil
     @State private var copied = false
     var body: some View {
         Button {
@@ -214,6 +311,7 @@ struct CopyButton: View {
             Label(copied ? "copied" : "copy", systemImage: copied ? "checkmark" : "doc.on.doc").font(F.meta)
         }
         .buttonStyle(.plain).foregroundStyle(P.blue)
+        .hint(what, help)
     }
 }
 

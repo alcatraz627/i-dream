@@ -77,7 +77,8 @@ enum StatusFace {
 
     static func tooltip(_ r: Record?) -> String {
         guard let r else { return "i-dream" }
-        var parts = ["last productive cycle " + ageText(r.lastProductive.map { r.now.timeIntervalSince($0) }) + " ago"]
+        var parts = ["last productive cycle " + ageText(r.lastProductive.map { r.now.timeIntervalSince($0) }) + " ago"
+                     + (r.lastProductive.map { ", " + absoluteTime($0) } ?? "")]
         if !r.since.unseen.isEmpty { parts.insert("\(plural(r.since.unseen.count, "change")) since you last looked", at: 0) }
         if r.awaitingItems > 0 { parts.append("\(plural(r.awaitingItems, "item")) waiting on you") }
         // The source's id and its raw reason belong in the Ledger pane, not a tooltip.
