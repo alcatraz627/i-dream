@@ -77,6 +77,7 @@ final class WindowDoc {
         var out: [String: Any] = ["meta": meta(m), "copy": copy(), "prefs": prefs(m)]
         out["flow"] = m.record.map { flow($0) } ?? NSNull()
         out["patterns"] = m.record.map { patterns($0) } ?? NSNull()
+        out["ledger"] = m.record.map { ledger($0) } ?? NSNull()
         return out
     }
 
@@ -288,6 +289,51 @@ final class WindowDoc {
                 "worsening": r.patterns.filter { $0.trend == "worsening" }.count,
                 "unlinked": r.patterns.filter { $0.links.isEmpty }.count,
             ] as [String: Any],
+        ]
+    }
+
+    // MARK: Ledger
+
+    /// Every source and every retired one, each with the words its row and
+    /// detail show, and the pane's fact counts. Which rows a filter keeps and
+    /// each chip's count are the page's (select.js), checked against
+    /// `AppModel.ledgerRows`.
+    static func ledger(_ r: Record) -> [String: Any] {
+        let maxAge = max(1, r.sources.compactMap(\.writtenAge).max() ?? 1)
+        func when(_ word: String, _ age: TimeInterval?) -> Any {
+            age.map { "\(word) \(absoluteTime(age: $0, now: r.now))" } ?? NSNull()
+        }
+        func source(_ s: Source) -> [String: Any] {
+            // An age past twice its cadence reads "as of", in amber only when the row's own verdict agrees (`AgeText`).
+            let asOf = s.cadence.map { (s.writtenAge ?? 0) > 2 * $0 } ?? false
+            let warn = s.health == .stale || s.health == .dead
+            return [
+                "id": s.id, "health": s.health.rawValue, "reason": s.reason, "consumer": s.consumer,
+                "kind": s.isLane && s.isDomain ? "lane and domain" : s.isLane ? "lane" : "domain",
+                "isLane": s.isLane, "isDomain": s.isDomain, "dim": s.dim || s.health == .retired,
+                // Seconds since the last write: the row order's second key, as `ledgerRows` sorts.
+                "age": s.writtenAge ?? NSNull(),
+                "written": s.writtenAge.map { (asOf ? "as of " : "") + ageText($0) } ?? NSNull(),
+                "writtenTip": when("Written", s.writtenAge), "writtenAmber": asOf && warn,
+                "read": s.readAge.map { ageText($0) } ?? NSNull(), "readTip": when("Read", s.readAge),
+                // Log scale, so a minute and a month both show; the longest write sets the full width.
+                "bar": s.writtenAge.map { (log1p($0) / log1p(maxAge) * 1000).rounded() / 1000 } ?? 0,
+                "events": s.events ?? NSNull(), "eventsText": s.events.map { $0.formatted() } ?? NSNull(),
+                "cadence": s.cadence.map { "\(Int($0 / 3600))h, stale past \(Int($0 / 1800))h" } ?? "none recorded (a reader domain)",
+                "writtenLine": "\(s.writtenAge.map { ageText($0) + " ago" } ?? "no write recorded"), read \(s.readAge.map { ageText($0) + " ago" } ?? "no read recorded")",
+                "fix": s.fix ?? NSNull(), "path": s.path.flatMap { $0.isEmpty ? nil : $0 } ?? NSNull(),
+            ]
+        }
+        let busiest = r.sources.filter { $0.events != nil }.max { ($0.events ?? 0) < ($1.events ?? 0) }
+        let oldest = r.sources.filter { $0.writtenAge != nil }.max { ($0.writtenAge ?? 0) < ($1.writtenAge ?? 0) }
+        return [
+            "sources": r.sources.map(source),
+            "retired": r.retired.map(source),
+            "healths": Health.allCases.map(\.rawValue),
+            "counts": ["dead": r.dead.count, "stale": r.count(.stale), "idle": r.count(.idle), "retired": r.retired.count],
+            "busiest": busiest.map { ["id": $0.id, "text": "busiest: \($0.id), \($0.events ?? 0) events"] } ?? NSNull(),
+            "oldest": oldest.map { ["id": $0.id, "text": "oldest write: \($0.id), \(ageText($0.writtenAge))"] } ?? NSNull(),
+            "retiredNote": r.retired.isEmpty ? NSNull() : "\(plural(r.retired.count, "retired source")) collapsed: \(r.retired.map(\.id).joined(separator: ", "))",
         ]
     }
 

@@ -509,10 +509,25 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             saveLayout(key, bytes)
             replyHandler(ok, nil)
         case "openInClaude":
-            guard let id = a["id"] as? String, let r = model?.record, let p = r.patterns.first(where: { $0.id == id }) else {
-                return refuse("openInClaude \(a)", replyHandler)
+            // The kind and id must name an item the record holds; the command is built here, never on the page.
+            guard let id = a["id"] as? String, let r = model?.record else { return refuse("openInClaude \(a)", replyHandler) }
+            switch a["kind"] as? String {
+            case "pattern":
+                guard let p = r.patterns.first(where: { $0.id == id }) else { return refuse("openInClaude \(a)", replyHandler) }
+                replyHandler(["command": OpenInClaude.command(kind: "pattern", id: p.id, title: p.text)], nil)
+            case "source":
+                guard let s = (r.sources + r.retired).first(where: { $0.id == id }) else { return refuse("openInClaude \(a)", replyHandler) }
+                replyHandler(["command": OpenInClaude.command(kind: "source", id: s.id, title: s.reason)], nil)
+            default:
+                refuse("openInClaude \(a)", replyHandler)
             }
-            replyHandler(["command": OpenInClaude.command(kind: "pattern", id: p.id, title: p.text)], nil)
+        case "openId":
+            // Swift resolves the id with its own index, in today's order, and routes the dive:
+            // a pane the page draws gets it back as a dive, any other opens natively.
+            guard let id = a["id"] as? String, !id.isEmpty, id.count <= 200, let model else { return refuse("openId \(a)", replyHandler) }
+            let found = model.openId(id)
+            if model.globalSearch.open { showNativeContent() }
+            replyHandler(["ok": true, "found": found], nil)
         case "ui.set":
             guard let model, let key = a["key"] as? String, let value = a["value"] as? String,
                   let allowed = Self.uiValues[key], allowed.contains(value) else { return refuse("ui.set \(a)", replyHandler) }
