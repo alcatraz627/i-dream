@@ -21,7 +21,7 @@ export const chain = {
       render(rows) {
         if (!list.parentNode) el.append(list);
         fill(list, rows.map((row, i) => h("div", {
-          class: "trail-row", data: { row: i, id: `chain:${row.id}` },
+          class: "trail-row crow", data: { row: i, id: `chain:${row.id}` },
         },
         waypoint(row, i, "finding"),
         h("span", { class: "trail-segment", "aria-hidden": "true" }),

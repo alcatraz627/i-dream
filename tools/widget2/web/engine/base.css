@@ -466,3 +466,137 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .st-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .st-control { justify-self: start; }
 }
+
+/* The surface of the parts a look may leave plain: Reader's findings, Landing's
+   register, the lists' stamps, Changes, the search rows, the open-item cards and
+   the Settings words. Colour is the palette's tokens alone and the face is the
+   system's, so a look gives these its character in its own skin.css. Librarium
+   draws every one of them itself and is left out; `:where` keeps this block's
+   weight at zero, so any rule a look writes wins. */
+:where(:root:not([data-theme="librarium"])) {
+  /* Stamps: where a finding, list item or change stands, boxed in small capitals. */
+  & :is(.rd-stamp, .ls-stamp, .ch-kind) { display: inline-block; font-size: 9.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; line-height: 15px; padding: 0 6px; border: 1px solid var(--hair-2); border-radius: 3px; color: var(--text-3); }
+  & .rd-stamp.tone-wait, & .rd-stamp.tone-warn { color: var(--warn); border-color: currentColor; }
+  & .rd-stamp.tone-ok, & .ls-stamp.v-live { color: var(--ok); border-color: currentColor; }
+  & .rd-stamp.tone-none, & .ls-stamp.v-shadow { border-style: dashed; }
+  & .ls-stamp.v-failed { color: var(--err); border-color: currentColor; background: color-mix(in srgb, var(--err) 12%, transparent); }
+  & .ch-kind { justify-self: start; white-space: nowrap; }
+  & .ch-row.unseen .ch-kind { color: var(--text-2); border-color: currentColor; }
+
+  /* Reader: the findings as cards, the run chips over them. */
+  & .rd-run { border: 1px solid var(--hair); }
+  & .rd-run:hover { background: var(--surface-hover); }
+  & .rd-run.on { border-color: var(--hair-2); background: var(--side-active); color: var(--text); }
+  & .rd-recon { color: var(--text-3); }
+  & .rd-high .chip-btn:hover, & .ln-high .chip-btn:hover { background: var(--surface-hover); }
+  & .ln-high .chip-btn.on { background: var(--side-active); border-color: currentColor; }
+  & :is(.rd-search, .ln-search):focus-within { border-color: var(--accent); }
+  & :is(.rd-search, .ln-search) { color: var(--text-3); }
+  & :is(.rd-search, .ln-search, .ls-search) kbd { border: 1px solid var(--hair-2); border-radius: 4px; padding: 0 5px; }
+  & .rd-mark.k-structural-need { background: var(--accent); }
+  & :is(.rd-mark.k-behavioral, .rd-mark.k-behavioural) { background: var(--warn); }
+  & .rd-card { padding: 12px 14px 10px 16px; background: var(--surface); border: 1px solid var(--hair-2); border-radius: 6px; box-shadow: var(--shadow, none); }
+  & .rd-card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 2px 2px 0; background: transparent; }
+  & .rd-card.cursor::before { background: var(--accent); }
+  & .rd-card.open { border-color: var(--accent); }
+  & .rd-face:hover .rd-title { color: var(--accent); }
+  & .rd-face:focus-visible { outline: none; }
+  & .rd-card:has(.rd-face:focus-visible) { box-shadow: 0 0 0 2px var(--accent); }
+  & .rd-kind { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+  & .rd-title { font-size: 15px; line-height: 1.3; font-weight: 550; color: var(--text); }
+  & .rd-why { font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+  & .rd-evn { font-size: 11px; color: var(--text-3); }
+  & .rd-detail { border-top: 1px solid var(--hair); padding-top: 8px; }
+  & .rd-h { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+  & .rd-ev-domain { font-size: 10.5px; color: var(--text-3); padding-top: 2px; overflow-wrap: anywhere; }
+  & .rd-ev-text { font-size: 12.5px; line-height: 1.4; color: var(--text); }
+  & .rd-ev-row.missing .rd-ev-text { color: var(--text-3); font-style: italic; }
+  & .rd-join { font-size: 11.5px; color: var(--text-3); }
+  & .rd-change { font-size: 13.5px; line-height: 1.4; color: var(--text); }
+  & .rd-foot { border-top: 1px solid var(--hair); padding-top: 8px; font-size: 12px; }
+  & .rd-rule { font-weight: 600; color: var(--warn); }
+  & .rd-empty { grid-column: 1 / -1; color: var(--text-3); }
+  & .rd-note p { line-height: 1.45; }
+  & .rd-fold { border-top: 1px solid var(--hair); padding-top: 8px; }
+  & .rd-fold-row { border-left: 2px solid var(--hair-2); margin: 4px 0; }
+
+  /* Landing: the line over the register, the register's ink, an open row's chain. */
+  & .ln-line { color: var(--text-3); }
+  & .ln-filed { color: var(--text-2); }
+  & .ln-title, & .ls-title { font-size: 16px; font-weight: 600; color: var(--text); }
+  & :is(.ln-cap, .ls-cap) .n { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  & :is(.ln-row, .ls-row).cursor { background: var(--surface-hover); box-shadow: inset 2px 0 0 var(--accent); }
+  & :is(.ln-row, .ls-row, .so-row):focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+  & :is(.ln-row, .ls-row, .ch-row, .so-row) { transition: background .15s; }
+  & .ln-slug { font-size: 13.5px; font-weight: 550; color: var(--text); line-height: 1.25; }
+  & .ln-gate { color: var(--warn); display: inline-grid; place-items: center; cursor: help; }
+  & :is(.ln-n, .ln-move, .ln-age, .ls-age, .ch-age) { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+  & :is(.ln-age, .ls-age, .ch-age) { color: var(--text-3); }
+  & :is(.ln-age, .ls-age, .ch-age)[title] { cursor: help; }
+  & .ln-n.prior { color: var(--text-3); }
+  & .ln-bar { background: var(--text-2); opacity: .5; }
+  & .ln-bar.prior { background: var(--text-3); opacity: .4; }
+  & .ln-bar.last { background: var(--text-2); opacity: .75; }
+  & .mv-up .ln-bar.last { background: var(--warn); opacity: .9; } & .mv-up .ln-move { color: var(--warn); }
+  & .mv-down .ln-bar.last { background: var(--ok); opacity: .9; } & .mv-down .ln-move { color: var(--ok); }
+  & .mv-flat .ln-move { color: var(--text-3); }
+  & .ln-credit { line-height: 1.3; overflow-wrap: anywhere; }
+  & .ln-credit.unc { color: var(--text-3); font-style: italic; }
+  & .ln-detail { padding: 12px 14px 10px; background: var(--surface-2); border: 1px solid var(--hair-2); border-radius: 6px; }
+  & :is(.ln-sum, .ln-named) { font-size: 12.5px; color: var(--text); }
+  & .ln-gate-line { font-size: 12.5px; color: var(--warn); }
+  & .ln-unnamed { font-size: 12.5px; color: var(--text-3); font-style: italic; }
+  & :is(.ln-empty, .ls-empty, .ls-more, .ch-empty) { color: var(--text-3); }
+
+  /* Lists and Changes. */
+  & .ls-search { color: var(--text-3); }
+  & .ls-search:focus-within { border-color: var(--accent); }
+  & .ls-entry.pinned .ls-row::after { content: "opened"; position: absolute; left: 4px; top: 3px; font-size: 8.5px; letter-spacing: .05em; color: var(--accent); text-transform: uppercase; }
+  & .ls-item { font-size: 13px; color: var(--text); --lh: 1.3; }
+  & .ls-detail { padding: 12px 14px 10px; background: var(--surface-2); border: 1px solid var(--hair-2); border-radius: 6px; }
+  & .ls-part { color: var(--text); }
+  & .ls-detail .fields dd { color: var(--text); }
+  & .ls-foot { border-top: 1px solid var(--hair); padding-top: 8px; }
+  & .ls-flip.busy { font-style: italic; }
+  & .ls-failed b { font-size: 14px; }
+  & .ch-line { color: var(--text-3); }
+  & .ch-row { font-size: 12.5px; color: var(--text-2); }
+  & .ch-row:last-child { border-bottom: 0; }
+  & .ch-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+  & .ch-text { font-size: 13.5px; line-height: 1.3; color: var(--text); }
+  & .ch-cause { font-size: 12px; color: var(--text-3); }
+  & .lb-label, & .bl-h, & .dc-h { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+  & .lb-text { background: var(--surface-2); border: 1px solid var(--hair); }
+  & :is(.bl-link, .dc-link) { border-left: 2px solid var(--hair-2); padding: 3px 0 3px 10px; color: var(--text-2); }
+  & :is(.bl-link, .dc-link):hover, & :is(.bl-link, .dc-link):focus-visible { border-left-color: var(--accent); color: var(--text); background: var(--surface-hover); text-decoration: none; outline: none; }
+
+  /* Search everything and the open-item card. */
+  & .so-head { border-bottom: 1px solid var(--hair-2); color: var(--text-3); }
+  & .so-head input::placeholder { color: var(--text-3); }
+  & .so-glabel { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  & .so-glabel::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
+  & .so-row.sel::before { content: ""; position: absolute; left: 2px; top: 50%; width: 6px; height: 2px; margin-top: -1px; background: var(--accent); border-radius: 1px; }
+  & .so-title { font-size: 13.5px; color: var(--text); }
+  & .dc-kind { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+  & .dc-title { font-size: 15px; line-height: 1.3; color: var(--text); }
+  & .dc-part { color: var(--text-2); }
+  & .dc-back { font-size: 12px; }
+  & .idchip-open { border: 1px solid var(--hair-2); background: var(--surface); }
+  & .idchip-open:hover { border-color: var(--accent); color: var(--text); text-decoration: none; }
+  & :is(.oic-label, .idchip-label) { letter-spacing: .02em; }
+
+  /* Settings. */
+  & .st-card-title { font-size: 14px; font-weight: 600; color: var(--text); }
+  & .st-card-title svg { color: var(--text-3); }
+  & .st-title { font-size: 13px; color: var(--text); }
+  & .st-tab.on svg { color: var(--accent); }
+  & .st-seg-opt:hover { background: var(--surface-hover); }
+  & .st-pick:hover:not(:disabled) { background: var(--surface-hover); }
+  & .st-pick.on small { color: var(--accent); }
+  & .st-pick.soon b { color: var(--text-3); }
+  & :is(.st-select, .st-number):focus-visible, & .st-number:focus { outline: none; border-color: var(--accent); }
+  & .st-pending { background: var(--surface); border: 1px solid var(--warn); }
+  & .st-colhead { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+  & .st-dl dt { color: var(--text-2); }
+  & .empty-failed b, & .empty-absent b { font-size: 15px; }
+}

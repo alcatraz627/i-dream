@@ -238,3 +238,6 @@
 .st-pick.on { border-color: var(--accent); }
 .st-pick.soon { border-style: dashed; background: transparent; }
 .st-card { padding: 10px 16px 12px; }
+.rd-card { border-radius: 12px; }
+.ln-detail, .ls-detail { border-radius: 10px; }
+.rd-stamp, .ls-stamp, .ch-kind { padding: 0 8px; border-radius: 9px; }

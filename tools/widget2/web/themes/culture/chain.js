@@ -34,7 +34,7 @@ export const chain = {
       render(rows) {
         if (!list.parentNode) el.append(list);
         fill(list, rows.map((row, i) => h("div", {
-          class: "immune-row", data: { row: i, id: `chain:${row.id}` },
+          class: "immune-row crow", data: { row: i, id: `chain:${row.id}` },
         }, ["finding", "landing", "effect"].map((key) => cell(row, i, key)))));
       },
       update(_, focus) {
