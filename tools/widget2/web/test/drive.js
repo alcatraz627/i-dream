@@ -24,7 +24,151 @@ window.__drive = async function (name, expected, opts = {}) {
     const kids = [...document.querySelector(".side").children].map((c) => `${c.className || c.tagName}:${Math.round(c.getBoundingClientRect().width)}/${c.scrollWidth}`);
     return [".app", ".side", ".main", ".pane-scroll", ".flow-body", ".ledger", ".cols"].map((q) => `NOTE ${w(q)}`).concat([`NOTE side kids ${kids.join(" ")}`, `NOTE innerWidth ${innerWidth}`]);
   }
+  if (name === "patterns") {
+    try { await drivePatterns(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
   if (name !== "flow") return [`FAIL unknown drive ${name}`];
+  async function drivePatterns() {
+    const P = A.patterns;
+    A.command("pane:patterns");
+    await P.whenLaid();
+    await wait(50);
+    const sec = A.store.get("patterns");
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const sortObj = (o) => Object.fromEntries(Object.entries(o).sort());
+    const body = () => document.body;
+
+    // Rows and chip counts equal Swift's for twelve filter states.
+    for (const x of expected.patternStates || []) {
+      P.setFilter(x.filter);
+      const st = P.state(), cc = P.chipCounts();
+      ok(same(st.rows, x.ids) && same(sortObj(cc.cats), sortObj(x.cats)) && same(sortObj(cc.trends), sortObj(x.trends)),
+        `rows and chip counts equal Swift's for "${x.name}"`, `${st.rows.length} rows, want ${x.ids.length}`);
+    }
+    if (!(expected.patternStates || []).length) out.push("FAIL no patternStates in the fixture");
+    P.clear();
+
+    // The third member of a real group of three or more: its card lists the whole group and its hypothesis.
+    const group = sec.associations.find((a) => a.members.length >= 3);
+    if (group) {
+      const third = group.members[2];
+      document.querySelector(`.desk-list .prow[data-id="${CSS.escape(third)}"]`).click();
+      await wait(20);
+      const card = document.querySelector(`.desk-card .icard[data-id="${CSS.escape(third)}"]`);
+      const x = document.querySelector(`.desk-card .xref[data-assoc="${CSS.escape(group.id)}"]`);
+      const listed = x ? [...x.querySelectorAll(".mem")].map((m) => m.dataset.id) : [];
+      const others = group.members.filter((m) => m !== third);
+      ok(!!card && !!x && x.querySelector(".hy").textContent === group.hypothesis.replace(/\s*—\s*/g, ", ") && others.every((m) => listed.includes(m)),
+        "the third member's card lists the whole group and its hypothesis", `${group.id}: ${group.members.length} members, listed ${listed.length} others`);
+      const nb = P.state().neighbours;
+      ok(others.every((m) => nb.includes(m)), "its neighbours include every other member of the group", `${others.filter((m) => !nb.includes(m)).length} missing of ${others.length}`);
+    } else out.push("FAIL no association with three or more members in the record");
+
+    // With a filter on, rank 8, Return, then j: the card shows rank 9 of the filtered list.
+    const big = (expected.patternStates || []).find((x) => x.ids.length >= 9 && x.filter.cats.length);
+    if (big) {
+      P.clear(); P.setFilter(big.filter); P.setCursor(-1); body().focus();
+      for (let i = 0; i < 8; i++) key("j", body());
+      key("Enter", body());
+      const s8 = P.state().sel;
+      key("j", body());
+      const s9 = P.state();
+      const cardId = document.querySelector(".desk-card .icard")?.dataset.id;
+      ok(s8 === big.ids[7] && s9.sel === big.ids[8] && cardId === big.ids[8] && s9.cursorId === big.ids[8],
+        `with "${big.name}" on, rank 8, return, j: the card shows rank 9 of the filtered list`, `${s8 === big.ids[7]} then ${cardId}`);
+
+      // Arrows walk the open card's neighbours and leave the list cursor where it was.
+      if (group && !P.state().neighbours.length) { P.select(group.members[2]); P.setCursor(8); }
+      const before = P.state();
+      let moved = null;
+      for (const k of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) { key(k, body()); if (P.state().sel !== before.sel) { moved = P.state(); break; } }
+      if (moved) ok(before.neighbours.includes(moved.sel) && moved.cursor === before.cursor, "arrows walk to a neighbour without moving the list cursor",
+        `${before.sel} -> ${moved.sel}, cursor ${before.cursor} -> ${moved.cursor}`);
+      else out.push(`NOTE rank 9 has no neighbour in any direction; arrow walk not exercised`);
+    } else out.push("FAIL no filter state with nine rows");
+
+    // A dimmed mark, filtered out, still opens its card on click.
+    P.clear(); P.setFilter({ cats: [sec.categories[0]] });
+    const dim = sec.nodes.find((n) => n.category !== sec.categories[0]);
+    const gn = P.graph().nodes[P.graph().byId.get(dim.id)];
+    P.camera(gn.x, gn.y, 1.6);
+    await wait(20);
+    const [cx, cy] = P.nodeAt(dim.id);
+    const over = document.querySelector(".pt-over");
+    ptr("pointerdown", over, cx, cy); ptr("pointerup", over, cx, cy);
+    await wait(20);
+    ok(P.state().sel === dim.id && !P.state().rows.includes(dim.id) && !!document.querySelector(`.desk-card .icard[data-id="${CSS.escape(dim.id)}"]`),
+      "a dimmed mark is clickable and opens its card", `${P.state().sel} (${dim.category} under ${sec.categories[0]})`);
+
+    // Keys: / focuses search; the esc ladder; f.
+    P.clear(); body().focus();
+    key("/", body());
+    ok(document.activeElement?.id === "pt-q", "/ focuses the search field");
+    const q = document.activeElement;
+    q.value = "verif"; q.dispatchEvent(new Event("input", { bubbles: true }));
+    q.value = "verify"; q.dispatchEvent(new Event("input", { bubbles: true }));
+    ok(document.activeElement === q && q.isConnected && P.state().search === "verify" && P.state().rows.length > 0,
+      "typing in search keeps the field focused and filters the list", `${P.state().rows.length} rows for "verify"`);
+    key("Escape", q);
+    ok(document.activeElement !== q && P.state().search === "verify", "esc in the field leaves it and keeps the text");
+    P.clear();
+    document.activeElement.blur();
+    P.setFilter({ search: "a", cats: [sec.categories[0]] });
+    P.select(P.state().rows[0]);
+    key("Escape", body()); const e1 = P.state();
+    key("Escape", body()); const e2 = P.state();
+    key("Escape", body()); const e3 = P.state();
+    ok(e1.search === "" && e1.sel && e2.sel === null && e2.cats.length === 1 && e3.cats.length === 0,
+      "esc clears the search, then the open card, then the filters", `${JSON.stringify([e1.search, !!e1.sel, e2.sel, e2.cats, e3.cats])}`);
+    key("f", body()); const f1 = P.state().cats; key("f", body()); const f2 = P.state().cats;
+    ok(same(f1, [sec.categories[0]]) && f2.length === 0, "f toggles the first category", `${f1} then ${f2}`);
+
+    // Zoom commands move the camera.
+    A.command("fit"); P.settle();
+    const k0 = P.state().cam.k; A.command("zoomIn"); const k1 = P.state().cam.k; A.command("zoomOut"); A.command("zoomOut"); const k2 = P.state().cam.k;
+    A.command("fit"); P.settle(); const k3 = P.state().cam.k;
+    ok(k1 > k0 && k2 < k1 && Math.abs(k3 - k0) < 1e-6, "zoom in, zoom out and fit change the camera", `${k0.toFixed(3)} -> ${k1.toFixed(3)} -> ${k2.toFixed(3)} -> fit ${k3.toFixed(3)}`);
+
+    // Layout: stored by id, keyed on what decides it.
+    const k = P.layoutKey(sec);
+    const rev = { ...sec, nodes: sec.nodes.slice().reverse() };
+    const posA = P.layoutOf(sec), posB = P.layoutOf(rev);
+    ok(P.layoutKey(rev) === k && sec.nodes.every((n) => same(posA[n.id], posB[n.id])), "reordering the record's pattern rows keeps the key and every id's position");
+    const moved1 = { ...sec, nodes: sec.nodes.map((n, i) => (i === 0 ? { ...n, category: n.category === "domain" ? "approach" : "domain" } : n)) };
+    ok(P.layoutKey(moved1) !== k, "changing one node's category changes the layout key", `${k} -> ${P.layoutKey(moved1)}`);
+    ok(/^[0-9a-f]{12}$/.test(k) && A.stats.layout?.key === k, "the map's layout is stored under its key", JSON.stringify(A.stats.layout));
+
+    // A hover sweep repaints the overlay only.
+    P.clear(); A.command("fit"); P.settle();
+    const r = over.getBoundingClientRect();
+    const m0 = A.stats.draws.patterns?.main ?? 0, o0 = A.stats.draws.patterns?.over ?? 0;
+    let moves = 0;
+    for (let y = r.top + 10; y < r.bottom - 10; y += 23) for (let x = r.left + 10; x < r.right - 10; x += 9) {
+      over.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y, buttons: 0, pointerId: 1 })); moves++;
+    }
+    const m1 = A.stats.draws.patterns?.main ?? 0, o1 = A.stats.draws.patterns?.over ?? 0;
+    ok(m1 === m0 && o1 - o0 <= moves && o1 > o0, "a hover sweep leaves the main layer alone and draws the overlay at most once per move",
+      `${moves} moves: main ${m0} -> ${m1}, overlay ${o0} -> ${o1}`);
+    over.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+    // A resize queued by the last filter change may take one frame; let it land, then watch.
+    await wait(500);
+    const f0 = A.stats.frames; await wait(2000);
+    ok(A.stats.frames === f0, "no frames run while the map is still", `${f0} -> ${A.stats.frames} over 2 s`);
+
+    // A dive to a pattern a filter hides clears the filter, opens it and brings it into view.
+    const target = sec.nodes.find((n) => n.category !== sec.categories[0]);
+    P.setFilter({ cats: [sec.categories[0]] });
+    const rep = await A.dive({ pane: "patterns", scope: { kind: "pattern", value: target.id } });
+    ok(rep.landed && rep.visible && rep.selected === target.id && P.state().cats.length === 0, "a .pattern dive to a filtered-out pattern clears filters and lands visible", JSON.stringify(rep));
+    const keep = sec.nodes.find((n) => n.category === sec.categories[0]);
+    P.setFilter({ cats: [sec.categories[0]] });
+    const rep2 = await A.dive({ pane: "patterns", scope: { kind: "pattern", value: keep.id } });
+    ok(rep2.visible && P.state().cats.length === 1, "a .pattern dive keeps filters that still show the pattern", JSON.stringify(rep2));
+    P.clear();
+  }
+
   try {
     // Headlines are the record's stage numbers, for no range, a range and an empty one.
     for (const r of expected.flowRanges) {

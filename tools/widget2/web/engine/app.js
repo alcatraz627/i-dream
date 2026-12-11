@@ -14,6 +14,7 @@ import { HINTS } from "./keys.js";
 import { stats, animate, reducedMotion } from "./scheduler.js";
 import { watchCount, observeResize } from "./observe.js";
 import * as flowPane from "./flow.js";
+import * as patternsPane from "./patterns.js";
 
 const t0 = performance.now();
 const H = new URLSearchParams(location.hash.slice(1));
@@ -21,6 +22,7 @@ const root = document.documentElement;
 const SCALE = { S: 1, M: 1.12, L: 1.26 };
 let theme = null;
 let flow = null;
+let patterns = null;
 
 window.app = {
   ready: false,
@@ -68,7 +70,7 @@ function command(name) {
   if (name.startsWith("pane:")) { nav.go(name.slice(5)); return; }
   if (name === "back") { nav.goBack(); return; }
   if (["search", "toggleSearch", "next", "previous"].includes(name)) { bridge.post("nav.search"); return; }
-  // Zoom belongs to the pattern map, which the page does not draw yet.
+  if (["zoomIn", "zoomOut", "fit"].includes(name) && nav.pane() === "patterns") patterns.command(name);
 }
 
 async function boot() {
@@ -85,21 +87,26 @@ async function boot() {
   statusline.mount(document.getElementById("status"));
   // What a look may use: read the motion setting, animate and watch sizes only
   // through the engine, and ask for a destination or a hover line.
-  const api = {
+  const apiFor = (owner) => ({
     follow: nav.follow, hover: statusline.setHelp, changed: snapshot.changed,
-    observeResize: (el, fn) => observeResize("flow", el, fn),
-    animate: (fn, ms) => animate("flow", fn, ms),
+    observeResize: (el, fn) => observeResize(owner, el, fn),
+    animate: (fn, ms) => animate(owner, fn, ms),
     reducedMotion,
-  };
-  flow = flowPane.create(document.getElementById("panes"), theme, api);
+  });
+  flow = flowPane.create(document.getElementById("panes"), theme, apiFor("flow"));
   flow.hide();
   nav.register("flow", flow);
   window.app.flow = flow.api;
+  patterns = patternsPane.create(document.getElementById("panes"), theme, apiFor("patterns"));
+  patterns.hide();
+  nav.register("patterns", patterns);
+  window.app.patterns = patterns.api;
   nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? HINTS.work); snapshot.changed(); });
 
   store.on("prefs", (p) => { applyPrefs(p); side.update({ prefs: p }); });
   store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); flow.setData({ meta: m }); });
-  store.on("copy", (c) => flow.setData({ copy: c }));
+  store.on("copy", (c) => { flow.setData({ copy: c }); patterns.setData({ copy: c }); });
+  store.on("patterns", (p) => patterns.setData({ patterns: p }));
   store.on("flow", (f) => { side.update({ flow: f }); flow.setData({ flow: f }); });
 
   const man = await bridge.post("manifest");
@@ -122,6 +129,7 @@ async function boot() {
 
 /** Browser lane only: hash parameters put the page in the state a frame names. */
 async function fixtureState() {
+  if (H.get("p") === "patterns") return patternsState();
   const f = window.app.flow;
   const X = window.__FIXTURE__?.expected ?? {};
   // "@1" names the fixture's second Flow range; "@ordinary" and "@reader" name its cycles.
@@ -134,6 +142,32 @@ async function fixtureState() {
   if (H.get("hover")) document.querySelector(`[data-stage="${CSS.escape(H.get("hover"))}"]`)?.classList.add("force-hover");
   if (H.get("focus") === "chain") f.focusChain();
   if (H.get("scroll") === "bottom") { const s = document.getElementById("side"); s.scrollTop = s.scrollHeight; }
+}
+
+/** Browser lane: the Patterns states a frame names. "@rank1" is the strongest pattern, "@group3" the third member of the first group of three or more. */
+async function patternsState() {
+  const P = window.app.patterns;
+  nav.go("patterns");
+  await P.whenLaid();
+  // Scrolling inside the desk is measured in the bundled faces, so wait for them.
+  await document.fonts.ready;
+  const sec = store.get("patterns");
+  const group = sec?.associations?.find((a) => a.members.length >= 3);
+  const named = { "@rank1": sec?.nodes?.[0]?.id, "@group3": group?.members?.[2] };
+  const list = (k) => (H.get(k) ? H.get(k).split(",") : []);
+  if (H.get("q") || H.get("cats") || H.get("trends")) P.setFilter({ search: H.get("q") ?? "", cats: list("cats"), trends: list("trends") });
+  if (H.get("cursor")) P.setCursor(+H.get("cursor"));
+  const press = (k, n = 1) => { for (let i = 0; i < n; i++) document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); };
+  const sel = named[H.get("sel")] ?? H.get("sel");
+  if (sel) P.select(sel);
+  if (H.get("sel") === "@group3" && group) P.revealAssoc(group.id);
+  if (H.get("j")) press("j", +H.get("j"));
+  if (H.get("enter")) press("Enter");
+  if (H.get("j2")) press("j", +H.get("j2"));
+  P.settle();
+  if (H.get("cam")) { const [x, y, k] = H.get("cam").split(",").map(Number); P.camera(x, y, k); }
+  if (H.get("hover")) { const id = named[H.get("hover")] ?? H.get("hover"); const at = P.nodeAt(id); if (at) P.hoverAt(at[0], at[1]); }
+  if (H.get("terms")) P.openTerms(true);
 }
 
 async function runDrive(name) {

@@ -17,7 +17,7 @@ PROFILE="$(mktemp -d)"
 fails=0
 for pane in "$@"; do
   dom="$("$CHROME" --headless=new --disable-gpu --allow-file-access-from-files --user-data-dir="$PROFILE" \
-    --window-size=1240,820 --virtual-time-budget=10000 --dump-dom \
+    --window-size=1240,820 --virtual-time-budget=30000 --dump-dom \
     "file://$PAGE#fixture=$OUT/fixture&t=dark&demo=chain&drive=$pane" 2>/dev/null || true)"
   lines="$(printf '%s\n' "$dom" | sed -n '/<pre id="drive-log">/,/<\/pre>/p' | sed -e 's/<pre id="drive-log">//' -e 's/<\/pre>.*//' \
     -e 's/&gt;/>/g' -e 's/&lt;/</g' -e 's/&quot;/"/g' -e "s/&#39;/'/g" -e 's/&amp;/\&/g')"

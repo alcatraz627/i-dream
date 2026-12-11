@@ -83,7 +83,7 @@
 .stamp.thump { animation: thump .45s cubic-bezier(.3,1.6,.5,1) .9s both; }
 @keyframes thump { from { transform: rotate(-9deg) scale(1.7); opacity: 0; } to { transform: rotate(-9deg) scale(1); opacity: .82; } }
 .stamp .st-arc { font: 9.5px var(--mono); letter-spacing: 2px; fill: currentColor; }
-.stamp .st-n { font-family: var(--serif); font-size: 28px; font-weight: 600; fill: currentColor; }
+.stamp .st-n { font-family: var(--serif); font-size: 32px; font-weight: 600; fill: currentColor; }
 
 /* ---------- Lower cards ---------- */
 .flow-lower { display: grid; grid-template-columns: minmax(330px, 380px) minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -143,7 +143,7 @@
 .threads.hov .crow:not(.hi) { opacity: .45; }
 .cfind { position: relative; min-height: 46px; border: 1px solid var(--hair-2); border-radius: 4px; background: var(--surface-2); padding: 5px 9px 5px 13px; font-size: 12.5px; color: var(--text); display: flex; flex-direction: column; justify-content: center; }
 .cfind::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 4px 0 0 4px; background: var(--thread); opacity: .55; }
-.cfind .t { display: block; max-height: 2.6em; overflow: hidden; line-height: 1.3; -webkit-mask-image: linear-gradient(#000 1.3em, transparent 1.3em), linear-gradient(90deg, #000 calc(100% - 44px), transparent); -webkit-mask-composite: source-over; mask-image: linear-gradient(#000 1.3em, transparent 1.3em), linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-composite: add; }
+.cfind .t { display: block; max-height: 2.6em; overflow: hidden; line-height: 1.3; overflow-wrap: break-word; } /* two whole lines; the wrap breaks between words, so a title never stops mid-word */
 .cfind .k { color: var(--text-3); font-size: 11px; font-variant: small-caps; letter-spacing: .8px; margin-top: 1px; }
 .cfind .full { position: absolute; left: 0; right: -20px; top: calc(100% + 4px); z-index: 7; background: var(--surface-2); border: 1px solid var(--hair-2); border-radius: 6px; padding: 7px 9px;
   box-shadow: var(--shadow); font-family: var(--serif); font-size: 15px; line-height: 1.3; opacity: 0; pointer-events: none; transition: opacity .12s; }
@@ -174,3 +174,54 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Patterns: the reading room floor plan ---------- */
+.pt-high .chip-btn:hover { background: var(--surface-hover); }
+.pt-high .chip-btn.on { color: var(--warn); border-color: var(--warn); }
+.pt-search { background: var(--surface); border: 1px solid var(--hair-2); color: var(--text-3); }
+.pt-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pt-search kbd { border: 1px solid var(--hair-2); border-radius: 4px; padding: 0 5px; }
+.fchip { border: 1px solid var(--hair); background: transparent; }
+.fchip:hover { background: var(--surface-hover); }
+.f-cat i { width: 4px; height: 13px; border-radius: 1px; background: var(--c); opacity: .5; }
+.fchip.on { border-color: var(--hair-2); background: var(--side-active); color: var(--text); }
+.fchip.on i { opacity: 1; }
+.pt-stage { border: 1px solid var(--hair-2); background: var(--surface); }
+.pt-stage:focus-within { border-color: var(--accent); }
+.pt-found { color: var(--text-2); background: var(--surface); border: 1px solid var(--hair-2); }
+.pt-legend .lg i { border: 0; height: 11px; width: auto; }
+.lg-spines i { display: inline-block; width: 13px !important; background: linear-gradient(90deg, var(--text-3) 0 2px, transparent 2px 4px, var(--text-3) 4px 8px, transparent 8px 9px, var(--text-3) 9px 13px); }
+.lg-thread i { width: 18px !important; height: 2px !important; background: var(--thread); }
+.lg-torn i { width: 6px !important; background: linear-gradient(180deg, var(--err) 0 2px, var(--text-3) 2px); clip-path: polygon(0 25%, 35% 0, 65% 25%, 100% 5%, 100% 100%, 0 100%); }
+.lg-gilt i { width: 6px !important; background: linear-gradient(180deg, var(--stamp-2) 0 3px, var(--text-3) 3px); }
+.pt-zoom { border: 1px solid var(--hair-2); background: var(--surface); }
+.pt-zoom button + button { border-left: 1px solid var(--hair); }
+.pt-zoom button:hover { background: var(--surface-hover); color: var(--text); }
+.pt-tip { background: var(--surface-2); border: 1px solid var(--hair-2); box-shadow: var(--shadow); color: var(--text); }
+
+/* The reading desk. */
+.desk { border-left: 1px solid var(--hair); background: linear-gradient(180deg, var(--side), var(--bg)); }
+.desk-h { font-family: var(--serif); font-variant: small-caps; letter-spacing: 1.3px; font-size: 15px; font-weight: 500; color: var(--text-3); }
+.desk-h .n { font-family: -apple-system, sans-serif; font-variant: normal; letter-spacing: 0; }
+.icard { position: relative; border-radius: 4px; background: var(--surface); border: 1px solid var(--hair-2); padding: 16px 14px 12px; box-shadow: var(--shadow);
+  background-image: linear-gradient(180deg, transparent 0 22px, var(--margin) 22px 23px, transparent 23px), repeating-linear-gradient(180deg, transparent 0 21px, var(--rule) 21px 22px);
+  background-position: 0 0, 0 23px; animation: lay .35s cubic-bezier(.2,.8,.3,1) both; }
+@keyframes lay { from { transform: translateY(8px) rotate(.6deg); opacity: .3; } to { transform: none; opacity: 1; } }
+.icard .top { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--text-3); margin-top: -12px; height: 18px; }
+.icard .top i { width: 4px; height: 12px; border-radius: 1px; background: var(--c); }
+.icard .top .id { margin-left: auto; font: 10.5px var(--mono); color: var(--text-3); }
+.icard .top .id:hover { color: var(--accent); }
+.icard .itext { font-family: var(--serif); font-size: 15.5px; line-height: 21px; margin: 9px 0; color: var(--card-ink); }
+.icard .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; border-top: 1px solid var(--hair); padding-top: 9px; }
+.icard .stats div { display: flex; flex-direction: column; }
+.icard .stats b { font-family: var(--serif); font-size: 19px; font-weight: 500; line-height: 1.1; font-variant-numeric: tabular-nums lining-nums; }
+.icard .stats span { font-size: 10.5px; color: var(--text-3); }
+.iline { font-size: 11.5px; color: var(--text-2); margin-top: 6px; }
+.xref { border-left: 2px solid var(--thread-soft); padding: 6px 0 7px 10px; margin: 4px 0; font-size: 12.5px; color: var(--text-2); border-radius: 0 4px 4px 0; }
+.xref:hover { border-left-color: var(--thread); background: var(--surface-hover); color: var(--text); }
+.xref .hy { display: block; font-family: var(--serif); font-size: 14.5px; line-height: 1.3; }
+.xref .rule { display: block; margin-top: 4px; font-size: 11.5px; color: var(--text-2); }
+.xref .rule b { font-weight: 500; color: var(--text-3); }
+.xref .meta { display: flex; gap: 8px; align-items: center; margin-top: 4px; font-size: 11px; color: var(--text-3); }
+.xref .pro { color: var(--stamp); border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; font: 500 9.5px var(--mono); letter-spacing: .6px; transform: rotate(-2deg); display: inline-block; }
+.more { font-size: 12px; margin: 2px 0 6px 12px; }

@@ -15,6 +15,7 @@ window.__ACTIONS__ = actions;
 const native = {
   post: (action, args) => window.webkit.messageHandlers.idream.postMessage({ action, args: args ?? null }),
   fetch: (name, seq) => fetch(`data/${name}.json?seq=${seq}`),
+  layout: async (key) => { const r = await fetch(`data/layout/${key}.json`); return r.ok ? r.json() : null; },
 };
 
 export async function init() {
@@ -25,7 +26,7 @@ export async function init() {
     backend = await m.create(H);
     return "fixture";
   }
-  backend = { post: async () => ({ error: "no bridge" }), fetch: async () => ({ ok: false, status: 0 }) };
+  backend = { post: async () => ({ error: "no bridge" }), fetch: async () => ({ ok: false, status: 0 }), layout: async () => null };
   return "none";
 }
 
@@ -49,4 +50,9 @@ export async function load(name, seq) {
   const r = await backend.fetch(name, seq);
   if (!r.ok) throw Object.assign(new Error(`${name} ${r.status}`), { status: r.status });
   return store.apply(name, seq, await r.json());
+}
+
+/** A stored map layout by key ("latest" for the newest), or null. */
+export async function layout(key) {
+  try { return (await backend.layout?.(key)) ?? null; } catch { return null; }
 }

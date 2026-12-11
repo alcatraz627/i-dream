@@ -39,6 +39,8 @@ export async function create(H) {
   }
   const versions = Object.fromEntries(Object.keys(sec).map((k) => [k, 1]));
   let failFirst = H.get("fail") === "1";
+  // Layouts the page saved this load, by key, newest last.
+  const layouts = new Map();
 
   return {
     async post(action, args) {
@@ -48,7 +50,13 @@ export async function create(H) {
         const hit = (F.expected?.flowRanges || []).find((r) => r.range && r.range.from === args.from && r.range.to === args.to);
         return hit ? { stages: hit.stages, rangeText: hit.rangeText } : { error: "range not in fixture" };
       }
+      if (action === "layout.save") { layouts.delete(args.key); layouts.set(args.key, args.positions); return { ok: true }; }
+      if (action === "openInClaude") return { command: `claude "Look at pattern ${args.id}. It is in the output of i-dream index --json under that id."` };
       return { ok: true };
+    },
+    async layout(key) {
+      if (key === "latest") return [...layouts.values()].pop() ?? null;
+      return layouts.get(key) ?? null;
     },
     async fetch(name) {
       if (failFirst) { failFirst = false; return { ok: false, status: 500 }; }

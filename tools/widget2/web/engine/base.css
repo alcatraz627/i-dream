@@ -100,3 +100,77 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* Motion off: reduced motion, and still frames in the browser lane. */
 .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
 
+
+/* Patterns: map on the left, desk on the right. The map fills what the
+   header and tools leave; the desk's card and list scroll on their own. */
+.pane-patterns { display: flex; }
+.pt { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 370px; min-height: 0; min-width: 0; }
+.pt-left { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 28px 14px 14px 26px; }
+.pt-high { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.chip-btn b, .stat b { font-variant-numeric: tabular-nums; margin-left: 4px; }
+.stat { font-size: 11.5px; color: var(--text-3); display: inline-flex; align-items: baseline; gap: 4px; }
+.stat b { margin: 0; color: var(--text-2); }
+.pt-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0; }
+.pt-search { display: flex; align-items: center; gap: 7px; height: 28px; width: 210px; padding: 0 9px; border-radius: 7px; }
+.pt-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+.pt-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
+.pt-chips { display: contents; }
+.fgroup { display: flex; flex-wrap: wrap; gap: 4px; }
+.fchip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.fchip b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-3); }
+.fchip.on b { color: inherit; }
+.pt-stage { position: relative; flex: 1; min-height: 220px; border-radius: 10px; overflow: hidden; }
+.pt-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pt-main { pointer-events: none; }
+.pt-over { cursor: grab; } .pt-over.drag { cursor: grabbing; }
+.pt-found { position: absolute; left: 12px; top: 10px; z-index: 3; font-size: 11.5px; padding: 1px 9px; border-radius: 10px; }
+.pt-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 11px; color: var(--text-3); padding: 6px 2px 0; }
+.pt-head .pterms { max-height: 300px; overflow-y: auto; scrollbar-width: thin; }
+.pt-zoom { position: absolute; right: 10px; bottom: 10px; display: flex; border-radius: 7px; overflow: hidden; }
+.pt-zoom button { width: 30px; height: 26px; display: grid; place-items: center; color: var(--text-2); font-size: 14px; }
+.pt-tip { position: absolute; z-index: 5; max-width: 260px; pointer-events: none; display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 6px; font-size: 12px; }
+.pt-tip .k { color: var(--text-3); font-size: 11px; }
+.desk { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.desk-card { flex: 0 1 auto; max-height: calc(100% - 170px); overflow-y: auto; padding: 32px 16px 6px; scrollbar-width: thin; }
+.desk-lower { flex: 1 1 0; min-height: 160px; display: flex; flex-direction: column; padding: 0 8px 8px 16px; }
+.desk-card[hidden] + .desk-lower { padding-top: 28px; }
+.desk-list { flex: 1; overflow-y: auto; scrollbar-width: thin; padding-right: 6px; }
+.desk-h { display: flex; gap: 8px; align-items: baseline; margin: 14px 0 6px; }
+.desk-h .n { font-size: 11.5px; color: var(--text-3); }
+.prow { display: grid; grid-template-columns: 4px minmax(0, 1fr); column-gap: 8px; width: 100%; padding: 5px 6px; border-radius: 5px; font-size: 12px; color: var(--text-2); text-align: left; }
+.prow i { grid-row: span 2; width: 4px; height: 14px; margin-top: 2px; border-radius: 1px; background: var(--c); }
+.prow .pt-text { line-height: 1.35; max-height: 2.7em; overflow: hidden; } /* two whole lines, cut between words; no ellipsis */
+.prow em { font-style: normal; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.prow:hover { background: var(--surface-hover); color: var(--text); }
+.prow.cursor { box-shadow: inset 0 0 0 1px var(--accent); color: var(--text); }
+.prow.open { background: var(--side-active); color: var(--text); }
+.empty-line { color: var(--text-3); font-size: 12px; padding: 8px 2px; }
+.xref .members { display: flex; flex-direction: column; gap: 1px; margin-top: 5px; }
+.mem { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--text-2); text-align: left; padding: 1px 0; }
+.mem i { width: 3px; height: 11px; border-radius: 1px; background: var(--c); flex: none; }
+.mem:hover { color: var(--text); text-decoration: underline; }
+.iacts { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 12px; }
+.iacts .cmd { font: 10.5px var(--mono); color: var(--text-3); overflow-wrap: anywhere; }
+.pt-left { overflow: hidden; }
+.pane-patterns { container-type: size; }
+/* Narrow or short (the minimum window at size L): the desk slims, and the
+   highlight and filter rows become single lines that scroll sideways, so the
+   map keeps its height. */
+@container (max-width: 760px) {
+  .pt { grid-template-columns: minmax(0, 1fr) 260px; }
+  .pt-left { padding: 28px 10px 10px 16px; }
+  .pt-high, .pt-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .pt-high > *, .pt-tools > * { flex: none; }
+  .pt-chips { display: flex; gap: 6px 10px; }
+  .fgroup { flex-wrap: nowrap; }
+  .pt-high .stat { display: none; }
+  .pt-search { width: 150px; }
+  .desk-card { padding: 30px 10px 6px; }
+  .desk-lower { padding: 0 6px 8px 10px; }
+}
+@container (max-height: 520px) {
+  .pt-head .pstatus { font-size: 14px; }
+  .pt-head .ptitle { font-size: 24px; }
+  .pt-high { margin-top: 6px; }
+  .pt-tools { margin: 6px 0; }
+}

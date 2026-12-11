@@ -6,6 +6,7 @@ import { flowHero } from "./flow-hero.js";
 import { cycleTrack } from "./cycle-track.js";
 import { chain } from "./chain.js";
 import { flair } from "./flair.js";
+import { patterns } from "./patterns.js";
 
 export default {
   id: "librarium",
@@ -23,4 +24,5 @@ export default {
   cycleTrack,
   chain,
   flair,
+  patterns,
 };

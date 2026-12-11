@@ -1,0 +1,23 @@
+# Slice (b), the Patterns journey. One frame per line: name|hash state|WxH.
+# web-* frames are drawn by checks/web-frames.sh in headless Chrome from the
+# fixture; native-* frames come from the WebKit lane (--probe <out> --web).
+# "@rank1" is the strongest pattern; "@group3" the third member of the first
+# association with three or more members.
+web-patterns-dark|t=dark&p=patterns|1240x820
+web-patterns-light|t=light&p=patterns|1240x820
+web-patterns-selected-dark|t=dark&p=patterns&sel=@rank1|1240x820
+web-patterns-selected-light|t=light&p=patterns&sel=@rank1|1240x820
+web-patterns-group-member-dark|t=dark&p=patterns&sel=@group3|1240x820
+web-patterns-filtered-rank9-dark|t=dark&p=patterns&cats=approach&j=8&enter=1&j2=1|1240x820
+web-patterns-search-dark|t=dark&p=patterns&q=verif|1240x820
+web-patterns-filter-trend-dark|t=dark&p=patterns&trends=new,steady|1240x820
+web-patterns-list-cursor-dark|t=dark&p=patterns&j=4&hover=@rank1|1240x820
+web-patterns-edge-label-dark|t=dark&p=patterns&cam=420,120,1.8|1240x820
+web-patterns-min-L-dark|t=dark&p=patterns&size=L&sel=@group3|1000x600
+web-terms-patterns-dark|t=dark&p=patterns&terms=1|1240x820
+web-terms-patterns-light|t=light&p=patterns&terms=1|1240x820
+# The two Flow fixes from the slice (a) review: the stamp and the caption count
+# the same cycles; chain titles wrap to two whole lines at size M.
+web-flow-stamp-caption-dark|t=dark&size=M|1240x820
+web-flow-chain-titles-M-dark|t=dark&size=M&demo=chain|1240x1000
+native-patterns-dark|native|1240x820
