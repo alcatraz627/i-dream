@@ -1,0 +1,14 @@
+# The term screens of the panes the page draws, for probe.sh's meaning check.
+# One frame per line: name|hash state|WxH. Drawn from the fixture by web-frames.sh.
+web-terms-flow-dark|t=dark&terms=1|1240x820
+web-terms-flow-light|t=light&terms=1|1240x820
+web-terms-ledger-dark|t=dark&p=ledger&terms=1|1240x820
+web-terms-ledger-light|t=light&p=ledger&terms=1|1240x820
+web-terms-patterns-dark|t=dark&p=patterns&terms=1|1240x820
+web-terms-patterns-light|t=light&p=patterns&terms=1|1240x820
+web-terms-reader-dark|t=dark&p=reader&terms=1|1240x820
+web-terms-reader-light|t=light&p=reader&terms=1|1240x820
+web-terms-landing-dark|t=dark&p=landing&terms=1|1240x820
+web-terms-landing-light|t=light&p=landing&terms=1|1240x820
+web-terms-changes-dark|t=dark&p=changes&terms=1|1240x820
+web-terms-changes-light|t=light&p=changes&terms=1|1240x820

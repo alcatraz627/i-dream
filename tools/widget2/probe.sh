@@ -22,6 +22,26 @@ fails=0
 for ap in dark light; do
   "$APP" --probe "$OUT" --appearance "$ap" --fixture "$OUT/status.json" "$OUT/reader.json" --verify "$OUT/verify.json" --index "$OUT/index.json" --demo-states > /dev/null || fails=$((fails + $?))
 done
+# The panes the page draws are read on the page: their term screens are drawn
+# from the same capture in headless Chrome (checks/frames/terms.txt).
+PORTED="flow ledger patterns reader landing changes"
+"$APP" --probe "$OUT" --export-fixture --fixture "$OUT/status.json" "$OUT/reader.json" --verify "$OUT/verify.json" --index "$OUT/index.json" > /dev/null || fails=$((fails + 1))
+bash "$HERE/checks/web-frames.sh" "$OUT" terms > "$OUT/terms-frames.txt" || fails=$((fails + $?))
+# One OCR read, at most 90 s. mac-ocr has hung for 45 minutes on a frame; once
+# one read times out, the rest are marked UNCONFIRMED rather than waited for.
+unconfirmed=0
+ocr_dead=0
+txt=""
+# Sets txt to the frame's text on one line; returns 124 when OCR did not answer.
+# Called directly, never in $(...), so ocr_dead outlives the call.
+ocr() {
+  txt=""
+  if [ "$ocr_dead" = 1 ]; then return 124; fi
+  local out rc=0
+  out="$(timeout 90 lm see "$1" --ocr < /dev/null)" || rc=$?
+  if [ "$rc" = 124 ]; then ocr_dead=1; return 124; fi
+  txt="$(printf '%s' "$out" | tr '\n' ' ' | tr -s ' ')"
+}
 # First look: a local vision model ($0, on this Mac) reads each dropdown as a
 # newcomer would. Its answer must agree with the dropdown's own You section:
 # "nothing waits on you" means a newcomer should conclude there is nothing to
@@ -31,12 +51,12 @@ if command -v lm >/dev/null; then
     ap="$shot"
     img="$OUT/$shot.png"
     expect="ACTION"
-    if lm see "$img" --ocr | tr '\n' ' ' | tr -s ' ' | rg -qi "nothing waits on you"; then expect="NOTHING"; fi
+    if timeout 90 lm see "$img" --ocr < /dev/null | tr '\n' ' ' | tr -s ' ' | rg -qi "nothing waits on you"; then expect="NOTHING"; fi
     # Three reads, majority wins: one small-model read flips on the same image.
     votes_nothing=0
     answer=""
     for _ in 1 2 3; do
-      a="$(lm see "$img" "You are seeing this menu for the first time. Is there anything YOU (the person reading) must do right now? Answer in one line starting with NOTHING or ACTION: <what>.")"; a="${a%%$'\n'*}"
+      a="$(timeout 120 lm see "$img" "You are seeing this menu for the first time. Is there anything YOU (the person reading) must do right now? Answer in one line starting with NOTHING or ACTION: <what>.")"; a="${a%%$'\n'*}"
       answer="$answer | $a"
       # A small model sometimes writes "ACTION: nothing"; that is a NOTHING.
       if printf '%s' "$a" | rg -qi '^(NOTHING|ACTION:\s*(nothing|none)\b)'; then votes_nothing=$((votes_nothing + 1)); fi
@@ -70,7 +90,12 @@ if command -v lm >/dev/null; then
     [ -z "$pane" ] && continue
     for ap in dark light; do
       img="$OUT/terms-$pane-$ap.png"
-      txt="$(lm see "$img" --ocr < /dev/null | tr '\n' ' ' | tr -s ' ')"
+      case " $PORTED " in *" $pane "*) img="$OUT/web-terms-$pane-$ap.png" ;; esac
+      if ! ocr "$img"; then
+        echo "UNCONFIRMED meaning-$pane-$ap: OCR did not answer in 90 s ($(basename "$img"))" | tee -a "$OUT/first-look.txt"
+        unconfirmed=$((unconfirmed + 1))
+        continue
+      fi
       if printf '%s' "$txt" | rg -qiF "$phrase"; then
         echo "PASS meaning-$pane-$ap: '$term' is explained on screen" | tee -a "$OUT/first-look.txt"
       else
@@ -102,7 +127,11 @@ fi
 if command -v lm >/dev/null; then
   for shot in detail-patterns detail-ledger dash-hints search-detail; do
     for ap in dark light; do
-      txt="$(lm see "$OUT/$shot-$ap.png" --ocr < /dev/null | tr '\n' ' ' | tr -s ' ')"
+      if ! ocr "$OUT/$shot-$ap.png"; then
+        echo "UNCONFIRMED folded-$shot-$ap: OCR did not answer in 90 s" | tee -a "$OUT/first-look.txt"
+        unconfirmed=$((unconfirmed + 1))
+        continue
+      fi
       if printf '%s' "$txt" | rg -qiF "show command" && ! printf '%s' "$txt" | rg -qiF "Look into this"; then
         echo "PASS folded-$shot-$ap: Open in Claude shows 'show command', not the prompt" | tee -a "$OUT/first-look.txt"
       else
@@ -114,5 +143,6 @@ if command -v lm >/dev/null; then
 fi
 # Prose set in monospace reads as a blob; every monospace use is on a reviewed list.
 bash "$HERE/checks/readability.sh" | tee -a "$OUT/first-look.txt" || fails=$((fails + 1))
-echo "probe: $fails FAIL lines; see $OUT/drive-dark.txt, $OUT/drive-light.txt and $OUT/first-look.txt"
-exit "$fails"
+# A check that did not run is not a pass: UNCONFIRMED lines count against the exit status too.
+echo "probe: $fails FAIL lines, $unconfirmed UNCONFIRMED; see $OUT/drive-dark.txt, $OUT/drive-light.txt and $OUT/first-look.txt"
+exit $((fails + unconfirmed))
