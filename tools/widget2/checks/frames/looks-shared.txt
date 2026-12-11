@@ -1,0 +1,25 @@
+# The new looks' Reader, Landing, lists, Survey's chips and compass, neighbour names, and Librarium after the refit.
+web-survey-flow-dark|theme=survey&t=dark&p=flow|1240x820
+web-survey-flow-light|theme=survey&t=light&p=flow|1240x820
+web-survey-e9-small-regions-light|theme=survey&t=light&p=patterns&size=L|1000x600
+web-survey-e9-small-selected-dark|theme=survey&t=dark&p=patterns&size=L&sel=@group3|1000x600
+web-survey-patterns-selected-dark|theme=survey&t=dark&p=patterns&sel=@group3|1240x820
+web-survey-patterns-selected-light|theme=survey&t=light&p=patterns&sel=@group3|1240x820
+web-survey-reader-dark|theme=survey&t=dark&p=reader|1240x820
+web-survey-reader-light|theme=survey&t=light&p=reader|1240x820
+web-survey-landing-dark|theme=survey&t=dark&p=landing|1240x820
+web-survey-proposals-dark|theme=survey&t=dark&p=proposals|1240x820
+web-culture-patterns-selected-dark|theme=culture&t=dark&p=patterns&sel=@group3|1240x820
+web-culture-patterns-selected-light|theme=culture&t=light&p=patterns&sel=@group3|1240x820
+web-culture-reader-dark|theme=culture&t=dark&p=reader|1240x820
+web-culture-reader-light|theme=culture&t=light&p=reader|1240x820
+web-culture-landing-dark|theme=culture&t=dark&p=landing|1240x820
+web-culture-proposals-dark|theme=culture&t=dark&p=proposals|1240x820
+web-star-atlas-reader-dark|theme=star-atlas&t=dark&p=reader|1240x820
+web-star-atlas-landing-dark|theme=star-atlas&t=dark&p=landing|1240x820
+web-star-atlas-proposals-dark|theme=star-atlas&t=dark&p=proposals|1240x820
+web-flow-dark|t=dark&p=flow|1240x820
+web-patterns-dark|t=dark&p=patterns|1240x820
+web-patterns-selected-dark|t=dark&p=patterns&sel=@rank1|1240x820
+web-reader-dark|t=dark&p=reader|1240x820
+web-landing-dark|t=dark&p=landing|1240x820

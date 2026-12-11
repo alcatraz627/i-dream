@@ -58,11 +58,14 @@ export const flowHero = {
           b.classList.toggle("edge-l", i < 2);
           b.classList.toggle("edge-r", i >= stages.length - 2);
           b.classList.toggle("dry", st.key === "landed" && st.n === 0);
+          // The mock's chips under a stage name: nothing armed yet, and an effect that is moved but not measured.
+          const state = st.key === "landed" && st.n === 0 ? "dry" : st.key === "effect" ? "unmeasured" : "";
           fill(b,
             h("span", { class: "survey-reading" },
               h("span", { class: "lab" }, st.noun),
               h("span", { class: "num", data: { role: "headline" } }, st.n)),
             h("span", { class: "cap" }, st.key === "associations" ? "Links" : st.name),
+            state ? h("span", { class: ["stake-state", state] }, state) : null,
             h("span", { class: "pop", role: "presentation" },
               h("b", {}, `${st.name} · ${st.n} ${st.noun}`),
               st.lines.map((line) => h("span", { class: "pop-line" }, line)),

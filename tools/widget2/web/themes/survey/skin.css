@@ -43,7 +43,10 @@
 .survey-stakes .num, .survey-stakes .lab { display: block; font-variant-numeric: tabular-nums; line-height: 1.12; }
 .survey-stakes .num { font-size: clamp(18px, 3.5cqw, 31px); font-weight: 660; }
 .survey-stakes .lab { font-size: clamp(9px, 1.55cqw, 12px); color: var(--text-2); margin-bottom: 3px; }
-.survey-stakes .cap { position: absolute; bottom: 1%; left: 0; width: 100%; color: var(--text-2); font-size: clamp(9px, 1.6cqw, 13px); }
+.survey-stakes .cap { position: absolute; bottom: 22px; left: 0; width: 100%; color: var(--text-2); font-size: clamp(9px, 1.6cqw, 13px); }
+.stake-state { position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%); padding: 0 8px; border-radius: 9px; line-height: 17px; white-space: nowrap;
+  font-size: clamp(9px, 1.4cqw, 11px); color: var(--text-2); background: var(--surface-2); border: 1px solid var(--hair-2); }
+.stake-state.dry { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); border-color: transparent; }
 .survey-stakes .dry .num { color: var(--warn); }
 .survey-stakes .unranged .num, .survey-stakes .unranged .lab { opacity: .64; }
 .survey-stakes .pop {
@@ -122,6 +125,12 @@
 .lg-survey-gain i { border-bottom: 2px solid var(--ok); }
 .survey-compass { position: absolute; z-index: 2; bottom: 10px; left: 12px; display: grid; justify-items: center; font: 700 10px var(--survey-head); text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); }
 .survey-compass svg { width: 48px; height: 48px; }
+.pt-stage { container: stage / size; }
+@container stage (max-height: 329px) {
+  .survey-compass { bottom: 8px; left: 10px; }
+  .survey-compass svg { width: 34px; height: 34px; }
+  .survey-compass span { display: none; }
+}
 .survey-compass circle { fill: var(--surface); stroke: var(--hair-2); }
 .survey-compass:hover circle { stroke: var(--accent); }
 .survey-ticks { fill: none; stroke: var(--text-3); }
@@ -207,3 +216,6 @@
 .st-pick.on { border-color: var(--accent); }
 .st-pick.soon { border-style: dashed; background: transparent; }
 .st-card { padding: 10px 16px 12px; }
+.rd-card, .ln-detail, .ls-detail { border-radius: 4px; }
+.rd-stamp, .ls-stamp, .ch-kind { font-family: var(--survey-head); font-size: 10px; letter-spacing: .08em; border-radius: 2px; }
+.rd-kind, .rd-h, .dc-kind, .dc-h, .lb-label, .bl-h, .so-glabel, .st-colhead { font-family: var(--survey-head); letter-spacing: .09em; }
