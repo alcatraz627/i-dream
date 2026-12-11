@@ -5,7 +5,9 @@
 # (term=<name>), because a card can hold more terms than fit (Patterns caps
 # its card to keep the map in view). Keep the second block in step with the
 # TERMS list in probe.sh: a term missing here is a missing frame there.
-# The last block is an opened hint, for probe.sh's folded Open in Claude check.
+# The last block is an opened item on each pane that has an Open in Claude row
+# (a hint, a Ledger source, the strongest pattern, a search card), for probe.sh's
+# folded check.
 web-terms-flow-dark|t=dark&terms=1|1240x820
 web-terms-flow-light|t=light&terms=1|1240x820
 web-terms-ledger-dark|t=dark&p=ledger&terms=1|1240x820
@@ -22,6 +24,8 @@ web-terms-hints-dark|t=dark&p=hints&terms=1|1240x820
 web-terms-hints-light|t=light&p=hints&terms=1|1240x820
 web-terms-gates-dark|t=dark&p=gates&terms=1|1240x820
 web-terms-gates-light|t=light&p=gates&terms=1|1240x820
+web-terms-settings-dark|t=dark&p=settings&terms=1|1240x820
+web-terms-settings-light|t=light&p=settings&terms=1|1240x820
 web-terms-flow-productive-dark|t=dark&terms=1&term=productive|1240x820
 web-terms-flow-productive-light|t=light&terms=1&term=productive|1240x820
 web-terms-flow-recon-dark|t=dark&terms=1&term=recon|1240x820
@@ -52,5 +56,13 @@ web-terms-hints-cited-dark|t=dark&p=hints&terms=1&term=cited|1240x820
 web-terms-hints-cited-light|t=light&p=hints&terms=1&term=cited|1240x820
 web-terms-gates-armed-gate-dark|t=dark&p=gates&terms=1&term=armed+gate|1240x820
 web-terms-gates-armed-gate-light|t=light&p=gates&terms=1&term=armed+gate|1240x820
+web-terms-settings-usage-guard-dark|t=dark&p=settings&terms=1&term=usage+guard|1240x820
+web-terms-settings-usage-guard-light|t=light&p=settings&terms=1&term=usage+guard|1240x820
 web-detail-hint-dark|t=dark&p=hints&open=@hint|1240x820
 web-detail-hint-light|t=light&p=hints&open=@hint|1240x820
+web-detail-ledger-dark|t=dark&p=ledger&open=@first|1240x820
+web-detail-ledger-light|t=light&p=ledger&open=@first|1240x820
+web-detail-patterns-dark|t=dark&p=patterns&sel=@rank1|1240x820
+web-detail-patterns-light|t=light&p=patterns&sel=@rank1|1240x820
+web-search-detail-dark|t=dark&card=@nohome|1240x820
+web-search-detail-light|t=light&card=@nohome|1240x820

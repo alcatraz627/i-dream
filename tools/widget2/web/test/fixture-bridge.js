@@ -5,7 +5,10 @@
 // Swift's own answers for a few Flow ranges. Hash parameters put the page in
 // a named state: t, size, state (loading|failed|unavailable), demo=chain|retired|fix,
 // verifying, verifyError, fail=1 (the first data fetch answers 500), and for
-// search indexState=reading|failed (the index never comes, or its read broke).
+// search indexState=reading|failed (the index never comes, or its read broke), and for Settings
+// settingsState=busy|failed|pending|inactive|noTool|loading|loadFailed (Swift's own section for that
+// state, from demo.js) and sys=light|dark (the scheme the system is in while Appearance follows it).
+// ui.set is applied as Swift would apply it, and the new prefs pushed, so a switch is seen live.
 // The index itself loads only for a page that searches or shows a list (search, card, a list pane, drive=search|lists).
 
 function loadScript(src) {
@@ -63,6 +66,8 @@ export async function create(H) {
     const bad = sec.ledger.sources.find((s) => (s.health === "dead" || s.health === "stale") && !s.fix);
     if (bad) bad.fix = "stand-in fix line: restart the drain, then check the queue empties";
   }
+  const ss = H.get("settingsState");
+  if (ss && F.demo?.settings?.[ss]) sec.settings = F.demo.settings[ss];
   if (H.get("verifying") && sec.meta) sec.meta.verifying = true;
   if (H.get("verifyError") && sec.meta) sec.meta.verifyError = H.get("verifyError");
   if (sec.prefs) {
@@ -70,6 +75,22 @@ export async function create(H) {
     if (H.get("size")) sec.prefs.scale = H.get("size");
   }
   const versions = Object.fromEntries(Object.keys(sec).map((k) => [k, 1]));
+  /** Swift's answer to a section that changed: a newer seq, announced. */
+  const push = (name) => { versions[name] = (versions[name] ?? 1) + 1; setTimeout(() => window.app?.changed({ [name]: versions[name] }), 0); };
+  /** ui.set as WebDashboard applies it: the stored value, and the scheme Appearance resolves to. */
+  function uiSet({ key, value }) {
+    const p = sec.prefs;
+    if (!p) return { error: "refused" };
+    if (key === "ui.scale") p.scale = value;
+    else if (key === "ui.appearance") { p.appearance = value; p.scheme = value === "system" ? (H.get("sys") || H.get("t") || "dark") : value; }
+    else if (key === "ui.theme") { if (value !== "librarium") return { error: "refused" }; p.theme = value; }
+    else if (key === "ui.settingsTab") p.settingsTab = value;
+    else if (key === "appSwitcher") p.dock = value === "true";
+    else if (key.startsWith("ui.palette.")) { const sch = key.split(".")[3]; p.palettes = { ...(p.palettes || {}), [sch]: value }; }
+    else if (key !== "ui.search") return { error: "refused" };
+    push("prefs");
+    return { ok: true };
+  }
   let failFirst = H.get("fail") === "1";
   // Layouts the page saved this load, by key, newest last.
   const layouts = new Map();
@@ -85,6 +106,8 @@ export async function create(H) {
       if (action === "layout.save") { layouts.delete(args.key); layouts.set(args.key, args.positions); return { ok: true }; }
       if (action === "openURL") return { ok: true };
       if (action === "flip") return { ok: true, started: true };
+      if (action === "ui.set") return uiSet(args);
+      if (action.startsWith("settings.") || action === "lastLook.forget") return action === "settings.usageGuard" ? { ok: true, failed: [] } : { ok: true };
       if (action === "openInClaude") return { command: `claude "Look at ${args.kind} ${args.id}. It is in the output of i-dream index --json under that id."` };
       return { ok: true };
     },

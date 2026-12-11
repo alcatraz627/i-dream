@@ -3,8 +3,8 @@ import WebKit
 
 /// The HTML dashboard's two probe lanes.
 ///
-///   i-dream-bar --probe <out> --export-fixture --fixture <status> <reader> [--verify v] [--index i]
-///   i-dream-bar --probe <out> --web [--perf] --fixture <status> <reader> [--verify v] [--appearance light]
+///   i-dream-bar --probe <out> --export-fixture --fixture <status> <reader> [--verify v] [--index i] [--config c]
+///   i-dream-bar --probe <out> --web [--perf] --fixture <status> <reader> [--verify v] [--config c] [--appearance light]
 ///
 /// `--export-fixture` writes `<out>/fixture/*.js`: the exact section bytes the
 /// app would serve, Swift's answers for a few Flow ranges, and demo rows, for
@@ -29,6 +29,8 @@ enum WebProbe {
             fixture = (URL(fileURLWithPath: a), URL(fileURLWithPath: b))
         }
         let indexFile = args.firstIndex(of: "--index").flatMap { args[safe: $0 + 1] }.map { URL(fileURLWithPath: $0) }
+        // A saved `config --json`: Settings reads it instead of the CLI, and every command it runs goes to a recorder.
+        let configFile = args.firstIndex(of: "--config").flatMap { args[safe: $0 + 1] }.map { URL(fileURLWithPath: $0) }
         let verify = args.firstIndex(of: "--verify").flatMap { args[safe: $0 + 1] }
             .flatMap { AppModel.fetchVerify(file: URL(fileURLWithPath: $0)) }
 
@@ -38,7 +40,8 @@ enum WebProbe {
 
         // The probe's own defaults, so a run never moves the installed app's last look or settings.
         let suite = UserDefaults(suiteName: "dev.i-dream.bar.probe")!
-        for k in [AppModel.lookKey, AppModel.historyKey, "ui.scale", "ui.appearance"] { suite.removeObject(forKey: k) }
+        for k in [AppModel.lookKey, AppModel.historyKey, "ui.scale", "ui.appearance", "ui.settingsTab", Looks.themeKey, DockPresence.switcherKey]
+            + Looks.paletteValues.keys { suite.removeObject(forKey: k) }
 
         guard case .ok(let status, let reader, let at) = AppModel.fetch(fixture: fixture) else {
             FileHandle.standardError.write(Data("probe: status or reader could not be read\n".utf8))
@@ -63,6 +66,11 @@ enum WebProbe {
             // searches the same bytes.
             m.keepIndexBytes = true
             if let indexFile { m.indexFixture = indexFile; m.loadIndex(sync: true) }
+            // Settings writes config, schedules and the daemon: here every command goes to a recorder,
+            // the report comes from the saved file, and the account-wide gate reads absent so the guard's controls show.
+            m.settings.runCommand = SettingsRecorder.shared.run
+            m.settings.accountGate = { false }
+            if let configFile { m.settings.configFile = configFile; m.settings.load(sync: true) }
             return m
         }
 
@@ -88,6 +96,54 @@ enum WebProbe {
             if d > 0 { Thread.sleep(forTimeInterval: d) }
             return (true, "✓ recorded, not run (probe)")
         }
+    }
+
+    /// Stands in for the commands Settings runs (`i-dream config set`, `service start`, gcc-schedule)
+    /// and for the Dock switch and Forget my last look. Records each; a value in `reject` or a key in
+    /// `failKeys` fails as the CLI would turn it down.
+    final class SettingsRecorder: @unchecked Sendable {
+        static let shared = SettingsRecorder()
+        private let lock = NSLock()
+        private var _calls: [[String]] = []
+        var delay: TimeInterval = 0
+        var reject: Set<String> = ["999999999"]
+        var failKeys: Set<String> = []
+        var docks: [Bool] = []
+        var forgot = 0
+        var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return _calls }
+        func reset() { lock.lock(); _calls = []; docks = []; forgot = 0; failKeys = []; delay = 0; lock.unlock() }
+        func run(_ exe: String, _ args: [String]) -> ShellResult {
+            lock.lock(); _calls.append([(exe as NSString).lastPathComponent] + args); let d = delay, bad = reject.union(failKeys); lock.unlock()
+            if d > 0 { Thread.sleep(forTimeInterval: d) }
+            let name = (exe as NSString).lastPathComponent + " " + (args.first ?? "")
+            if args.contains(where: bad.contains) { return ShellResult(err: "error: value turned down (probe stand-in)", status: 1, name: name) }
+            return ShellResult(status: 0, name: name)
+        }
+    }
+
+    /// Swift's Settings section in each state today's report does not show: a change saving, one
+    /// that failed, a change waiting for a restart, the guard while the account-wide gate is in
+    /// charge, no scheduler tool, the first read, and a read that failed.
+    static func settingsDemo(_ m: AppModel) -> [String: Any] {
+        let jobs = m.record?.jobs ?? []
+        func variant(_ change: (SettingsModel) -> Void) -> [String: Any] {
+            let s = SettingsModel()
+            s.doc = m.settings.doc
+            s.accountGate = { false }
+            s.binary = m.settings.binary
+            s.scheduleToolPath = m.settings.scheduleToolPath
+            change(s)
+            return SettingsExport.build(s, jobs: jobs, dock: false, cli: s.binary())
+        }
+        return [
+            "busy": variant { $0.busy = "Saving the setting" },
+            "failed": variant { $0.error = "Not done: config set did not finish in 40 s. Try again, or run the same command in a terminal" },
+            "pending": variant { $0.pendingRestart = ["limits.warn_pct"]; $0.notice = "saved" },
+            "inactive": variant { $0.accountGate = { true } },
+            "noTool": variant { $0.scheduleToolPath = { nil } },
+            "loading": variant { $0.doc = nil },
+            "loadFailed": variant { $0.doc = nil; $0.binary = { nil }; $0.error = "the i-dream CLI is not installed" },
+        ]
     }
 
     // MARK: fixture
@@ -392,7 +448,7 @@ enum WebProbe {
             "failed": ["state": "failed", "why": "i-dream status --json did not finish in 25 s"],
             "unavailable": ["state": "unavailable", "why": "the i-dream CLI is not installed (looked in ~/.local/bin, ~/.cargo/bin, /opt/homebrew/bin)"],
         ]
-        write("demo", json(["chain": demoChain(r), "reading": reading]))
+        write("demo", json(["chain": demoChain(r), "reading": reading, "settings": settingsDemo(m)]))
         write("config", Data("{}".utf8))
         if let indexFile, let bytes = try? Data(contentsOf: indexFile) { write("index", bytes) }
         print(lines.joined(separator: "\n"))
@@ -445,6 +501,11 @@ enum WebProbe {
             dash.copyText = { copied.append($0) }
             m.webOpen = { [weak dash] d in dash?.open(d) }
             m.openDashboard = { [weak dash] in dash?.openNative() }
+            // The Dock switch and Forget my last look write the owner's defaults: recorded here, in the probe's own suite.
+            let sr = SettingsRecorder.shared
+            sr.reset()
+            dash.setDock = { [weak m] on in sr.docks.append(on); m?.defaults.set(on, forKey: DockPresence.switcherKey) }
+            dash.forgetLook = { _ in sr.forgot += 1 }
             let r = m.record!
             var pid: pid_t?
 
@@ -585,6 +646,17 @@ enum WebProbe {
                     let lsres = WebProbe.js(dash.web, source + "\nreturn await window.__drive('lists', e, {dry: true});", ["e": lsexp], wait: 90) as? [String]
                     for l in lsres ?? ["FAIL drive.js (lists) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive lists: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive lists: ")) }
                     check(CLIRecorder.shared.calls.count == calls0, "the dry lists drive runs no CLI command", "\(CLIRecorder.shared.calls.count - calls0) calls")
+                    let set0 = SettingsRecorder.shared.calls.count
+                    var stexp = (exp as? [String: Any]) ?? [:]
+                    stexp["settingsDemo"] = WebProbe.settingsDemo(m)
+                    let stres = WebProbe.js(dash.web, source + "\nreturn await window.__drive('settings', e, {dry: true});", ["e": stexp], wait: 40) as? [String]
+                    for l in stres ?? ["FAIL drive.js (settings) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive settings: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive settings: ")) }
+                    check(SettingsRecorder.shared.calls.count == set0, "the dry settings drive runs no settings command", "\(SettingsRecorder.shared.calls.count - set0) calls")
+                    // The drive's ui.set went to the probe's own defaults; put the lane's appearance back for the frames that follow.
+                    for k in ["ui.appearance", "ui.scale", "ui.settingsTab", DockPresence.switcherKey] + Looks.paletteValues.keys { m.defaults.removeObject(forKey: k) }
+                    NSApp.appearance = NSAppearance(named: tag == "dark" ? .darkAqua : .aqua)
+                    dash.refreshDoc()
+                    _ = WebProbe.waitUntil(0.5) { false }
                     m.open(Dive(pane: .flow))
                     _ = WebProbe.waitUntil(0.5) { false }
                 } else { check(false, "drive.js readable from the source tree", src.path) }
@@ -617,34 +689,17 @@ enum WebProbe {
                     }
                     _ = doc
                 }
-                dives += [("dropdown Dashboard button", Dive(pane: .flow)), ("change list button", Dive(pane: .changes)), ("landing strip button", Dive(pane: .landing))]
-                var nativeShot = false
+                dives += [("dropdown Dashboard button", Dive(pane: .flow)), ("change list button", Dive(pane: .changes)), ("landing strip button", Dive(pane: .landing)),
+                          ("Settings", Dive(pane: .settings))]
                 for (entry, d) in dives {
                     let before = dash.diveReplies.count
                     m.open(d)
-                    if WebPanes.ported.contains(d.pane) {
-                        let got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
-                        let rep = got ? dash.diveReplies.last! : [:]
-                        let ok = !dash.showingNative && rep["landed"] as? Bool == true && rep["visible"] as? Bool == true
-                        check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) landed visible", "\(rep)")
-                    } else {
-                        let ok = dash.showingNative && m.pane == d.pane && Probe.scopeHolds(m, d)
-                        check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) native, scopeHolds", ok ? "" : "native \(dash.showingNative) pane \(m.pane.rawValue)")
-                        if ok, d.pane == .settings, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-settings-from-web-\(tag).png"); nativeShot = true }
-                    }
+                    // Every pane is on the page now: each dive lands there, its target in view.
+                    let got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                    let rep = got ? dash.diveReplies.last! : [:]
+                    let ok = WebPanes.ported.contains(d.pane) && rep["landed"] as? Bool == true && rep["visible"] as? Bool == true
+                    check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) landed visible", "\(rep)")
                 }
-                if !nativeShot {
-                    m.open(Dive(pane: .settings))
-                    _ = WebProbe.waitUntil(0.4) { false }
-                    saveNative(dash.nativeHost, "native-settings-from-web-\(tag).png")
-                }
-                // A native sidebar click back to Flow hands the window back to the page.
-                m.open(Dive(pane: .settings))
-                _ = WebProbe.waitUntil(1) { dash.showingNative }
-                let n = dash.diveReplies.count
-                m.pane = .flow
-                let back = WebProbe.waitUntil(3) { !dash.showingNative && dash.diveReplies.count > n }
-                check(back && dash.diveReplies.last?["visible"] as? Bool == true, "a native sidebar click on Flow returns to the page, landed visible")
                 // From the page, Findings and Effect now open panes the page draws: no native switch.
                 for (i, pane) in [(3, "reader"), (6, "landing")] {
                     m.open(Dive(pane: .flow))
@@ -711,6 +766,9 @@ enum WebProbe {
 
             // 7e. The lists in WebKit: promote with a burst of clicks through the real bridge, into the CLI recorder.
             autoreleasepool { listsFlip(dash, m) }
+
+            // 7f. Settings through the real bridge: every command into the recorder, refusals, the Dock, the look, a live system appearance change.
+            autoreleasepool { settingsChecks(dash, m) }
 
             // 8. The snapshot across close and reopen, by the Dock and by Open Dashboard.
             autoreleasepool {
@@ -917,6 +975,154 @@ enum WebProbe {
             _ = WebProbe.waitUntil(0.5) { false }
         }
 
+        /// Settings on the page, through the real bridge and Swift's SettingsModel, with every command
+        /// it runs going to `SettingsRecorder`: a change saves and says so, a value the CLI turns down
+        /// puts the field back, the usage guard's one switch sends two writes and names the one that
+        /// failed, a schedule with no scheduler tool says why it is off, and every bad key or value is
+        /// refused before anything runs. Then the Dock switch, the look and palette, Forget my last
+        /// look, and a system appearance change while Appearance follows the system.
+        mutating func settingsChecks(_ dash: WebDashboard, _ m: AppModel) {
+            let rec = SettingsRecorder.shared
+            guard let cfg = m.settings.doc else { note("no config (pass --config): Settings in WebKit not exercised"); return }
+            func post(_ action: String, _ args: Any) -> [String: Any]? {
+                WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: a, args: g})", ["a": action, "g": args], wait: 8) as? [String: Any]
+            }
+            func page(_ body: String) -> Any? { WebProbe.js(dash.web, body) }
+            func idle() { _ = WebProbe.waitUntil(6) { m.settings.busy == nil }; _ = WebProbe.waitUntil(0.4) { false } }
+            m.open(Dive(pane: .settings))
+            _ = WebProbe.waitUntil(1) { (page("return app.settings.state().loaded") as? Bool) == true }
+            let st0 = page("return app.settings.state()") as? [String: Any] ?? [:]
+            let rows0 = (st0["rows"] as? [[String: Any]]) ?? []
+            check((st0["loaded"] as? Bool) == true && rows0.count >= 9, "Settings opens on the page with Swift's controls", "loaded \(st0["loaded"] ?? "?"), \(rows0.count) controls")
+            snapshot(dash, "native-settings-\(tag).png")
+
+            // a. A change saves: busy while it runs, then "saved", through `i-dream config set` (recorded).
+            rec.delay = 0.6
+            let n0 = rec.calls.count
+            let r1 = post("settings.set", ["key": "modules.dreaming.enabled", "value": "false"])
+            let busy = WebProbe.waitUntil(1) { (page("return !!document.querySelector('.pane-settings [data-st=busy]')") as? Bool) == true }
+            let controlsOff = (page("return app.settings.state().rows.filter((r) => r.key.startsWith('modules.')).every((r) => !r.enabled)") as? Bool) == true
+            idle()
+            let notice = page("return document.querySelector('.pane-settings [data-st=notice]')?.textContent ?? null") as? String
+            check(r1?["ok"] as? Bool == true && Array(rec.calls.dropFirst(n0)).map { Array($0.dropFirst()) } == [["config", "set", "modules.dreaming.enabled", "false"]] && busy && controlsOff && notice == "✓ saved",
+                  "settings.set runs one config set (recorded), the controls wait while it runs, then the page says saved",
+                  "calls \(rec.calls.dropFirst(n0)), busy \(busy), controls off \(controlsOff), notice \(notice ?? "none")")
+
+            // b. A value the CLI turns down: the error shows and the field goes back to the saved value (revision).
+            let saved5h = rows0.first { $0["key"] as? String == "limits.output_tokens_5h" }?["value"] as? String
+            let rev0 = m.settings.revision
+            _ = page("const f = app.settings.field('limits.output_tokens_5h'); f.focus(); f.value = '999999999'; f.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true")
+            _ = WebProbe.waitUntil(5) { m.settings.revision > rev0 }
+            idle()
+            let back5h = page("return app.settings.field('limits.output_tokens_5h')?.value ?? null") as? String
+            let err = page("return document.querySelector('.pane-settings [data-st=failed]')?.textContent ?? null") as? String
+            check(rec.calls.last == ["i-dream", "config", "set", "limits.output_tokens_5h", "999999999"] && back5h != nil && back5h == saved5h && (err ?? "").hasPrefix("Not done"),
+                  "a value the CLI turns down shows the error and the field goes back to the saved value",
+                  "last call \(rec.calls.last ?? []), field \(back5h ?? "nil") (saved \(saved5h ?? "nil")), error \(err ?? "none")")
+            snapshot(dash, "native-settings-failed-\(tag).png")
+
+            // c. The usage guard's switch: two writes in order, and the reply names the one that failed.
+            rec.failKeys = ["limits.output_tokens_7d"]
+            let g0 = rec.calls.count
+            let rg = post("settings.usageGuard", ["on": false])
+            idle()
+            let gcalls = Array(rec.calls.dropFirst(g0)).map { Array($0.dropFirst()) }
+            check(rg?["ok"] as? Bool == false && (rg?["failed"] as? [String]) == ["limits.output_tokens_7d"]
+                  && gcalls == [["config", "set", "limits.output_tokens_5h", "0"], ["config", "set", "limits.output_tokens_7d", "0"]],
+                  "the usage guard switch sends both writes, in order, and reports the second one's failure", "reply \(rg ?? [:]), calls \(gcalls)")
+            rec.failKeys = []
+            rec.delay = 0
+
+            // d. The 5-hour write passed and needs a restart: the card offers Restart daemon, which runs `service start`.
+            let pending = WebProbe.waitUntil(2) { (page("return !!document.querySelector('.pane-settings [data-st=pending] [data-act=restart]')") as? Bool) == true }
+            snapshot(dash, "native-settings-restart-pending-\(tag).png")
+            let s0 = rec.calls.count
+            _ = page("document.querySelector('.pane-settings [data-act=restart]')?.click(); return true")
+            idle()
+            let gone = (page("return !document.querySelector('.pane-settings [data-st=pending]')") as? Bool) == true
+            check(pending && Array(rec.calls.dropFirst(s0)).map { Array($0.dropFirst()) } == [["service", "start"]] && gone && m.settings.pendingRestart.isEmpty,
+                  "a restart-needing change shows Restart daemon; it runs service start (recorded) and the card goes",
+                  "card \(pending), calls \(rec.calls.dropFirst(s0)), gone \(gone)")
+
+            // e. No scheduler tool: each schedule is off with its reason, in words, and the bridge refuses to switch it.
+            let tool = m.settings.scheduleToolPath
+            m.settings.scheduleToolPath = { nil }
+            dash.refreshDoc()
+            _ = WebProbe.waitUntil(0.6) { false }
+            let sched = page("return app.settings.state().rows.filter((r) => r.kind === 'schedule').map((r) => [r.enabled, r.reason, document.querySelector('.st-row[data-key=\"' + r.key + '\"] [data-st=reason]')?.textContent ?? null])") as? [[Any]] ?? []
+            let name = cfg.schedules.first?.name ?? "none"
+            let e0 = rec.calls.count
+            let refusedSched = post("settings.schedule", ["name": name, "on": false])
+            check(!sched.isEmpty && sched.allSatisfy { ($0[safe: 0] as? Bool) == false && ($0[safe: 1] as? String) == "The gcc-schedule tool was not found" && ($0[safe: 2] as? String) == "The gcc-schedule tool was not found" }
+                  && refusedSched?["error"] as? String == "refused" && rec.calls.count == e0,
+                  "with no scheduler tool each schedule is off and says why, and the bridge refuses to switch it", "\(sched), reply \(refusedSched ?? [:])")
+            snapshot(dash, "native-settings-no-tool-\(tag).png")
+            m.settings.scheduleToolPath = tool
+            dash.refreshDoc()
+            _ = WebProbe.waitUntil(0.4) { false }
+            // With the tool: the page's switch pauses the schedule through gcc-schedule (recorded).
+            let t0 = rec.calls.count
+            let wasOn = (page("return app.settings.state().rows.find((r) => r.kind === 'schedule')?.value ?? null") as? Bool) ?? false
+            _ = page("document.querySelector('.st-row[data-kind=schedule] .st-switch')?.click(); return true")
+            idle()
+            let want = [["schedule.sh", wasOn ? "disable" : "enable", name]]
+            check(Array(rec.calls.dropFirst(t0)) == want, "a schedule's switch runs gcc-schedule for that schedule (recorded)", "\(rec.calls.dropFirst(t0)), want \(want)")
+
+            // f. Refusals: a key the report cannot set, a value of the wrong type, an unknown schedule, an unbuilt look, a palette of the other scheme.
+            let f0 = rec.calls.count, d0 = sr(dash)
+            let bad: [(String, [String: Any])] = [
+                ("settings.set", ["key": "budget.model", "value": "1"]), ("settings.set", ["key": "limits.warn_pct", "value": "abc"]),
+                ("settings.set", ["key": "modules.dreaming.enabled", "value": "7"]), ("settings.set", ["key": "limits.output_tokens_5h", "value": "-5"]),
+                ("settings.schedule", ["name": "nope", "on": true]), ("settings.usageGuard", ["on": "yes"]),
+                ("ui.set", ["key": "ui.theme", "value": "atlas"]), ("ui.set", ["key": "ui.palette.librarium.dark", "value": "day"]),
+                ("ui.set", ["key": "appSwitcher", "value": "maybe"]), ("ui.set", ["key": "ui.settingsTab", "value": "other"]),
+            ]
+            let replies = bad.map { post($0.0, $0.1)?["error"] as? String }
+            check(replies.allSatisfy { $0 == "refused" } && rec.calls.count == f0 && sr(dash) == d0,
+                  "the bridge refuses every bad settings key or value, and nothing runs", "\(zip(bad.map(\.0), replies).filter { $0.1 != "refused" })")
+
+            // g. The Dock switch, the look and the palette, Forget my last look, and the All settings tab.
+            let dk0 = rec.docks.count, fg0 = rec.forgot
+            _ = page("document.querySelector('.st-switch[data-key=appSwitcher]')?.click(); return true")
+            _ = WebProbe.waitUntil(1) { (page("return app.settings.state().dock") as? Bool) == true }
+            let dockOn = (page("return app.settings.state().dock") as? Bool) == true
+            _ = page("document.querySelector('.st-switch[data-key=appSwitcher]')?.click(); return true")
+            _ = WebProbe.waitUntil(1) { (page("return app.settings.state().dock") as? Bool) == false }
+            check(Array(rec.docks.dropFirst(dk0)) == [true, false] && dockOn, "the Dock switch turns presence on and off through Swift (recorded), and the switch follows", "\(rec.docks)")
+            let lk = post("ui.set", ["key": "ui.theme", "value": "librarium"]), pl = post("ui.set", ["key": "ui.palette.librarium.dark", "value": "night"])
+            let looks = page("return app.settings.state().looks.map((l) => [l.id, l.enabled, l.checked])") as? [[Any]] ?? []
+            check(lk?["ok"] as? Bool == true && pl?["ok"] as? Bool == true && looks.count == 4 && looks.filter { ($0[safe: 1] as? Bool) == true }.count == 1
+                  && (looks.first?[safe: 2] as? Bool) == true, "the look and palette Swift accepts are stored; four looks listed, one usable and in use", "\(looks)")
+            _ = page("document.querySelector('.pane-settings [data-act=forget]')?.click(); return true")
+            _ = WebProbe.waitUntil(0.6) { false }
+            check(rec.forgot == fg0 + 1, "Forget my last look reaches Swift once (recorded)", "\(rec.forgot - fg0)")
+            _ = page("document.querySelector('.st-tab[data-tab=all]')?.click(); return true")
+            _ = WebProbe.waitUntil(1) { ((page("return app.settings.state().columns") as? [Int]) ?? []).count == 2 }
+            let cols = page("return app.settings.state().columns") as? [Int] ?? []
+            check(cols.count == 2 && m.defaults.string(forKey: "ui.settingsTab") == "all", "All settings shows two columns of read-only sections and the tab is kept", "\(cols)")
+            snapshot(dash, "native-settings-all-\(tag).png")
+            _ = post("ui.set", ["key": "ui.settingsTab", "value": "controls"])
+
+            // h. A system appearance change while Appearance follows the system: page palette and window both follow.
+            let was = NSApp.appearance
+            _ = post("ui.set", ["key": "ui.appearance", "value": "system"])
+            NSApp.appearance = NSAppearance(named: .aqua)
+            let light = WebProbe.waitUntil(3) { (page("return [document.documentElement.dataset.scheme, document.documentElement.dataset.palette].join()") as? String) == "light,day" && dash.windowScheme == "light" }
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            let dark = WebProbe.waitUntil(3) { (page("return [document.documentElement.dataset.scheme, document.documentElement.dataset.palette].join()") as? String) == "dark,night" && dash.windowScheme == "dark" }
+            check(light && dark, "following the system, a system appearance change switches the page's palette and the window (stand-in: NSApp.appearance)",
+                  "to light \(light), back to dark \(dark)")
+            m.defaults.removeObject(forKey: "ui.appearance")
+            NSApp.appearance = was
+            dash.refreshDoc()
+            _ = WebProbe.waitUntil(0.6) { false }
+            m.open(Dive(pane: .flow))
+            _ = WebProbe.waitUntil(0.5) { false }
+        }
+
+        /// How many Dock writes the recorder holds.
+        func sr(_ dash: WebDashboard) -> Int { SettingsRecorder.shared.docks.count }
+
         /// Search everything on the page, through the real scheme handler and bridge: what the
         /// index costs the content process, that a second read of the same entries moves
         /// nothing, that an id with no pane opens the page's card, and that Back walks the
@@ -1000,34 +1206,34 @@ enum WebProbe {
                   "an id the index does not know opens the search on it", "\(unk)")
             _ = WebProbe.js(dash.web, "app.searchOverlay.close(); return true")
 
-            // f. Back across the page's panes, into a native list from the page's sidebar and out.
+            // f. Back across the page's panes, Settings among them now, from the page's sidebar.
             _ = WebProbe.js(dash.web, "app.command('pane:flow'); app.command('pane:ledger'); app.command('pane:reader'); return true")
             _ = WebProbe.waitUntil(0.5) { false }
+            let nativeAsks0 = dash.events.filter { $0.hasPrefix("native dive") || $0.contains("nav.native") }.count
             _ = WebProbe.js(dash.web, "document.querySelector('.nav-item[data-pane=\"settings\"]').click(); return true")
-            let wentNative = WebProbe.waitUntil(3) { dash.showingNative && m.pane == .settings }
-            _ = m.commandKey("[")
-            let backIn = WebProbe.waitUntil(3) { !dash.showingNative && dash.lastPane == "reader" }
-            check(wentNative && backIn, "⌘[ on native Settings opened from the page returns to the page's Reader",
-                  "native \(wentNative), back on the page \(backIn), last pane \(dash.lastPane)")
+            let onSettings = WebProbe.waitUntil(3) { dash.lastPane == "settings" }
+            dash.command("back")
+            let backIn = WebProbe.waitUntil(3) { dash.lastPane == "reader" && (WebProbe.js(dash.web, "return app.pane()") as? String) == "reader" }
+            let nativeAsks = dash.events.filter { $0.hasPrefix("native dive") || $0.contains("nav.native") }.count - nativeAsks0
+            check(onSettings && backIn && nativeAsks == 0, "Settings opens on the page from its sidebar, and ⌘[ returns to Reader",
+                  "on Settings \(onSettings), back on Reader \(backIn), native asks \(nativeAsks)")
             dash.command("back")
             _ = WebProbe.waitUntil(0.5) { false }
             let p1 = WebProbe.js(dash.web, "return app.pane()") as? String
             dash.command("back")
             _ = WebProbe.waitUntil(0.5) { false }
             let p2 = WebProbe.js(dash.web, "return app.pane()") as? String
-            check(p1 == "ledger" && p2 == "flow" && !dash.showingNative, "⌘[ steps back across the page's panes: Reader, Ledger, Flow", "\(p1 ?? "nil"), \(p2 ?? "nil")")
-            // g. From a native list into the page by an id, Back out to the list, and Back again to the page.
+            check(p1 == "ledger" && p2 == "flow", "⌘[ steps back across the page's panes: Reader, Ledger, Flow", "\(p1 ?? "nil"), \(p2 ?? "nil")")
+            // g. From Settings into Reader by an id, and ⌘[ back to Settings.
             if let f = r.findings.first {
                 m.open(Dive(pane: .settings))
-                _ = WebProbe.waitUntil(2) { dash.showingNative }
+                _ = WebProbe.waitUntil(1) { dash.lastPane == "settings" }
                 _ = m.openId(f.cluster)
-                let inPage = WebProbe.waitUntil(3) { !dash.showingNative && dash.lastPane == "reader" }
+                let inReader = WebProbe.waitUntil(3) { dash.lastPane == "reader" }
                 dash.command("back")
-                let out = WebProbe.waitUntil(3) { dash.showingNative && m.pane == .settings }
-                _ = m.commandKey("[")
-                let again = WebProbe.waitUntil(3) { !dash.showingNative }
-                check(inPage && out && again, "an id opened from native Settings opens the page's Reader; ⌘[ returns to Settings, and ⌘[ again to the page",
-                      "in page \(inPage), back on the list \(out), back on the page \(again) (\(dash.lastPane))")
+                let out = WebProbe.waitUntil(3) { (WebProbe.js(dash.web, "return app.pane()") as? String) == "settings" }
+                check(inReader && out, "an id opened from Settings opens the page's Reader; ⌘[ returns to Settings",
+                      "in Reader \(inReader), back on Settings \(out) (\(dash.lastPane))")
             }
             // h. Changes on the page, for the frame list.
             m.open(Dive(pane: .changes))

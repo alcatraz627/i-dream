@@ -45,6 +45,11 @@ window.__drive = async function (name, expected, opts = {}) {
     if (opts.dry) A.setDry(false);
     return out;
   }
+  if (name === "settings") {
+    try { await driveSettings(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
   if (name === "lists") {
     try { await driveLists(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
     if (opts.dry) A.setDry(false);
@@ -433,6 +438,242 @@ window.__drive = async function (name, expected, opts = {}) {
     for (const id of LISTS) A.command(`pane:${id}`);
     A.searchOverlay.open({ keepQuery: false }); A.searchOverlay.close();
     ok(A.stats.index.fetches === f0, "search and every list share one copy of the index", `fetches ${f0} -> ${A.stats.index.fetches}`);
+    A.command("pane:flow");
+  }
+
+  /**
+   * Settings: Swift's controls drawn with Swift's values; the tab, Size, Appearance, the look,
+   * the palette and the Dock switch applied live with no reload; each control sending the one
+   * action its native control ran; a number field that saves on Return and goes back on a bad
+   * value or a new revision; and each state Swift can send (busy, failed, pending restart,
+   * inactive guard, no scheduler tool, a failed read) drawn as Swift says.
+   */
+  async function driveSettings() {
+    const S = A.settings;
+    const st = () => S.state();
+    const root = document.documentElement;
+    const token = (t) => getComputedStyle(root).getPropertyValue(t).trim();
+    const settle = async (ms = 120) => { await wait(ms); await A.looks.ready(); await wait(20); };
+    const sets = (n) => since(n).filter((a) => a.action === "ui.set").map((a) => `${a.args.key}=${a.args.value}`);
+    const click = (q) => { const e = document.querySelector(q); e?.click(); return !!e; };
+    const prefs0 = A.store.get("prefs") ?? {};
+    window.__noReload = 1;
+
+    let n = mark();
+    click('.nav-item[data-pane="settings"]');
+    await settle();
+    ok(A.pane() === "settings" && !native(n) && !!document.querySelector(".pane-settings:not([hidden])"), "Settings opens on the page from the sidebar, no native view");
+    const sec = A.store.get("settings");
+    ok(!!sec?.loaded && st().loaded, "Swift's settings report is on the page", `loaded ${sec?.loaded}`);
+    if (!sec?.loaded) return;
+    ok(document.querySelector(".status")?.textContent.includes("return saves a number"), "the status line names Settings' keys");
+
+    // Every control Swift sends, with its value and whether it can be used.
+    const want = sec.groups.flatMap((g) => g.rows);
+    ok(same(want.map((r) => r.key), st().rows.map((r) => r.key)), `every control Swift sends is drawn, in order (${want.length})`, JSON.stringify(st().rows.map((r) => r.key)));
+    const off = want.filter((r) => { const p = st().rows.find((x) => x.key === r.key); return !p || String(p.value) !== String(r.value) || p.enabled !== r.enabled; });
+    ok(!off.length, "each control shows Swift's value and whether it can be used", JSON.stringify(off.map((r) => r.key)));
+    const tags = want.filter((r) => r.applies).every((r) => document.querySelector(`.st-row[data-key="${r.key}"] .st-applies`)?.textContent ===
+      { live: "applies now", "next-recon": "next daily recon", restart: "after daemon restart" }[r.applies]);
+    ok(tags, "each control says when a change takes effect, in the native words");
+    ok(document.querySelector('.st-card[data-group="window"]') && document.querySelector(".st-path")?.textContent === sec.window.cli,
+      "the Window group carries the refresh note, the CLI path and the open log path", sec.window.cli);
+
+    // The tab, applied live.
+    n = mark();
+    click('.st-tab[data-tab="all"]');
+    await settle();
+    ok(same(sets(n), ["ui.settingsTab=all"]) && same(st().columns, [sec.all.left.length, sec.all.right.length]) && st().tab === "all",
+      "All settings: one ui.set, then two columns of Swift's sections", `${sets(n)} ${JSON.stringify(st().columns)}`);
+    const dd = [...document.querySelectorAll(".pane-settings .st-dl dd")];
+    ok(dd.length > 20 && dd.every((d) => d.classList.contains("mono") === !d.textContent.includes(" ")), "a value with no space is set in mono, as today's All settings tab sets it", `${dd.length} values`);
+    click('.st-tab[data-tab="controls"]');
+    await settle();
+    ok(st().tab === "controls", "back on Controls");
+
+    // Size, applied live: the page scales with no reload.
+    n = mark();
+    click('.st-seg-opt[data-pref="ui.scale"][data-value="L"]');
+    await settle();
+    ok(same(sets(n), ["ui.scale=L"]) && token("--k") === "1.26" && window.__noReload === 1, "Size L applies live: --k 1.26, no reload", `${sets(n)} --k ${token("--k")}`);
+    click('.st-seg-opt[data-pref="ui.scale"][data-value="S"]');
+    await settle();
+    ok(token("--k") === "1", "Size S puts it back", token("--k"));
+
+    // Appearance, applied live: scheme, palette and tokens change together.
+    const bg0 = token("--bg");
+    n = mark();
+    click('.st-seg-opt[data-pref="ui.appearance"][data-value="light"]');
+    await settle();
+    ok(same(sets(n), ["ui.appearance=light"]) && root.dataset.scheme === "light" && root.dataset.palette === "day" && token("--bg") !== bg0 && window.__noReload === 1,
+      "Appearance Light applies live: light scheme, Day palette, new tokens, no reload", `${root.dataset.scheme} ${root.dataset.palette} ${bg0} -> ${token("--bg")}`);
+    click('.st-seg-opt[data-pref="ui.appearance"][data-value="dark"]');
+    await settle();
+    ok(root.dataset.scheme === "dark" && root.dataset.palette === "night" && token("--bg") === bg0, "Appearance Dark puts Night back", `${root.dataset.palette} ${token("--bg")}`);
+
+    // The look: one built and in use, three coming and named, not hidden.
+    const looks = st().looks;
+    ok(looks.length === 4 && looks[0].id === "librarium" && looks[0].checked && looks[0].enabled && looks.slice(1).every((l) => !l.enabled && !l.checked && l.text.includes("not yet available")),
+      "Look lists Librarium in use, and Star atlas, Survey and Culture as not yet available", JSON.stringify(looks.map((l) => [l.id, l.enabled, l.checked])));
+    n = mark();
+    click('[data-theme="atlas"]');
+    await wait(20);
+    ok(!sets(n).length, "a coming look cannot be picked: nothing is sent");
+
+    // The palette: following the system, or one of the look's palettes, which also picks its scheme.
+    ok(same(st().palettes.map((p) => p.id), ["system", "night", "day"]), "Palette lists Follow the system, Night and Day", JSON.stringify(st().palettes));
+    n = mark();
+    click('[data-palette="day"]');
+    await settle();
+    ok(same(sets(n), ["ui.palette.librarium.light=day", "ui.appearance=light"]) && root.dataset.palette === "day" && st().palettes.find((p) => p.checked)?.id === "day",
+      "picking Day stores the light palette and sets Appearance light, live", `${sets(n)} ${root.dataset.palette}`);
+    n = mark();
+    click('[data-palette="system"]');
+    await settle();
+    ok(same(sets(n), ["ui.appearance=system"]) && st().palettes.find((p) => p.checked)?.id === "system", "Follow the system sets Appearance to system", `${sets(n)}`);
+    click('[data-palette="night"]');
+    await settle();
+    ok(root.dataset.palette === "night" && root.dataset.scheme === "dark", "picking Night is dark and Night", `${root.dataset.scheme} ${root.dataset.palette}`);
+
+    // A second dark palette (test only): Palette lists it, a switch recolours, and Patterns keeps its selection and camera.
+    A.command("pane:patterns");
+    const P = A.patterns;
+    await P.whenLaid();
+    const rank1 = A.store.get("patterns")?.nodes?.[0]?.id;
+    P.select(rank1);
+    P.settle?.();
+    P.camera?.(40, -30, 1.4);
+    const before = P.state();
+    A.addPalette({ id: "night-alt", name: "Night, slate", scheme: "dark", href: "test/palettes/night-alt.css" });
+    A.command("pane:settings");
+    await settle();
+    ok(same(st().palettes.map((p) => p.id), ["system", "night", "night-alt", "day"]), "with a second dark palette, Palette lists it beside Night", JSON.stringify(st().palettes.map((p) => p.id)));
+    const night = token("--bg");
+    n = mark();
+    click('[data-palette="night-alt"]');
+    await settle(200);
+    const sent = since(n).find((a) => a.action === "ui.set" && a.args.key === "ui.palette.librarium.dark");
+    if (A.store.get("prefs")?.palettes?.dark === "night-alt") {
+      ok(root.dataset.palette === "night-alt" && token("--bg") !== night && token("--bg") === "#0f1418", "the switch changes data-palette and the sampled --bg, live", `${root.dataset.palette} ${night} -> ${token("--bg")}`);
+      A.command("pane:patterns");
+      await wait(30);
+      const after = P.state();
+      ok(after.sel === before.sel && after.sel === rank1 && Math.abs(after.cam.x - before.cam.x) < 0.01 && Math.abs(after.cam.k - before.cam.k) < 0.001,
+        "Patterns keeps its selection and camera across the palette switch", JSON.stringify([before.sel, after.sel, before.cam, after.cam]));
+      A.command("pane:settings");
+      click('[data-palette="night"]');
+      await settle();
+    } else {
+      out.push(`NOTE the test palette is not in Swift's catalog, so Swift refuses it here (${sent ? "sent, refused" : "not sent"}); its switch is checked in the browser lane`);
+    }
+    A.command("pane:patterns"); P.select?.(null); P.clear?.(); A.command("pane:settings");
+
+    // The Dock switch: ui.set appSwitcher, and the switch follows Swift's answer.
+    n = mark();
+    click('.st-switch[data-key="appSwitcher"]');
+    await settle();
+    ok(same(sets(n), ["appSwitcher=true"]) && st().dock === true, "the Dock switch sends appSwitcher true and shows on", `${sets(n)} ${st().dock}`);
+    click('.st-switch[data-key="appSwitcher"]');
+    await settle();
+    ok(st().dock === false, "and off again");
+
+    // Each control sends the action its native control ran.
+    const acts = (n2, name) => since(n2).filter((a) => a.action === name).map((a) => a.args);
+    const idle = want.find((r) => r.key === "idle.threshold_hours");
+    if (idle) {
+      const other = idle.choices.find((c) => c.value !== idle.value);
+      const sel = document.querySelector('select[data-key="idle.threshold_hours"]');
+      n = mark();
+      sel.value = other.value;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(20);
+      ok(same(acts(n, "settings.set"), [{ key: "idle.threshold_hours", value: other.value }]), "the idle picker sends one settings.set with the picked hours", JSON.stringify(acts(n, "settings.set")));
+      sel.value = idle.value;
+    }
+    const mod = want.find((r) => r.kind === "switch" && r.enabled);
+    if (mod) {
+      n = mark();
+      click(`.st-switch[data-key="${mod.key}"]`);
+      await wait(20);
+      ok(same(acts(n, "settings.set"), [{ key: mod.key, value: mod.value ? "false" : "true" }]), `a module switch sends settings.set ${mod.key}`, JSON.stringify(acts(n, "settings.set")));
+    }
+    const guard = want.find((r) => r.kind === "usageGuard");
+    if (guard?.enabled) {
+      n = mark();
+      click('.st-row[data-kind="usageGuard"] .st-switch');
+      await wait(20);
+      ok(same(acts(n, "settings.usageGuard"), [{ on: !guard.value }]) && !acts(n, "settings.set").length, "the usage guard switch sends one settings.usageGuard, not two writes", JSON.stringify(since(n)));
+    }
+    const sch = want.find((r) => r.kind === "schedule" && r.enabled);
+    if (sch) {
+      n = mark();
+      click(`.st-row[data-key="${sch.key}"] .st-switch`);
+      await wait(20);
+      ok(same(acts(n, "settings.schedule"), [{ name: sch.key, on: !sch.value }]), "a schedule switch sends settings.schedule", JSON.stringify(acts(n, "settings.schedule")));
+    } else out.push("NOTE no schedule can be switched in this report");
+
+    // A number field: Return saves a whole number, a bad entry snaps back, Esc leaves it with the text, a new revision resets it.
+    const num = want.find((r) => r.kind === "number" && r.enabled);
+    if (num) {
+      const f = () => S.field(num.key);
+      const enter = () => f().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      f().focus(); f().value = "50,000";
+      n = mark(); enter(); await wait(20);
+      ok(same(acts(n, "settings.set"), [{ key: num.key, value: "50000" }]), "a number field saves 50,000 on Return as 50000", JSON.stringify(acts(n, "settings.set")));
+      f().value = "lots";
+      n = mark(); enter(); await wait(20);
+      ok(!acts(n, "settings.set").length && f().value === num.value, "a value that is not a whole number is not sent and the field goes back", f().value);
+      f().focus(); f().value = "123";
+      key("Escape", f());
+      ok(document.activeElement !== f() && f().value === "123", "Esc leaves the field and keeps the text", f().value);
+      S.demo({ ...sec, revision: sec.revision + 1 });
+      ok(S.field(num.key).value === num.value, "a new revision from Swift puts the field back to the saved value", S.field(num.key).value);
+      S.demo(A.store.get("settings"));
+    } else out.push("NOTE no number field in this report (the usage guard is off)");
+
+    n = mark();
+    click('.pane-settings [data-act="forget"]');
+    await wait(20);
+    ok(since(n).some((a) => a.action === "lastLook.forget"), "Forget my last look sends lastLook.forget");
+
+    // Each state Swift can send.
+    const demo = expected?.settingsDemo ?? window.__FIXTURE__?.demo?.settings;
+    if (!demo) { out.push("NOTE no demo settings sections: Swift's states not drawn"); }
+    else {
+      const rowsOf = (s) => s.groups.flatMap((g) => g.rows);
+      S.demo(demo.busy);
+      const b = st().rows;
+      ok(document.querySelector('.pane-settings [data-st="busy"]')?.textContent === demo.busy.busy && b.every((r) => !r.enabled && r.reason === "Waiting for the last change to save")
+        && !document.querySelector('.st-card[data-group="window"] button:disabled:not(.soon)'), "busy: the line says what runs, every config control waits with the reason, the Window group stays usable");
+      S.demo(demo.failed);
+      ok(document.querySelector('.pane-settings [data-st="failed"]')?.textContent === demo.failed.error && !document.querySelector('[data-act="settings-retry"]'), "failed: the error is said, the controls stay");
+      S.demo(demo.pending);
+      n = mark();
+      const pend = document.querySelector('.pane-settings [data-st="pending"]');
+      click('.pane-settings [data-act="restart"]');
+      ok(pend?.textContent.includes(demo.pending.pending.text) && since(n).some((a) => a.action === "settings.restartDaemon") && document.querySelector('[data-st="notice"]')?.textContent === "✓ saved",
+        "pending: the card says what waits and Restart daemon sends settings.restartDaemon", pend?.textContent);
+      S.demo(demo.inactive);
+      const gr = st().rows.filter((r) => r.key.startsWith("limits."));
+      ok(!!document.querySelector('[data-st="inactive"]') && gr.length > 0 && gr.every((r) => !r.enabled && r.reason === "The account-wide gate is in charge"),
+        "inactive: the guard says the account-wide gate is in charge and its controls are off with that reason", `${gr.length} controls`);
+      S.demo(demo.noTool);
+      const sc = st().rows.filter((r) => r.kind === "schedule");
+      ok(sc.length > 0 && sc.every((r) => !r.enabled && r.reason === "The gcc-schedule tool was not found")
+        && [...document.querySelectorAll('.st-row[data-kind="schedule"] [data-st="reason"]')].every((e) => e.textContent === "The gcc-schedule tool was not found"),
+        "no scheduler tool: each schedule is off and says why in words", `${sc.length} schedules`);
+      S.demo(demo.loadFailed);
+      n = mark();
+      ok(document.querySelector('[data-st="failed"]')?.textContent.startsWith(demo.loadFailed.error) && !st().rows.length && click('[data-act="settings-retry"]') && since(n).some((a) => a.action === "settings.load"),
+        "a failed read says why, shows no controls, and Try again asks Swift to read again");
+      S.demo(A.store.get("settings"));
+      ok(same(rowsOf(A.store.get("settings")).map((r) => r.key), st().rows.map((r) => r.key)), "back to Swift's own section");
+    }
+
+    // Put the window back as it was.
+    click(`.st-seg-opt[data-pref="ui.appearance"][data-value="${prefs0.appearance ?? "system"}"]`);
+    click(`.st-seg-opt[data-pref="ui.scale"][data-value="${prefs0.scale ?? "S"}"]`);
+    await settle();
     A.command("pane:flow");
   }
 

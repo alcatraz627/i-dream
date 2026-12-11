@@ -1,0 +1,42 @@
+/* Test only, never shipped: a second dark palette for Librarium, so the
+   Palette picker's switch can be checked before a second real one exists.
+   Slate instead of walnut; every token the contract names is set. */
+:root {
+  color-scheme: dark;
+  --bg: #0f1418;
+  --lamp: rgba(140,180,214,.10);
+  --lamp-2: rgba(140,180,214,.04);
+  --surface: #172027;
+  --surface-2: #1e2932;
+  --surface-hover: rgba(160,200,230,.07);
+  --hair: rgba(190,214,232,.10);
+  --hair-2: rgba(190,214,232,.18);
+  --rule: rgba(120,170,210,.10);
+  --margin: rgba(208,87,74,.28);
+  --text: #dfe7ee;
+  --text-2: #a3b2bf;
+  --text-3: #7c8b98;
+  --accent: #7fb2d9;
+  --accent-soft: rgba(127,178,217,.16);
+  --hit: #f0c060;
+  --thread: #d65a4b;
+  --thread-soft: rgba(214,90,75,.22);
+  --ok: #8fc08a;
+  --warn: #e3a64c;
+  --err: #e0675a;
+  --side: #121a20;
+  --side-2: #18222a;
+  --side-active: rgba(127,178,217,.16);
+  --card-ink: #dfe7ee;
+  --stamp: #d65a4b;
+  --stamp-2: #7fb2d9;
+  --c-approach: #a985d6;
+  --c-user-preference: #5fae8a;
+  --c-tool-use: #6d9be0;
+  --c-domain: #d0ab55;
+  --c-architecture: #7fb3b3;
+  --edge: rgba(200,220,236,.16);
+  --hull-a: .17;
+  --shadow: 0 10px 30px rgba(0,0,0,.5);
+  --daylight: radial-gradient(70% 50% at 55% 0%, rgba(140,180,214,.07), transparent 70%);
+}

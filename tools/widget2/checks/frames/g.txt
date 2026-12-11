@@ -1,0 +1,30 @@
+# Slice (g): Settings on the page, with the look and palette pickers. One frame per line: name|hash state|WxH.
+# web-* frames are drawn by checks/web-frames.sh in headless Chrome from the
+# fixture; native-* frames come from the WebKit lane (--probe <out> --web --config c).
+# settingsState=<state> puts in Swift's own Settings section for that state (demo.js);
+# tab=all opens All settings; palette=alt adds the test palette (web/test/palettes/
+# night-alt.css) as a second dark palette and picks it.
+web-settings-controls-dark|t=dark&p=settings|1240x820
+web-settings-controls-light|t=light&p=settings|1240x820
+web-settings-window-dark|t=dark&p=settings&scroll=bottom|1240x820
+web-settings-window-light|t=light&p=settings&scroll=bottom|1240x820
+web-settings-all-dark|t=dark&p=settings&tab=all|1240x820
+web-settings-all-light|t=light&p=settings&tab=all|1240x820
+web-settings-busy-dark|t=dark&p=settings&settingsState=busy|1240x820
+web-settings-failed-dark|t=dark&p=settings&settingsState=failed|1240x820
+web-settings-restart-pending-dark|t=dark&p=settings&settingsState=pending|1240x820
+web-settings-guard-inactive-dark|t=dark&p=settings&settingsState=inactive|1240x820
+web-settings-no-tool-dark|t=dark&p=settings&settingsState=noTool|1240x820
+web-settings-loading-dark|t=dark&p=settings&settingsState=loading|1240x820
+web-settings-load-failed-dark|t=dark&p=settings&settingsState=loadFailed|1240x820
+web-settings-min-L-dark|t=dark&p=settings&size=L|1000x600
+web-settings-palette-alt-dark|t=dark&p=settings&scroll=bottom&palette=alt|1240x820
+web-flow-palette-alt-dark|t=dark&palette=alt|1240x820
+web-terms-settings-dark|t=dark&p=settings&terms=1|1240x820
+web-terms-settings-light|t=light&p=settings&terms=1|1240x820
+native-settings-dark|native|1240x820
+native-settings-light|native|1240x820
+native-settings-all-dark|native|1240x820
+native-settings-failed-dark|native|1240x820
+native-settings-restart-pending-dark|native|1240x820
+native-settings-no-tool-dark|native|1240x820
