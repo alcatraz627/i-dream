@@ -11,7 +11,7 @@ import * as snapshot from "./snapshot.js";
 import * as statusline from "./statusline.js";
 import * as sidebar from "./sidebar.js";
 import { HINTS } from "./keys.js";
-import { stats, animate, reducedMotion } from "./scheduler.js";
+import { stats, animate, reducedMotion, forceReduced } from "./scheduler.js";
 import { watchCount, observeResize } from "./observe.js";
 import * as flowPane from "./flow.js";
 import * as patternsPane from "./patterns.js";
@@ -62,6 +62,8 @@ window.app = {
     palettes: () => theme.palettes.map(({ id, name, scheme }) => ({ id, name, scheme })),
     /** Resolves once every stylesheet the look asked for has loaded. */
     ready: () => Promise.all(Object.values(sheets)),
+    /** Resolves once a look change in flight has remounted the panes the look draws. */
+    settled: () => switching,
   },
   /** Adds a palette to the look (the browser lane's test palette); the Palette picker lists it at once. */
   addPalette(p) { if (!theme.palettes.some((x) => x.id === p.id)) theme.palettes.push(p); applyPrefs(prefs); settings?.setData({ theme }); },
@@ -100,6 +102,78 @@ function applyPrefs(p) {
   root.style.setProperty("--k", SCALE[p?.scale || H.get("size")] ?? 1);
 }
 
+/**
+ * A look change, live: the stored look names a built look other than the one worn. Its
+ * module loads, its skin and palette come in, and the panes the look draws (Flow, Patterns,
+ * Landing) are torn down and mounted again under it. Every other pane keeps its own state;
+ * each rebuilt pane gets its section back from the store and its place from `capture`.
+ * One change at a time: a second waits for the first.
+ */
+let switching = Promise.resolve();
+const queueRemount = () => { switching = switching.then(remount, remount).catch((e) => console.error("look change failed", e)); return switching; };
+
+/** The panes that take the look: id to the module that builds it, and the sections it shows. */
+const THEMED = {
+  flow: { mod: flowPane, sections: [["flow", "flow"], ["meta", "meta"], ["copy", "copy"]] },
+  patterns: { mod: patternsPane, sections: [["patterns", "patterns"], ["copy", "copy"]] },
+  landing: { mod: landingPane, sections: [["landing", "landing"], ["meta", "meta"], ["copy", "copy"]] },
+};
+
+/** What a look may use: read the motion setting, animate and watch sizes only through the engine, and ask for a destination or a hover line. */
+const apiFor = (owner) => ({
+  follow: nav.follow, hover: statusline.setHelp, changed: snapshot.changed,
+  observeResize: (el, fn) => observeResize(owner, el, fn),
+  animate: (fn, ms) => animate(owner, fn, ms),
+  reducedMotion,
+});
+
+/** Builds one themed pane under the worn look, hidden, and makes it the one the page uses. */
+function mountThemed(id) {
+  const p = THEMED[id].mod.create(document.getElementById("panes"), theme, apiFor(id));
+  p.hide();
+  nav.register(id, p);
+  window.app[id] = p.api;
+  return p;
+}
+
+/** Gives a pane every section it shows that the store holds. */
+function feed(id, p) {
+  const next = {};
+  for (const [key, section] of THEMED[id].sections) { const d = store.get(section); if (d != null) next[key] = d; }
+  return Object.keys(next).length ? p.setData(next) : undefined;
+}
+
+async function remount() {
+  const want = themeFor(prefs?.theme);
+  if (want.id === theme.id) return;
+  let mod;
+  try { mod = (await want.load()).default; } catch (e) { console.error(`look ${want.id} did not load`, e); return; }
+  // The owner may have chosen again while the module loaded.
+  if (themeFor(prefs?.theme).id !== want.id) return;
+  theme = { ...mod, palettes: [...mod.palettes] };
+  link("skin", `themes/${theme.id}/${theme.skin}`);
+  applyPrefs(prefs);
+  await Promise.all(Object.values(sheets));
+  const here = nav.pane();
+  const old = { flow, patterns, landing };
+  const place = Object.fromEntries(Object.entries(old).map(([id, p]) => [id, p.capture()]));
+  // The map's positions belong to the old look's layout, so the camera is fitted again to the selection.
+  if (place.patterns) place.patterns.cam = null;
+  const made = {};
+  for (const id of Object.keys(THEMED)) {
+    const ref = old[id].el.nextSibling;
+    old[id].hide();
+    old[id].destroy();
+    made[id] = mountThemed(id);
+    document.getElementById("panes").insertBefore(made[id].el, ref);
+    await feed(id, made[id]);
+    made[id].restore(place[id]);
+  }
+  ({ flow, patterns, landing } = made);
+  if (made[here]) made[here].show();
+  settings?.setData({ theme, prefs });
+}
+
 /** Swift says which sections moved; fetch each newer one. */
 async function changed(v) {
   for (const [name, seq] of Object.entries(v || {})) {
@@ -129,30 +203,21 @@ async function boot() {
   // A page that loads hidden (behind a native pane, or offscreen) shows its final frame:
   // its entrance would otherwise wait, invisible, for a first frame that never comes.
   if (document.hidden) root.classList.add("still");
-  // Only Librarium is built; a stored look that is not built falls back to it.
-  const mod = (await themeFor(null).load()).default;
+  if (mode === "fixture" && H.get("motion") === "reduce") forceReduced(true);
+  // The owner's stored look decides which look's files load, so the preferences come first.
+  // A stored look that is not built, or did not load, falls back to Librarium.
+  const man = await bridge.post("manifest");
+  if (man?.versions?.prefs) await bridge.load("prefs", man.versions.prefs).catch(() => {});
+  const stored = themeFor(store.get("prefs")?.theme);
+  const mod = (await stored.load().catch(() => themeFor(null).load())).default;
   theme = { ...mod, palettes: [...mod.palettes] };
   link("skin", `themes/${theme.id}/${theme.skin}`);
-  applyPrefs(null);
+  applyPrefs(store.get("prefs"));
 
   const side = sidebar.mount(document.getElementById("side"), { search: () => search.open() });
   statusline.mount(document.getElementById("status"));
-  // What a look may use: read the motion setting, animate and watch sizes only
-  // through the engine, and ask for a destination or a hover line.
-  const apiFor = (owner) => ({
-    follow: nav.follow, hover: statusline.setHelp, changed: snapshot.changed,
-    observeResize: (el, fn) => observeResize(owner, el, fn),
-    animate: (fn, ms) => animate(owner, fn, ms),
-    reducedMotion,
-  });
-  flow = flowPane.create(document.getElementById("panes"), theme, apiFor("flow"));
-  flow.hide();
-  nav.register("flow", flow);
-  window.app.flow = flow.api;
-  patterns = patternsPane.create(document.getElementById("panes"), theme, apiFor("patterns"));
-  patterns.hide();
-  nav.register("patterns", patterns);
-  window.app.patterns = patterns.api;
+  flow = mountThemed("flow");
+  patterns = mountThemed("patterns");
   ledger = ledgerPane.create(document.getElementById("panes"), theme, apiFor("ledger"));
   ledger.hide();
   nav.register("ledger", ledger);
@@ -161,10 +226,7 @@ async function boot() {
   reader.hide();
   nav.register("reader", reader);
   window.app.reader = reader.api;
-  landing = landingPane.create(document.getElementById("panes"), theme, apiFor("landing"));
-  landing.hide();
-  nav.register("landing", landing);
-  window.app.landing = landing.api;
+  landing = mountThemed("landing");
   changes = changesPane.create(document.getElementById("panes"), theme, apiFor("changes"));
   changes.hide();
   nav.register("changes", changes);
@@ -186,7 +248,14 @@ async function boot() {
   window.app.searchOverlay = search;
   nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? (lists[id] ? HINTS.list : HINTS.work)); snapshot.changed(); });
 
-  store.on("prefs", (p) => { applyPrefs(p); side.update({ prefs: p }); settings.setData({ prefs: p }); });
+  const onPrefs = (p) => {
+    // A different built look: the remount applies the preferences itself, under the new look.
+    if (themeFor(p?.theme).id !== theme.id) { prefs = p; queueRemount(); } else applyPrefs(p);
+    side.update({ prefs: p });
+    settings.setData({ prefs: p });
+  };
+  store.on("prefs", onPrefs);
+  if (store.get("prefs")) onPrefs(store.get("prefs"));
   store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); for (const p of [flow, ledger, reader, landing, changes]) p.setData({ meta: m }); });
   store.on("copy", (c) => { for (const p of [flow, patterns, ledger, reader, landing, changes, settings, ...Object.values(lists)]) p.setData({ copy: c }); });
   store.on("settings", (s) => settings.setData({ settings: s }));
@@ -198,7 +267,6 @@ async function boot() {
   store.on("landing", (l) => landing.setData({ landing: l }));
   store.on("flow", (f) => { side.update({ flow: f }); flow.setData({ flow: f }); });
 
-  const man = await bridge.post("manifest");
   let firstData = -1;
   try {
     await Promise.all(Object.entries(man?.versions || {}).map(([n, s]) => bridge.load(n, s)));
@@ -227,6 +295,13 @@ async function fixtureState() {
     await bridge.post("ui.set", { key: `ui.palette.${theme.id}.dark`, value: "night-alt" });
     await bridge.post("ui.set", { key: "ui.appearance", value: "dark" });
     await new Promise((r) => setTimeout(r, 50));
+    await window.app.looks.ready();
+  }
+  // switch=<id>: the page starts in Librarium and changes look through the same path Settings uses.
+  if (H.get("switch")) {
+    await bridge.post("ui.set", { key: "ui.theme", value: H.get("switch") });
+    for (let i = 0; i < 80 && window.app.looks.theme() !== H.get("switch"); i++) await new Promise((r) => setTimeout(r, 25));
+    await window.app.looks.settled();
     await window.app.looks.ready();
   }
   await paneState();

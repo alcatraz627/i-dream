@@ -10,7 +10,7 @@ const ro = new ResizeObserver((entries) => {
     for (const w of watches.get(e.target) || []) {
       if (w.queued) continue;
       w.queued = true;
-      nextFrame(w.owner, () => { w.queued = false; w.fn(e.contentRect); });
+      nextFrame(w.owner, () => { w.queued = false; if (!w.dead) w.fn(e.contentRect); });
     }
   }
 });
@@ -21,6 +21,8 @@ export function observeResize(owner, el, fn) {
   if (!watches.has(el)) { watches.set(el, new Set()); ro.observe(el); }
   watches.get(el).add(w);
   return () => {
+    // A redraw already queued for a part that is gone must not run.
+    w.dead = true;
     const set = watches.get(el);
     if (!set) return;
     set.delete(w);

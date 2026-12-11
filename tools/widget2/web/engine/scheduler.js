@@ -88,6 +88,13 @@ export function countDraw(pane, layer) {
   stats.draws[pane][layer] = (stats.draws[pane][layer] || 0) + 1;
 }
 
+/** Browser lane only: behaves as if the system asked for reduced motion. */
+export function forceReduced(on) {
+  reduced = on;
+  document.documentElement.classList.toggle("still", on);
+  if (on) for (const a of [...live]) finish(a);
+}
+
 motion.addEventListener("change", () => {
   reduced = motion.matches;
   document.documentElement.classList.toggle("still", reduced);
