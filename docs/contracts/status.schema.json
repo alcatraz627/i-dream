@@ -174,7 +174,9 @@
               "occurrences",
               "last_seen",
               "last7",
-              "prior7"
+              "prior7",
+              "first_seen",
+              "projects"
             ]
           }
         },
@@ -187,7 +189,10 @@
               "a",
               "b",
               "hypothesis",
-              "confidence"
+              "confidence",
+              "members",
+              "promoted",
+              "rule"
             ]
           }
         }

@@ -119,14 +119,14 @@ fn cycles_and_patterns_tell_produced_from_ran() {
     let pat = |text: &str, s: f64| serde_json::json!({"id":"x","pattern":text,"valence":"negative","confidence":0.9,"category":"approach","source_sessions":[],"occurrences":2,"first_seen":t1,"last_seen":t1,"occurrence_history":[t1],"strength":s});
     std::fs::write(
         dreams.join("patterns.json"),
-        serde_json::json!([pat("Run it before calling it done.", 0.7), pat("Read the siblings first.", 0.2)]).to_string(),
+        serde_json::json!([pat("Run it before calling it done.", 0.7), pat("Read the siblings first.", 0.2), pat("Say the cost first.", 0.1)]).to_string(),
     )
     .unwrap();
     let v = run_json(home.path(), &["status", "--json"]);
     let ids: Vec<String> = v["patterns"]["top"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
     std::fs::write(
         dreams.join("associations.json"),
-        serde_json::json!([{"id":"as1","patterns_linked":["x","y"],"hypothesis":"h","confidence":0.8,"actionable":false,"suggested_rule":null,"patterns_linked_stable":[ids[0], ids[1]]}]).to_string(),
+        serde_json::json!([{"id":"as1","patterns_linked":["x","y","z"],"hypothesis":"h","confidence":0.8,"actionable":true,"suggested_rule":"Check first.","promoted":true,"patterns_linked_stable":[ids[0], ids[1], ids[2]]}]).to_string(),
     )
     .unwrap();
     let v = run_json(home.path(), &["status", "--json"]);
@@ -136,9 +136,17 @@ fn cycles_and_patterns_tell_produced_from_ran() {
     assert_eq!(recent[1]["produced"], false);
     let lp = chrono::DateTime::parse_from_rfc3339(v["cycles"]["last_productive"].as_str().unwrap()).unwrap();
     assert!((lp.with_timezone(&chrono::Utc) - now).num_hours().abs() >= 29, "an idle cycle moved last_productive");
-    assert_eq!(v["patterns"]["total"], 2);
+    assert_eq!(v["patterns"]["total"], 3);
     assert_eq!(v["patterns"]["top"][0]["last7"], 1, "a 30h-old occurrence counts in the last seven days");
     let a = &v["patterns"]["associations"][0];
     assert!(ids.contains(&a["a"].as_str().unwrap().to_string()));
     assert!(ids.contains(&a["b"].as_str().unwrap().to_string()));
+    // A group of three keeps every member, with `a` and `b` still its first two.
+    let members: Vec<&str> = a["members"].as_array().unwrap().iter().map(|m| m.as_str().unwrap()).collect();
+    assert_eq!(members, ids.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(a["a"], members[0]);
+    assert_eq!(a["promoted"], true);
+    assert_eq!(a["rule"], "Check first.");
+    assert_eq!(v["patterns"]["top"][0]["first_seen"], t1.as_str());
+    assert_eq!(v["patterns"]["top"][0]["projects"], 0);
 }

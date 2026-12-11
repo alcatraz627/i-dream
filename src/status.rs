@@ -323,23 +323,44 @@ pub struct PatternRow {
     /// Occurrences in the last seven days and the seven before.
     pub last7: usize,
     pub prior7: usize,
+    pub first_seen: String,
+    /// Distinct projects the pattern was seen in; 0 for patterns older than
+    /// project tracking.
+    pub projects: usize,
 }
 
 #[derive(Serialize)]
 pub struct AssociationRow {
     pub id: String,
-    /// Stable pattern ids, as in `PatternRow::id`.
+    /// The first two members, kept for readers that predate `members`.
     pub a: String,
     pub b: String,
+    /// Every linked pattern, as stable ids (`PatternRow::id`), in link order.
+    pub members: Vec<String>,
     pub hypothesis: String,
     pub confidence: f64,
+    /// Already written to insights.md by the wake phase.
+    pub promoted: bool,
+    /// The rule the association suggests, when it suggests one.
+    pub rule: Option<String>,
 }
 
 fn gather_patterns(home: &Path) -> PatternsSection {
     let (rows, associations, by_category, total) = pattern_rows_full(home);
+    patterns_section(rows, associations, by_category, total)
+}
+
+/// The strongest patterns, plus every member of every live association, so a
+/// group always draws whole.
+fn patterns_section(
+    rows: Vec<PatternRow>,
+    associations: Vec<AssociationRow>,
+    by_category: std::collections::BTreeMap<String, usize>,
+    total: usize,
+) -> PatternsSection {
     let linked: std::collections::HashSet<&str> = associations
         .iter()
-        .flat_map(|a| [a.a.as_str(), a.b.as_str()])
+        .flat_map(|a| a.members.iter().map(String::as_str))
         .collect();
     let top: Vec<PatternRow> = rows
         .into_iter()
@@ -387,8 +408,11 @@ fn pattern_rows_full(home: &Path) -> PatternParts {
             id: a.id.clone(),
             a: a.patterns_linked_stable[0].clone(),
             b: a.patterns_linked_stable[1].clone(),
+            members: a.patterns_linked_stable.clone(),
             hypothesis: a.hypothesis.clone(),
             confidence: a.confidence,
+            promoted: a.promoted,
+            rule: a.suggested_rule.clone().filter(|r| !r.trim().is_empty()),
         })
         .collect();
     let mut rows: Vec<PatternRow> = pats
@@ -416,6 +440,8 @@ fn pattern_rows_full(home: &Path) -> PatternParts {
                 last_seen: p.last_seen.clone(),
                 last7,
                 prior7,
+                first_seen: p.first_seen.clone(),
+                projects: p.source_projects.len(),
             }
         })
         .collect();
@@ -1375,6 +1401,39 @@ fn render_verbose(r: &StatusReport, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_member_of_an_association_is_drawn_even_past_the_top() {
+        let row = |i: usize| PatternRow {
+            id: format!("p{i}"),
+            text: String::new(),
+            category: "approach".into(),
+            valence: "neutral".into(),
+            strength: 1.0 - i as f64 / 1000.0,
+            confidence: 0.9,
+            occurrences: 1,
+            last_seen: String::new(),
+            last7: 0,
+            prior7: 0,
+            first_seen: String::new(),
+            projects: 0,
+        };
+        let rows: Vec<PatternRow> = (0..PATTERN_TOP + 10).map(row).collect();
+        let third = format!("p{}", PATTERN_TOP + 5);
+        let assoc = AssociationRow {
+            id: "as1".into(),
+            a: "p0".into(),
+            b: "p1".into(),
+            members: vec!["p0".into(), "p1".into(), third.clone()],
+            hypothesis: "h".into(),
+            confidence: 0.8,
+            promoted: false,
+            rule: None,
+        };
+        let s = patterns_section(rows, vec![assoc], Default::default(), PATTERN_TOP + 10);
+        assert!(s.top.iter().any(|r| r.id == third), "the third member fell outside the drawn set");
+        assert_eq!(s.top.len(), PATTERN_TOP + 1);
+    }
 
     #[test]
     fn live_hint_list_is_absent_when_the_store_reads_empty_or_bad() {
