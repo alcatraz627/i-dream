@@ -276,10 +276,9 @@ export function create(root, theme, api) {
   function focusFit(i, anim) {
     const n = node(i);
     const pts = [[n.x, n.y], ...[...g.nbr[i].keys()].map((j) => [node(j).x, node(j).y])];
-    // The node's region core too, so the selection keeps its wing in view (E8).
-    const same = g.nodes.filter((m) => m.category === n.category);
-    const cx = same.reduce((s, m) => s + m.x, 0) / same.length, cy = same.reduce((s, m) => s + m.y, 0) / same.length;
-    pts.push([(cx + n.x) / 2, (cy + n.y) / 2]);
+    // The whole category too, so the selection keeps its wing in view (E8): the view takes the
+    // larger of the category and the neighbours, and a neighbour in another category stays in.
+    for (const m of g.nodes) if (m.category === n.category) pts.push([m.x, m.y]);
     cam.focusFit(pts, anim);
   }
 

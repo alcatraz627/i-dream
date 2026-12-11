@@ -37,11 +37,11 @@ export function createCamera(onChange, animate) {
       const k = Math.max(0.2, Math.min(3, (cam.W - 60) / (b.x1 - b.x0 + 40), (cam.H - 70) / (b.y1 - b.y0 + 60)));
       set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2 - 8, k, anim);
     },
-    /** A node, its neighbours and its region's core in view, zoom capped so the cluster stays recognisable (E8). */
+    /** A node, its neighbours and its whole category in view, zoom capped so a small cluster stays recognisable (E8). */
     focusFit(pts, anim) {
       if (!pts.length || !cam.W) return;
       const b = bounds(pts);
-      const k = Math.max(0.5, Math.min(2.2, (cam.W - 120) / (b.x1 - b.x0 + 60), (cam.H - 120) / (b.y1 - b.y0 + 60)));
+      const k = Math.max(0.2, Math.min(2.2, (cam.W - 120) / (b.x1 - b.x0 + 60), (cam.H - 120) / (b.y1 - b.y0 + 60)));
       set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, k, anim);
     },
     zoomAt(f, sx = cam.W / 2, sy = cam.H / 2) {
