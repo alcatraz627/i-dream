@@ -5,7 +5,8 @@
 #
 # <out>/fixture/ comes from `i-dream-bar --probe <out> --export-fixture`; the
 # native-* frames the list names come from `--probe <out> --web`. Exit status is
-# the number of listed frames, web or native, that are missing or empty.
+# the number of listed frames, web or native, that are missing, empty or blank
+# (checks/frame-blank.py).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${1:?usage: web-frames.sh <out> <slice>}"
@@ -26,8 +27,15 @@ while IFS='|' read -r name state size; do
       --user-data-dir="$PROFILE" --window-size="${size/x/,}" \
       --virtual-time-budget=12000 --screenshot="$file" "file://$PAGE#fixture=$OUT/fixture&still=1&$state" >/dev/null 2>&1 || true
   fi
-  if [[ -s "$file" ]]; then echo "PASS frame $name"; else echo "FAIL frame $name: missing or empty"; missing=$((missing + 1)); fi
+  if [[ ! -s "$file" ]]; then
+    echo "FAIL frame $name: missing or empty"; missing=$((missing + 1))
+  elif ! blank="$(python3 "$HERE/frame-blank.py" "$file")"; then
+    # A page whose script failed paints its background and nothing else.
+    echo "FAIL frame $name: blank (${blank#* })"; missing=$((missing + 1))
+  else
+    echo "PASS frame $name"
+  fi
 done < "$HERE/frames/$SLICE.txt"
 trash "$PROFILE" 2>/dev/null || true
-echo "frames: $missing missing"
+echo "frames: $missing missing or blank"
 exit "$missing"
