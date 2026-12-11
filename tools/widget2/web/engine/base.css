@@ -322,7 +322,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .so-group { padding-top: 8px; }
 .so-glabel { margin: 0; padding: 0 12px 2px; font-size: 11px; font-weight: 500; color: var(--text-3); }
 .so-row { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 4px 12px; text-align: left; position: relative; }
-.so-title, .so-detail { display: block; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+/* One line each: the text wraps between words and only the first line shows, so a long result ends at a whole word, never mid-letter. No ellipsis; the row's tooltip has the whole text. */
+.so-title, .so-detail { display: block; overflow: hidden; height: calc(1em * var(--lh)); line-height: var(--lh); overflow-wrap: normal; word-break: normal; }
+.so-title { --lh: 1.3; } .so-detail { --lh: 1.45; }
 .so-detail { color: var(--text-3); font-size: 12px; }
 .so-empty, .so-wait { margin: 0; padding: 12px; font-size: 12px; color: var(--text-3); }
 .so-empty.warn { color: var(--warn); }
