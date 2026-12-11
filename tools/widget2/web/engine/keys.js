@@ -10,6 +10,7 @@ export const HINTS = {
   work: "j k move · return opens · esc backs out · / search · f first filter · ⌘F · ⌘1-5",
   list: "j k move · return opens · esc backs out · / search · f first chip · ⌘[ back · ⌘F",
   changes: "click opens where it happened · ⌘F",
+  settings: "tab moves between controls · return saves a number · esc leaves a field · ⌘F · ⌘1-5",
 };
 
 let paneKeys = null;

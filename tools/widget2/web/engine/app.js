@@ -20,6 +20,8 @@ import * as readerPane from "./reader.js";
 import * as landingPane from "./landing.js";
 import * as changesPane from "./changes.js";
 import * as listPane from "./list.js";
+import * as settingsPane from "./settings.js";
+import { themeFor, paletteFor, paletteHref } from "./looks.js";
 import * as searchOverlay from "./search.js";
 
 const t0 = performance.now();
@@ -34,6 +36,8 @@ let reader = null;
 let landing = null;
 let changes = null;
 let search = null;
+let settings = null;
+let prefs = null;
 /** The eight list homes, by pane id, in sidebar order. */
 const LISTS = ["proposals", "hints", "intentions", "insights", "sessions", "evidence", "gates", "runs"];
 const lists = {};
@@ -52,6 +56,15 @@ window.app = {
   actions: bridge.actions,
   setDry: bridge.setDry,
   get lastDive() { return nav.lastDive; },
+  /** The look the page wears now: its id, palette and scheme, and its palettes. */
+  looks: {
+    theme: () => theme.id, palette: () => root.dataset.palette, scheme: () => root.dataset.scheme,
+    palettes: () => theme.palettes.map(({ id, name, scheme }) => ({ id, name, scheme })),
+    /** Resolves once every stylesheet the look asked for has loaded. */
+    ready: () => Promise.all(Object.values(sheets)),
+  },
+  /** Adds a palette to the look (the browser lane's test palette); the Palette picker lists it at once. */
+  addPalette(p) { if (!theme.palettes.some((x) => x.id === p.id)) theme.palettes.push(p); applyPrefs(prefs); settings?.setData({ theme }); },
   pane: () => nav.pane(),
   openId: (id) => nav.openId(id),
   backStack: () => nav.backStack(),
@@ -71,13 +84,20 @@ function link(id, href) {
   return l;
 }
 
+/**
+ * Puts the owner's look on the page, live: the scheme Swift resolved (Appearance, or the
+ * system's while it follows the system), that scheme's palette, and the size. A palette is a
+ * stylesheet of tokens, so a switch swaps one link and nothing is rebuilt.
+ */
 function applyPrefs(p) {
-  const scheme = H.get("t") || p?.scheme || "dark";
+  if (p) prefs = p;
+  const scheme = p?.scheme || H.get("t") || "dark";
   root.dataset.scheme = scheme;
-  const pal = theme.palettes.find((x) => x.scheme === scheme) ?? theme.palettes[0];
+  root.dataset.theme = theme.id;
+  const pal = paletteFor(theme, scheme, p?.palettes);
   root.dataset.palette = pal.id;
-  link("palette", `themes/${theme.id}/${pal.css}`);
-  root.style.setProperty("--k", SCALE[H.get("size") || p?.scale] ?? 1);
+  link("palette", paletteHref(theme, pal));
+  root.style.setProperty("--k", SCALE[p?.scale || H.get("size")] ?? 1);
 }
 
 /** Swift says which sections moved; fetch each newer one. */
@@ -109,7 +129,9 @@ async function boot() {
   // A page that loads hidden (behind a native pane, or offscreen) shows its final frame:
   // its entrance would otherwise wait, invisible, for a first frame that never comes.
   if (document.hidden) root.classList.add("still");
-  theme = (await import("../themes/librarium/theme.js")).default;
+  // Only Librarium is built; a stored look that is not built falls back to it.
+  const mod = (await themeFor(null).load()).default;
+  theme = { ...mod, palettes: [...mod.palettes] };
   link("skin", `themes/${theme.id}/${theme.skin}`);
   applyPrefs(null);
 
@@ -154,15 +176,20 @@ async function boot() {
     nav.register(id, lists[id]);
     window.app.lists[id] = lists[id].api;
   }
+  settings = settingsPane.create(document.getElementById("panes"), theme, apiFor("settings"));
+  settings.hide();
+  nav.register("settings", settings);
+  window.app.settings = settings.api;
   search = searchOverlay.create(document.getElementById("app"), { follow: nav.follow });
   nav.onOpenIdReply((r) => search.idReply(r));
   window.app.search = search.api;
   window.app.searchOverlay = search;
   nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? (lists[id] ? HINTS.list : HINTS.work)); snapshot.changed(); });
 
-  store.on("prefs", (p) => { applyPrefs(p); side.update({ prefs: p }); });
+  store.on("prefs", (p) => { applyPrefs(p); side.update({ prefs: p }); settings.setData({ prefs: p }); });
   store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); for (const p of [flow, ledger, reader, landing, changes]) p.setData({ meta: m }); });
-  store.on("copy", (c) => { for (const p of [flow, patterns, ledger, reader, landing, changes, ...Object.values(lists)]) p.setData({ copy: c }); });
+  store.on("copy", (c) => { for (const p of [flow, patterns, ledger, reader, landing, changes, settings, ...Object.values(lists)]) p.setData({ copy: c }); });
+  store.on("settings", (s) => settings.setData({ settings: s }));
   store.on("lists", (l) => { for (const p of Object.values(lists)) p.setData({ lists: l }); });
   store.on("changes", (c) => changes.setData({ changes: c }));
   store.on("patterns", (p) => patterns.setData({ patterns: p }));
@@ -194,6 +221,14 @@ async function boot() {
 
 /** Browser lane only: hash parameters put the page in the state a frame names. */
 async function fixtureState() {
+  // palette=alt: the test palette (web/test/palettes/night-alt.css) added as a second dark palette and picked, on any pane.
+  if (H.get("palette") === "alt") {
+    window.app.addPalette({ id: "night-alt", name: "Night, slate", scheme: "dark", href: "test/palettes/night-alt.css" });
+    await bridge.post("ui.set", { key: `ui.palette.${theme.id}.dark`, value: "night-alt" });
+    await bridge.post("ui.set", { key: "ui.appearance", value: "dark" });
+    await new Promise((r) => setTimeout(r, 50));
+    await window.app.looks.ready();
+  }
   await paneState();
   if (H.get("term")) await termInView(H.get("term"));
   if (H.get("search") || H.get("card")) await searchState();
@@ -216,6 +251,7 @@ async function paneState() {
   if (H.get("p") === "ledger") return ledgerState();
   if (H.get("p") === "reader") return readerState();
   if (H.get("p") === "landing") return landingState();
+  if (H.get("p") === "settings") return settingsState();
   if (H.get("p") === "changes") { nav.go("changes"); if (H.get("terms")) window.app.changes.openTerms(true); return; }
   if (LISTS.includes(H.get("p"))) return listState(H.get("p"));
   const f = window.app.flow;
@@ -366,6 +402,22 @@ async function listState(id) {
     L.showFlip({ busy: f === "busy" ? [exp] : [], note });
   }
   if (H.get("terms")) L.openTerms(true);
+}
+
+/**
+ * Browser lane: the Settings states a frame names. tab=all opens All settings; the fixture
+ * bridge has already put in Swift's busy, failed, pending, inactive or no-tool section when
+ * settingsState names one.
+ */
+async function settingsState() {
+  nav.go("settings");
+  if (H.get("tab")) await bridge.post("ui.set", { key: "ui.settingsTab", value: H.get("tab") });
+  await new Promise((r) => setTimeout(r, 50));
+  await window.app.looks.ready();
+  void document.body.offsetHeight;
+  await document.fonts.ready;
+  if (H.get("terms")) settings.api.openTerms(true);
+  if (H.get("scroll") === "bottom") { const s = document.querySelector(".pane-settings .pane-scroll"); s.scrollTop = s.scrollHeight; }
 }
 
 async function runDrive(name) {

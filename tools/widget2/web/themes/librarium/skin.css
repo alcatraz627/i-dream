@@ -473,3 +473,45 @@
 .bl-link:hover, .bl-link:focus-visible { border-left-color: var(--thread); color: var(--text); background: var(--surface-hover); text-decoration: none; outline: none; }
 .ls-more, .ls-empty { font-family: var(--serif); font-style: italic; font-size: 15px; }
 .ls-failed b { font-family: var(--serif); font-size: 17px; }
+
+/* ---- Settings: the librarian's desk. Each group of controls is an index card
+   on the desk, ruled with a red head line; heads in small capitals, words in
+   Garamond. Switches are brass slides; the picked look and palette are the
+   cards pulled half out of the drawer. */
+.st-tabs { background: var(--surface); border: 1px solid var(--hair); }
+.st-tab.on { background: var(--side-active); }
+.st-tab.on svg { color: var(--accent); }
+.st-card { position: relative; padding: 16px 18px 12px; border-radius: 4px; background: var(--surface); border: 1px solid var(--hair-2); box-shadow: var(--shadow);
+  background-image: linear-gradient(180deg, transparent 0 10px, var(--margin) 10px 11px, transparent 11px), radial-gradient(120% 60% at 50% 0%, var(--lamp), transparent 70%); }
+.st-card-title { font-family: var(--serif); font-variant: small-caps; letter-spacing: 1.2px; font-size: 18px; font-weight: 500; color: var(--text); }
+.st-card-title svg { color: var(--text-3); }
+.st-card-title small { font-family: var(--serif); font-style: italic; font-variant: normal; letter-spacing: 0; font-size: 13px; }
+.st-row { border-bottom: 1px solid var(--rule); }
+.st-row:last-of-type { border-bottom: 0; }
+.st-title { font-family: var(--serif); font-size: 16px; color: var(--text); }
+.st-applies { font-family: -apple-system, sans-serif; }
+.st-inactive { font-family: var(--serif); font-style: italic; font-size: 14.5px; line-height: 1.35; color: var(--text-2); }
+.st-reason { font-family: var(--serif); font-style: italic; font-size: 14px; }
+.st-switch { background: var(--hair-2); border: 1px solid var(--hair-2); }
+.st-switch i { background: var(--text-3); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.st-switch.on { background: color-mix(in srgb, var(--accent) 55%, transparent); border-color: var(--accent); }
+.st-switch.on i { background: var(--surface); }
+.st-select:focus-visible, .st-number:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.st-seg { background: var(--surface-2); border: 1px solid var(--hair); }
+.st-seg-opt:hover { background: var(--surface-hover); }
+.st-seg-opt.on { background: var(--side-active); }
+.st-pick { border: 1px solid var(--hair-2); background: var(--surface-2); transition: transform .15s, box-shadow .15s; }
+.st-pick b { font-family: var(--serif); font-size: 16px; }
+.st-pick:hover:not(:disabled) { background: var(--surface-hover); }
+.st-pick.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); transform: translateY(-2px); }
+.st-pick.on small { color: var(--accent); }
+.st-pick.soon { border-style: dashed; background: transparent; }
+.st-pick.soon b { color: var(--text-3); }
+.st-pick.soon small { font-family: var(--serif); font-style: italic; font-size: 12.5px; }
+.st-pending { background: var(--surface); border: 1px solid var(--warn); font-family: var(--serif); font-size: 15px; }
+.st-error b { font-family: var(--serif); font-size: 16px; }
+.st-notice { font-family: var(--serif); font-style: italic; font-size: 15px; }
+.st-colhead { font-family: var(--serif); font-variant: small-caps; letter-spacing: 1.4px; font-size: 15px; font-weight: 500; color: var(--text-3); }
+.st-ro .st-card-title { font-size: 16px; }
+.st-dl dt { font-family: var(--serif); font-size: 14px; }
+.st-dl dd { color: var(--card-ink); }

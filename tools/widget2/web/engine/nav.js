@@ -85,7 +85,8 @@ export async function dive(d) {
 export function goBack() {
   const prev = back.pop();
   if (!prev || prev.native) { bridge.post("nav.backOut"); return; }
-  if (current !== prev.pane) { panes[current]?.hide(); current = prev.pane; panes[prev.pane].show(); onChange(prev.pane); }
+  // Swift hears where Back landed, as with any other step, so the View menu's zoom follows the pane.
+  if (current !== prev.pane) { panes[current]?.hide(); current = prev.pane; panes[prev.pane].show(); bridge.post("nav.pane", { pane: prev.pane }); onChange(prev.pane); }
   panes[prev.pane].restore(prev.state);
 }
 

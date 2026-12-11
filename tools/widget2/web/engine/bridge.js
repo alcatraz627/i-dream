@@ -31,14 +31,16 @@ export async function init() {
   return "none";
 }
 
-/** In a dry drive, navigation actions (and an id chip's openId, which navigates), links and promotions are recorded and not sent, so the native view stays put and no state is written. */
+/** In a dry drive, navigation actions (and an id chip's openId, which navigates), links, promotions and settings commands are recorded and not sent, so no state is written; ui.set still goes, to the probe's own defaults. */
 export function setDry(on) { dry = on; }
 
 export function post(action, args) {
   actions.push({ action, args: args ?? null });
   if (dry && action.startsWith("nav.") && action !== "nav.state" && action !== "nav.pane") return Promise.resolve({ ok: true, dry: true });
-  // A promotion writes real state: a dry drive records the click and sends nothing.
-  if (dry && (action === "openURL" || action === "openId" || action === "flip")) return Promise.resolve({ ok: true, dry: true });
+  // A promotion or a setting writes real state: a dry drive records the click and sends nothing.
+  if (dry && (action === "openURL" || action === "openId" || action === "flip" || action.startsWith("settings.") || action === "lastLook.forget")) {
+    return Promise.resolve({ ok: true, dry: true });
+  }
   return backend.post(action, args);
 }
 
