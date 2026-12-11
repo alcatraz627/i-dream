@@ -879,6 +879,8 @@ enum WebProbe {
             rec.delay = 0.8
             m.open(Dive(pane: .hints, scope: .item(h.id)))
             _ = WebProbe.waitUntil(0.6) { false }
+            // The snapshot shows where the row sits on the page: bring it to the middle.
+            _ = WebProbe.js(dash.web, "document.querySelector('.pane-hints .ls-entry.open')?.scrollIntoView({block: 'center'}); return true")
             let flips0 = (WebProbe.js(dash.web, "return app.actions.filter((a) => a.action === 'flip').length") as? Int) ?? -1
             _ = WebProbe.js(dash.web, "const b = document.querySelector('.pane-hints .ls-entry.open [data-act=promote]'); b?.click(); b?.click(); b?.click(); return !!b")
             let busySeen = WebProbe.waitUntil(1.5) { (WebProbe.js(dash.web, "return !!document.querySelector('.pane-hints .ls-entry.open [data-st=flip-busy]')") as? Bool) == true }

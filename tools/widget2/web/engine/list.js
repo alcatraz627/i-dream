@@ -125,8 +125,9 @@ export function create(root, theme, api, paneId) {
 
   function renderBook(idx, sp) {
     const cols = columns(sp);
-    // The item is what a reader came for: it keeps most of the width, and the other columns give way first.
-    book.style.setProperty("--cols", ["minmax(var(--item-min, 300px), 1fr)", ...sp.columns.map((c) => `minmax(44px, ${width(c.key)}px)`), "56px"].join(" "));
+    // The item is what a reader came for: it keeps most of the width, and the other columns give way
+    // first, down to their longest word, so a narrow cell wraps between words and never cuts one.
+    book.style.setProperty("--cols", ["minmax(var(--item-min, 300px), 1fr)", ...sp.columns.map((c) => `minmax(min-content, ${width(c.key)}px)`), "56px"].join(" "));
     const total = listTotal(idx, sp);
     const n = rows.length;
     const more = n - cap();
