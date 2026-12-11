@@ -18,14 +18,16 @@ mkdir -p "$OUT"
 # verify exits 1 when a row fails; the document is still the point.
 "$BIN" verify --json > "$OUT/verify.json" || true
 "$BIN" index --json > "$OUT/index.json"
+# Read only: Settings on the page is drawn from this report; every command it would run goes to a recorder.
+"$BIN" config --json > "$OUT/config.json"
 fails=0
 for ap in dark light; do
   "$APP" --probe "$OUT" --appearance "$ap" --fixture "$OUT/status.json" "$OUT/reader.json" --verify "$OUT/verify.json" --index "$OUT/index.json" --demo-states > /dev/null || fails=$((fails + $?))
 done
-# The panes the page draws are read on the page: their term screens are drawn
-# from the same capture in headless Chrome (checks/frames/terms.txt).
-PORTED="flow ledger patterns reader landing changes proposals hints intentions insights sessions evidence gates runs"
-"$APP" --probe "$OUT" --export-fixture --fixture "$OUT/status.json" "$OUT/reader.json" --verify "$OUT/verify.json" --index "$OUT/index.json" > /dev/null || fails=$((fails + 1))
+# Every pane is on the page, so its term screens are drawn from the same
+# capture in headless Chrome (checks/frames/terms.txt).
+PORTED="flow ledger patterns reader landing changes settings proposals hints intentions insights sessions evidence gates runs"
+"$APP" --probe "$OUT" --export-fixture --fixture "$OUT/status.json" "$OUT/reader.json" --verify "$OUT/verify.json" --index "$OUT/index.json" --config "$OUT/config.json" > /dev/null || fails=$((fails + 1))
 bash "$HERE/checks/web-frames.sh" "$OUT" terms > "$OUT/terms-frames.txt" || fails=$((fails + $?))
 # One OCR read, at most 90 s. mac-ocr has hung for 45 minutes on a frame; once
 # one read times out, the rest are marked UNCONFIRMED rather than waited for.
@@ -128,8 +130,8 @@ fi
 # Folded: an opened item offers the Open in Claude prompt behind "show
 # command" and never prints it until asked.
 if command -v lm >/dev/null; then
-  # The hint list is on the page: its opened hint is web-detail-hint (checks/frames/terms.txt).
-  for shot in detail-patterns detail-ledger web-detail-hint search-detail; do
+  # Each opened item is on the page: a hint, a Ledger source, the strongest pattern, a search card (checks/frames/terms.txt).
+  for shot in web-detail-patterns web-detail-ledger web-detail-hint web-search-detail; do
     for ap in dark light; do
       if ! ocr "$OUT/$shot-$ap.png"; then
         echo "UNCONFIRMED folded-$shot-$ap: OCR did not answer in 90 s" | tee -a "$OUT/first-look.txt"

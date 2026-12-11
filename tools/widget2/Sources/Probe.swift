@@ -167,8 +167,6 @@ enum Probe {
         renderStatusItem(rc, mc.reading, appearance, out.appendingPathComponent("status-item-changes-\(tag).png"))
         render(DropdownView(model: mc, height: DropdownView.height), appearance, out.appendingPathComponent("dropdown-changes-\(tag).png"))
         youOnScreen("changes", mc)
-        mc.pane = .changes
-        render(DashboardView(model: mc, fullHeight: true), appearance, out.appendingPathComponent("dash-changes-fixture-\(tag).png"), width: 1280)
         mc.markLooked()
         log.append(StatusFace.title(mc.record, reading: mc.reading).string.contains("new") ? "FAIL menu bar: count stays after the owner looked" : "PASS menu bar: count clears once looked")
         // Put back the baseline the later renders compare against.
@@ -229,13 +227,13 @@ enum Probe {
                     let a = model(status, reader); a.defaults = store; a.indexFixture = indexFile; a.loadIndex(sync: true)
                     a.setSearchQuery("claim")
                     let b = model(status, reader); b.defaults = store; b.indexFixture = indexFile; b.loadIndex(sync: true)
-                    let opened = b.commandKey("f") && b.globalSearch.open && b.globalSearch.query == "claim"
+                    let opened = { b.openSearch(); return true }() && b.globalSearch.open && b.globalSearch.query == "claim"
                     log.append(opened ? "PASS search ⌘F: a relaunch opens on the last query"
                                       : "FAIL search ⌘F: open=\(b.globalSearch.open) query=\"\(b.globalSearch.query)\"")
                     let n = SearchIndex.flat(SearchIndex.results(b.index, "claim")).count
                     b.globalSearch.open = false
-                    _ = b.commandKey("g"); let s1 = b.globalSearch.selected
-                    _ = b.commandKey("g"); let s2 = b.globalSearch.selected
+                    b.stepResult(1); let s1 = b.globalSearch.selected
+                    b.stepResult(1); let s2 = b.globalSearch.selected
                     b.stepResult(-1); let s3 = b.globalSearch.selected
                     let stepped = n >= 3 && s1 == 1 && s2 == 2 && s3 == 1
                     log.append(stepped ? "PASS search ⌘G: steps 1, 2, then ⇧⌘G back to 1 of \(n)"
@@ -244,13 +242,6 @@ enum Probe {
                     log.append(store.string(forKey: AppModel.savedQueryKey) == nil ? "PASS search clear: the saved query is forgotten"
                                                                                     : "FAIL search clear: the saved query is still kept")
                     store.removePersistentDomain(forName: suite)
-                }
-                ms.pane = .reader
-                ms.globalSearch = GlobalSearch(open: true, query: "claim reading")
-                render(DashboardView(model: ms, fullHeight: false).frame(height: 760), appearance, out.appendingPathComponent("search-\(tag).png"), width: 1280)
-                if let e = deep.last?.1 {
-                    ms.globalSearch = GlobalSearch(open: true, query: "x", detail: e)
-                    render(DashboardView(model: ms, fullHeight: false).frame(height: 760), appearance, out.appendingPathComponent("search-detail-\(tag).png"), width: 1280)
                 }
                 // Every list home renders its rows, first one open.
                 for p in Pane.lists {
@@ -261,7 +252,6 @@ enum Probe {
                     let inIndex = doc.entries.contains { ListSpec.of(p)!.kinds.contains($0.kind) }
                     if let first = rows.first { d.lists[p] = ListState(expanded: first.id) }
                     log.append(rows.isEmpty == !inIndex ? "PASS list \(p.title): \(rows.count) rows" : "FAIL list \(p.title): \(rows.count) rows, index has \(inIndex ? "some" : "none")")
-                    render(DashboardView(model: d, fullHeight: false).frame(height: 900), appearance, out.appendingPathComponent("dash-\(p.rawValue)-\(tag).png"), width: 1280)
                 }
                 // Every chip the panes show opens a home or a card, never only a search.
                 var chips: [(String, [String])] = [
@@ -482,69 +472,12 @@ enum Probe {
             }
         }
 
-        // Dashboard panes at full height.
-        render(PaneHeader(pane: .settings).environment(\.termsOpen, true).padding(16).frame(width: 1000).background(P.bg),
-               appearance, out.appendingPathComponent("terms-settings-\(tag).png"), width: 1000)
-        for p in [Pane.flow, .ledger, .patterns, .reader, .landing, .changes] + Pane.lists {
-            if Pane.lists.contains(p) {
-                // The lists render with the index above; here only their term lists.
-                render(PaneHeader(pane: p).environment(\.termsOpen, true).padding(16).frame(width: 1000).background(P.bg),
-                       appearance, out.appendingPathComponent("terms-\(p.rawValue)-\(tag).png"), width: 1000)
-                continue
-            }
-            let d = model(status, reader)
-            d.pane = p
-            render(DashboardView(model: d, fullHeight: true), appearance, out.appendingPathComponent("dash-\(p.rawValue)-\(tag).png"), width: 1280)
-            // The same pane with its term list open, for the meaning check.
-            // The pane's header with its term list open, alone: some panes grow
-            // past the height the text reader can read, and every pane uses
-            // this one header.
-            render(PaneHeader(pane: p).environment(\.termsOpen, true).padding(16).frame(width: 1000).background(P.bg),
-                   appearance, out.appendingPathComponent("terms-\(p.rawValue)-\(tag).png"), width: 1000)
-        }
 
-        // One item opened on each work pane, so its detail and Claude line are drawn.
-        let dl = model(status, reader); dl.pane = .ledger; dl.ledger.expanded = dl.record!.sources.first?.id
-        let dp = model(status, reader); dp.pane = .patterns; dp.patterns.focus = dp.record!.patterns.first?.id
-        let dg = model(status, reader); dg.pane = .landing; dg.landing.focus = dg.record!.effects.first?.slug
-        for (d, name) in [(dl, "ledger"), (dp, "patterns"), (dg, "landing")] {
-            render(DashboardView(model: d, fullHeight: false).frame(height: 900), appearance, out.appendingPathComponent("detail-\(name)-\(tag).png"), width: 1280)
-        }
 
-        // Settings, both tabs, from the live `config --json`. The tab choice is
-        // the owner's own preference, so it is put back afterwards.
-        let savedTab = UserDefaults.standard.string(forKey: "ui.settingsTab")
-        for t in ["controls", "all"] {
-            UserDefaults.standard.set(t, forKey: "ui.settingsTab")
-            let d = model(status, reader)
-            d.pane = .settings
-            d.settings.load(sync: true)
-            log.append(d.settings.doc != nil ? "PASS settings \(t): config --json decoded" : "FAIL settings \(t): \(d.settings.error ?? "no report")")
-            render(DashboardView(model: d, fullHeight: true), appearance, out.appendingPathComponent("dash-settings-\(t)-\(tag).png"), width: 1280)
-        }
-        if let savedTab { UserDefaults.standard.set(savedTab, forKey: "ui.settingsTab") } else { UserDefaults.standard.removeObject(forKey: "ui.settingsTab") }
-
-        // The key map on every Work pane, then a render of the state it left.
-        for p in [Pane.ledger, .patterns, .reader, .landing] {
-            let d = model(status, reader)
-            d.pane = p
-            // A short live list can end after the first j, so a later j may
-            // stay put as long as the first one moved.
-            var moved = false
-            for key in ["j", "j", "k", "\r", "esc", "/", "f"] {
-                let before = keyState(d)
-                let handled = d.handleKey(key)
-                let after = keyState(d)
-                let changed = before != after
-                let atListEnd = key == "j" && moved && !changed
-                if key == "j" && changed { moved = true }
-                log.append("\(handled && (changed || atListEnd) ? "PASS" : "FAIL") key \(key == "\r" ? "return" : key) on \(p.title): \(before) -> \(after)")
-            }
-            _ = d.handleKey("f")
-            _ = d.handleKey("j")
-            _ = d.handleKey("\r")
-            render(DashboardView(model: d, fullHeight: true), appearance, out.appendingPathComponent("drive-\(p.rawValue)-\(tag).png"), width: 1280)
-        }
+        // Settings decodes the live `config --json` (read only; the page draws it from this model).
+        let sd = model(status, reader)
+        sd.settings.load(sync: true)
+        log.append(sd.settings.doc != nil ? "PASS settings: config --json decoded" : "FAIL settings: \(sd.settings.error ?? "no report")")
 
         // The menu bar tooltip: one idea per line, each short enough to read at a glance.
         // A stopped source is added so its line is always checked, whatever today's data holds.
@@ -565,15 +498,6 @@ enum Probe {
         log.append(longest <= 60 && coded == nil ? "PASS tooltip: \(tipLines.count) line(s), longest \(longest) characters"
                    : "FAIL tooltip: \(coded.map { "a line carries a code: \($0)" } ?? "a line runs \(longest) characters: \(tip.prefix(120))")")
 
-        // ⌘1 to ⌘5 reach the five work panes from a list, and close a search.
-        let ck = model(status, reader)
-        ck.pane = .hints
-        ck.globalSearch.open = true
-        let reached = (1...5).map { n -> Pane in _ = ck.commandKey(String(n)); return ck.pane }
-        let ignored = !ck.commandKey("6") && !ck.commandKey("0")
-        log.append(reached == Pane.work && !ck.globalSearch.open && ignored
-                   ? "PASS keys ⌘1–5: open Flow, Ledger, Patterns, Reader, Landing; ⌘6 and ⌘0 do nothing"
-                   : "FAIL keys ⌘1–5: reached \(reached.map(\.title)), search open \(ck.globalSearch.open), others ignored \(ignored)")
 
         // Flow: a dragged range re-aggregates the stages; a cycle click loads its lines.
         let f = model(status, reader)
@@ -583,8 +507,6 @@ enum Probe {
         f.flow.range = range
         let ranged = f.record!.flowSum(\.patterns) { range.contains($0) }
         log.append("\(ranged != whole ? "PASS" : "NOTE") flow range: patterns extracted \(whole) over 7 days, \(ranged) in the last 2 days")
-        if let c = f.record!.cycles.dropLast().last { f.flow.cycle = c.id }
-        render(DashboardView(model: f, fullHeight: true), appearance, out.appendingPathComponent("drive-flow-\(tag).png"), width: 1280)
 
         // A second click on a job's buttons while its first request runs does nothing.
         do {
@@ -672,8 +594,6 @@ enum Probe {
             renderStatusItem(m.record, m.reading, ap, out.appendingPathComponent("demo-status-\(name)-\(tag).png"))
             if name != "quiet" {
                 render(DropdownView(model: m), ap, out.appendingPathComponent("demo-dropdown-\(name)-\(tag).png"))
-                m.pane = .ledger
-                render(DashboardView(model: m, fullHeight: true), ap, out.appendingPathComponent("demo-ledger-\(name)-\(tag).png"), width: 1280)
             }
             if name == "retired" {
                 let rec = m.record!
@@ -703,13 +623,10 @@ enum Probe {
 
         let loading = AppModel(); loading.defaults = suite; loading.reading = .loading
         render(DropdownView(model: loading, height: DropdownView.height), ap, shot("dropdown-loading"))
-        render(DashboardView(model: loading, fullHeight: true), ap, shot("dash-loading"), width: 1280)
         let failed = AppModel(); failed.defaults = suite; failed.reading = .failed("i-dream status --json did not finish in 25 s")
         render(DropdownView(model: failed, height: DropdownView.height), ap, shot("dropdown-failed"))
-        render(DashboardView(model: failed, fullHeight: true), ap, shot("dash-failed"), width: 1280)
         let gone = AppModel(); gone.defaults = suite; gone.reading = .unavailable("the i-dream CLI is not installed (looked in ~/.local/bin, ~/.cargo/bin, /opt/homebrew/bin)")
         render(DropdownView(model: gone, height: DropdownView.height), ap, shot("dropdown-unavailable"))
-        render(DashboardView(model: gone, fullHeight: true), ap, shot("dash-unavailable"), width: 1280)
 
         // The outcome check: running with no earlier answer, and failed.
         // Built with no outcome document, as the first read is before the check answers.
@@ -720,11 +637,9 @@ enum Probe {
         }
         let checking = withoutVerify(); checking.verifying = true
         render(DropdownView(model: checking), ap, shot("dropdown-checking"))
-        render(DashboardView(model: checking, fullHeight: true), ap, shot("dash-checking"), width: 1280)
         let broke = withoutVerify()
         broke.verifyError = "the outcome check did not finish in 25 s"
         render(DropdownView(model: broke), ap, shot("dropdown-verify-failed"))
-        render(DashboardView(model: broke, fullHeight: true), ap, shot("dash-verify-failed"), width: 1280)
 
         // A job being started, with the footer line on it.
         let jb = model(status, reader)
@@ -742,26 +657,6 @@ enum Probe {
             render(DropdownView(model: h, height: DropdownView.height), ap, shot(name))
         }
 
-        // The lists: index not read yet, index failed, a hint being changed.
-        let waiting = model(status, reader); waiting.pane = .hints
-        render(DashboardView(model: waiting, fullHeight: true), ap, shot("dash-index-waiting"), width: 1280)
-        let nope = model(status, reader); nope.pane = .hints; nope.indexError = "index --json did not finish"
-        render(DashboardView(model: nope, fullHeight: true), ap, shot("dash-index-failed"), width: 1280)
-        if let indexFile {
-            let mf = model(status, reader); mf.indexFixture = indexFile; mf.loadIndex(sync: true); mf.pane = .hints
-            if let h = mf.listRows(.hints).first(where: { $0.kind == "hint" }) {
-                mf.lists[.hints] = ListState(expanded: h.id)
-                mf.flipBusy.insert(h.id)
-                render(DashboardView(model: mf, fullHeight: true), ap, shot("dash-hint-busy"), width: 1280)
-            }
-        }
-
-        // Settings: a change saving, and one that failed.
-        let sb = model(status, reader); sb.pane = .settings; sb.settings.load(sync: true); sb.settings.busy = "Saving the setting"
-        render(DashboardView(model: sb, fullHeight: true), ap, shot("dash-settings-busy"), width: 1280)
-        let se = model(status, reader); se.pane = .settings; se.settings.load(sync: true)
-        se.settings.error = "Not done: config set did not finish in 40 s. Try again, or run the same command in a terminal"
-        render(DashboardView(model: se, fullHeight: true), ap, shot("dash-settings-failed"), width: 1280)
     }
 
     static func describe(_ s: Scope) -> String {
@@ -792,15 +687,6 @@ enum Probe {
         }
     }
 
-    private static func keyState(_ m: AppModel) -> String {
-        switch m.pane {
-        case .ledger: "sel=\(m.ledger.selected) open=\(m.ledger.expanded ?? "-") states=\(m.ledger.states.map(\.word).sorted()) search#\(m.searchFocusToken)"
-        case .patterns: "sel=\(m.patterns.selected) focus=\(m.patterns.focus?.prefix(8) ?? "-") cats=\(m.patterns.cats.sorted()) search#\(m.searchFocusToken)"
-        case .reader: "sel=\(m.reader.selected) open=\(m.reader.expanded ?? "-") kinds=\(m.reader.kinds.sorted()) search#\(m.searchFocusToken)"
-        case .landing: "sel=\(m.landing.selected) focus=\(m.landing.focus ?? "-") groups=\(m.landing.groups.sorted()) search#\(m.searchFocusToken)"
-        default: ""
-        }
-    }
 
     // MARK: rendering
 

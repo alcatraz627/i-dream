@@ -19,4 +19,4 @@ web-wait-load-failed-dark|t=dark&state=failed|1240x820
 web-terms-flow-dark|t=dark&terms=1|1240x820
 web-terms-flow-light|t=light&terms=1|1240x820
 native-flow-dark|native|1240x820
-native-settings-from-web-dark|native|1240x820
+# native-settings-from-web-dark retired in slice (g): no pane is native now; Settings on the page is native-settings-* in g.txt.

@@ -500,16 +500,18 @@ window.__drive = async function (name, expected, opts = {}) {
     await settle();
     ok(token("--k") === "1", "Size S puts it back", token("--k"));
 
-    // Appearance, applied live: scheme, palette and tokens change together.
-    const bg0 = token("--bg");
+    // Appearance, applied live: scheme, palette and tokens change together, from whichever scheme the lane starts in.
     n = mark();
     click('.st-seg-opt[data-pref="ui.appearance"][data-value="light"]');
     await settle();
-    ok(same(sets(n), ["ui.appearance=light"]) && root.dataset.scheme === "light" && root.dataset.palette === "day" && token("--bg") !== bg0 && window.__noReload === 1,
-      "Appearance Light applies live: light scheme, Day palette, new tokens, no reload", `${root.dataset.scheme} ${root.dataset.palette} ${bg0} -> ${token("--bg")}`);
+    const bgLight = token("--bg");
+    ok(same(sets(n), ["ui.appearance=light"]) && root.dataset.scheme === "light" && root.dataset.palette === "day" && bgLight === "#f3ecdd" && window.__noReload === 1,
+      "Appearance Light applies live: light scheme, Day palette and its tokens, no reload", `${root.dataset.scheme} ${root.dataset.palette} ${bgLight}`);
+    n = mark();
     click('.st-seg-opt[data-pref="ui.appearance"][data-value="dark"]');
     await settle();
-    ok(root.dataset.scheme === "dark" && root.dataset.palette === "night" && token("--bg") === bg0, "Appearance Dark puts Night back", `${root.dataset.palette} ${token("--bg")}`);
+    ok(same(sets(n), ["ui.appearance=dark"]) && root.dataset.scheme === "dark" && root.dataset.palette === "night" && token("--bg") === "#15110d" && window.__noReload === 1,
+      "Appearance Dark applies live: dark scheme, Night palette and its tokens, no reload", `${root.dataset.palette} ${token("--bg")}`);
 
     // The look: one built and in use, three coming and named, not hidden.
     const looks = st().looks;

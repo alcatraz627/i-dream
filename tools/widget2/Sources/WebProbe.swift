@@ -500,7 +500,7 @@ enum WebProbe {
             dash.openURL = { opened.append($0) }
             dash.copyText = { copied.append($0) }
             m.webOpen = { [weak dash] d in dash?.open(d) }
-            m.openDashboard = { [weak dash] in dash?.openNative() }
+            m.openDashboard = { [weak dash] in dash?.show() }
             // The Dock switch and Forget my last look write the owner's defaults: recorded here, in the probe's own suite.
             let sr = SettingsRecorder.shared
             sr.reset()
@@ -554,7 +554,7 @@ enum WebProbe {
                 let badUI = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'ui.set', args: {key: 'ui.scale', value: 'XL'}})") as? [String: Any]
                 check(badUI?["error"] as? String == "refused", "bridge refuses a setting value outside its set")
                 let badNative = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'nav.native', args: {pane: 'flow'}})") as? [String: Any]
-                check(badNative?["error"] as? String == "refused", "bridge refuses nav.native to a pane the page draws")
+                check(badNative?["error"] as? String == "refused", "bridge refuses nav.native: the window has no native pane left")
                 if let u = r.findings.compactMap(\.pageURL).first ?? r.runs.compactMap(\.page_url).first.flatMap(URL.init(string:)) {
                     let okURL = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openURL', args: {url: u}})", ["u": u.absoluteString]) as? [String: Any]
                     check(okURL?["ok"] as? Bool == true && opened.last == u, "openURL opens a page the record names, through the recorder", u.absoluteString)
@@ -708,8 +708,8 @@ enum WebProbe {
                                     + "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true", ["n": i])
                     _ = WebProbe.waitUntil(1) { false }
                     let shown = (WebProbe.js(dash.web, "return document.querySelector('.pane-' + p)?.hidden === false", ["p": pane]) as? Bool) == true
-                    check(shown && !dash.showingNative && dash.lastPane == pane, "a stage dives to a pane the page draws (\(pane == "reader" ? "Findings -> Reader" : "Effect -> Landing")), no native switch",
-                          "page \(pane) \(shown), native \(dash.showingNative), last pane \(dash.lastPane)")
+                    check(shown && dash.lastPane == pane, "a stage dives to a pane the page draws (\(pane == "reader" ? "Findings -> Reader" : "Effect -> Landing")), no native switch",
+                          "page \(pane) \(shown), last pane \(dash.lastPane)")
                 }
                 // A Flow chain cell lands in a web pane: the first row's finding opens its card in Reader.
                 m.open(Dive(pane: .flow))
@@ -719,25 +719,25 @@ enum WebProbe {
                     _ = WebProbe.js(dash.web, "document.querySelector('.pane-flow .cfind')?.click(); return true")
                     _ = WebProbe.waitUntil(1) { false }
                     let st = WebProbe.js(dash.web, "return [document.querySelector('.pane-reader')?.hidden === false, app.reader.state().expanded]") as? [Any]
-                    check((st?[0] as? Bool) == true && (st?[1] as? String) == f.cluster && !dash.showingNative && dash.diveReplies.count == before,
+                    check((st?[0] as? Bool) == true && (st?[1] as? String) == f.cluster && dash.diveReplies.count == before,
                           "a Flow chain finding cell lands in the page's Reader with its card open", "\(st ?? []), want \(f.cluster)")
                 }
                 m.open(Dive(pane: .flow))
-                _ = WebProbe.waitUntil(1) { !dash.showingNative }
+                _ = WebProbe.waitUntil(0.5) { false }
                 // And Signals now opens Ledger on the page itself.
                 let n2 = dash.events.count
                 _ = WebProbe.js(dash.web, "app.flow.focusStages(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true")
                 _ = WebProbe.waitUntil(1) { false }
                 let onLedger = (WebProbe.js(dash.web, "return document.querySelector('.pane-ledger')?.hidden === false") as? Bool) == true
-                check(onLedger && !dash.showingNative && dash.lastPane == "ledger", "a stage dives to a pane the page draws (Signals -> Ledger), no native switch",
-                      "page ledger \(onLedger), native \(dash.showingNative), events \(dash.events.dropFirst(n2).suffix(3))")
+                check(onLedger && dash.lastPane == "ledger", "a stage dives to a pane the page draws (Signals -> Ledger), no native switch",
+                      "page ledger \(onLedger), events \(dash.events.dropFirst(n2).suffix(3))")
             }
 
             // 7b. Id chips: the page asks Swift, Swift resolves with its index and routes, here or natively.
             autoreleasepool {
                 idChips(dash, m)
                 m.open(Dive(pane: .flow))
-                _ = WebProbe.waitUntil(1) { !dash.showingNative }
+                _ = WebProbe.waitUntil(0.5) { false }
             }
 
             // 7c. The Ledger in WebKit, with a row open, for the frame list.
@@ -869,9 +869,9 @@ enum WebProbe {
             _ = WebProbe.waitUntil(2.5) { false }
             check(dash.liveTasks.isEmpty && dash.skippedAfterStop >= 1, "close during an in-flight fetch: no callback after stop",
                   "live \(dash.liveTasks.count), skipped \(dash.skippedAfterStop), stopped by close \(dash.stoppedByClose), WebKit stops \(dash.stopCalls)")
-            check(dash.weakWeb == nil && dash.weakHost == nil && dash.weakNative == nil && dash.doc == nil,
-                  "web view, host, native view and section cache released after close (weak refs nil)",
-                  "web \(dash.weakWeb == nil ? "nil" : "alive"), host \(dash.weakHost == nil ? "nil" : "alive"), native \(dash.weakNative == nil ? "nil" : "alive")")
+            check(dash.weakWeb == nil && dash.weakHost == nil && dash.doc == nil,
+                  "web view, host and section cache released after close (weak refs nil)",
+                  "web \(dash.weakWeb == nil ? "nil" : "alive"), host \(dash.weakHost == nil ? "nil" : "alive")")
             if let wasPid {
                 let gone = WebProbe.waitUntil(10) { kill(wasPid, 0) != 0 }
                 check(gone, "content process \(wasPid) gone within 10 s of close")
@@ -892,7 +892,7 @@ enum WebProbe {
             let clicked = WebProbe.js(dash.web, "const c = document.querySelector('.ldg-detail .idchip-open'); c?.click(); return c?.textContent ?? null") as? String
             var got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
             var rep = got ? dash.diveReplies.last! : [:]
-            check(clicked == s.id && !dash.showingNative && rep["pane"] as? String == "ledger" && rep["landed"] as? Bool == true
+            check(clicked == s.id && rep["pane"] as? String == "ledger" && rep["landed"] as? Bool == true
                   && rep["visible"] as? Bool == true && rep["selected"] as? String == s.id,
                   "the Ledger id chip sends openId and Swift routes it back: \(s.id) -> Ledger, row open and visible", "chip '\(clicked ?? "none")', reply \(rep)")
             if let p = r.patterns.first(where: { kind($0.id) == "pattern" }) {
@@ -900,7 +900,7 @@ enum WebProbe {
                 _ = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: i}})", ["i": p.id])
                 got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
                 rep = got ? dash.diveReplies.last! : [:]
-                check(!dash.showingNative && rep["pane"] as? String == "patterns" && rep["visible"] as? Bool == true,
+                check(rep["pane"] as? String == "patterns" && rep["visible"] as? Bool == true,
                       "openId on a pattern id lands on the page's Patterns, visible", "\(rep)")
             }
             if let f = r.findings.first(where: { kind($0.cluster) == "finding" }) {
@@ -908,7 +908,7 @@ enum WebProbe {
                 _ = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: i}})", ["i": f.cluster])
                 got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
                 rep = got ? dash.diveReplies.last! : [:]
-                check(!dash.showingNative && rep["pane"] as? String == "reader" && rep["visible"] as? Bool == true && rep["selected"] as? String == f.cluster,
+                check(rep["pane"] as? String == "reader" && rep["visible"] as? Bool == true && rep["selected"] as? String == f.cluster,
                       "openId on a finding id lands on the page's Reader with its card open, visible", "\(rep)")
             } else { note("no finding id resolves to a finding: Reader id chip not exercised") }
             // The Reader card's own id chip, clicked on the page, round-trips through Swift.
@@ -1189,20 +1189,20 @@ enum WebProbe {
                 let st = WebProbe.js(dash.web, "const s = app.search.state(); const c = document.querySelector('.dcard'); const b = c?.getBoundingClientRect(); "
                                      + "return [s.open, s.detail, !!b && b.height > 0 && b.top < innerHeight && b.bottom > 0]") as? [Any] ?? []
                 check((rep?["card"] as? [String: Any])?["kind"] as? String == "association" && (st[safe: 0] as? Bool) == true
-                      && (st[safe: 1] as? String) == assoc.uid && (st[safe: 2] as? Bool) == true && !dash.showingNative,
+                      && (st[safe: 1] as? String) == assoc.uid && (st[safe: 2] as? Bool) == true,
                       "openId on an association, which no pane carries, opens the page's search card, visible", "reply \(rep ?? [:]), state \(st)")
                 snapshot(dash, "native-search-detail-\(tag).png")
                 dash.command("back")
                 _ = WebProbe.waitUntil(0.6) { false }
                 let after = WebProbe.js(dash.web, "return [app.search.state().open, app.pane()]") as? [Any] ?? []
-                check((after[safe: 0] as? Bool) == false && (after[safe: 1] as? String) == pane0 && !dash.showingNative,
+                check((after[safe: 0] as? Bool) == false && (after[safe: 1] as? String) == pane0,
                       "⌘[ steps out of the card first: the search closes and the pane stays", "\(after), pane before \(pane0 ?? "nil")")
             } else { note("no association in the index: the card from an id chip not exercised") }
             // e. An id the index does not know becomes a search for it.
             _ = WebProbe.js(dash.web, "return await app.openId('zzzz-no-such-id')")
             _ = WebProbe.waitUntil(0.6) { false }
             let unk = WebProbe.js(dash.web, "const s = app.search.state(); return [s.open, s.query]") as? [Any] ?? []
-            check((unk[safe: 0] as? Bool) == true && (unk[safe: 1] as? String) == "zzzz-no-such-id" && !dash.showingNative,
+            check((unk[safe: 0] as? Bool) == true && (unk[safe: 1] as? String) == "zzzz-no-such-id",
                   "an id the index does not know opens the search on it", "\(unk)")
             _ = WebProbe.js(dash.web, "app.searchOverlay.close(); return true")
 
