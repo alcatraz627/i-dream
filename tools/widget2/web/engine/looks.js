@@ -1,11 +1,9 @@
-// The looks the dashboard can wear. Librarium is built; star atlas, survey
-// and culture are coming, and Settings names them as not yet available
-// rather than hiding them. A look's palettes are token sets for one scheme
-// each; which one shows is the owner's pick per scheme, else the first.
+// Settings shows built and upcoming looks. Each look supplies palettes for
+// the owner's chosen scheme, with its first palette as the default.
 
 export const THEMES = [
   { id: "librarium", name: "Librarium", built: true, load: () => import("../themes/librarium/theme.js") },
-  { id: "atlas", name: "Star atlas", built: false },
+  { id: "star-atlas", name: "Star atlas", built: true, load: () => import("../themes/star-atlas/theme.js") },
   { id: "survey", name: "Survey", built: false },
   { id: "culture", name: "Culture", built: false },
 ];

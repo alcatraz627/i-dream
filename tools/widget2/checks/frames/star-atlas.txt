@@ -1,0 +1,11 @@
+# Star Atlas frame list. switch= and motion= require the shared fixture controls.
+web-star-atlas-flow-dark|theme=star-atlas&t=dark&p=flow|1240x820
+web-star-atlas-flow-light|theme=star-atlas&t=light&p=flow|1240x820
+web-star-atlas-patterns-dark|theme=star-atlas&t=dark&p=patterns|1240x820
+web-star-atlas-patterns-light|theme=star-atlas&t=light&p=patterns|1240x820
+web-star-atlas-patterns-selected-dark|theme=star-atlas&t=dark&p=patterns&sel=@group3|1240x820
+web-star-atlas-patterns-selected-light|theme=star-atlas&t=light&p=patterns&sel=@group3|1240x820
+web-star-atlas-ledger-dark|theme=star-atlas&t=dark&p=ledger|1240x820
+web-star-atlas-reduced-motion-flow-dark|theme=star-atlas&t=dark&p=flow&motion=reduce|1240x820
+web-star-atlas-after-switch-patterns-dark|switch=star-atlas&t=dark&p=patterns&sel=@group3|1240x820
+web-star-atlas-e8-min-selected-dark|theme=star-atlas&t=dark&p=patterns&sel=@group3&size=L|1000x600

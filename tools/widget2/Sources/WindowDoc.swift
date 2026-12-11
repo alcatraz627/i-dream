@@ -602,7 +602,10 @@ final class WindowDoc {
 enum Looks {
     static let themeKey = "ui.theme"
     static let defaultTheme = "librarium"
-    static let built: [String: [String: [String]]] = ["librarium": ["dark": ["night"], "light": ["day"]]]
+    static let built: [String: [String: [String]]] = [
+        "librarium": ["dark": ["night"], "light": ["day"]],
+        "star-atlas": ["dark": ["night"], "light": ["dawn"]],
+    ]
 
     static func paletteKey(_ theme: String, _ scheme: String) -> String { "ui.palette.\(theme).\(scheme)" }
 
