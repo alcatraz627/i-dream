@@ -32,6 +32,8 @@ export async function create(H) {
   }
   const demo = (H.get("demo") ?? "").split(",");
   if (demo.includes("chain") && sec.flow && F.demo?.chain) sec.flow.chain = F.demo.chain;
+  // Landing draws the whole chain: the demo rows go first, so each landing state has a row there too.
+  if (demo.includes("chain") && sec.landing && F.demo?.chain) sec.landing.chain = [...F.demo.chain, ...sec.landing.chain];
   // A retired source, for a record that retires none: the last two sources leave the list for the collapsed line.
   if (demo.includes("retired") && sec.ledger && !sec.ledger.retired.length && sec.ledger.sources.length > 2) {
     const gone = sec.ledger.sources.splice(-2).map((s) => ({ ...s, health: "retired", dim: true }));
@@ -64,6 +66,7 @@ export async function create(H) {
         return hit ? { stages: hit.stages, rangeText: hit.rangeText } : { error: "range not in fixture" };
       }
       if (action === "layout.save") { layouts.delete(args.key); layouts.set(args.key, args.positions); return { ok: true }; }
+      if (action === "openURL") return { ok: true };
       if (action === "openInClaude") return { command: `claude "Look at ${args.kind} ${args.id}. It is in the output of i-dream index --json under that id."` };
       return { ok: true };
     },

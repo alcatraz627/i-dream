@@ -34,7 +34,278 @@ window.__drive = async function (name, expected, opts = {}) {
     if (opts.dry) A.setDry(false);
     return out;
   }
+  if (name === "reader" || name === "landing") {
+    try { await (name === "reader" ? driveReader() : driveLanding()); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
   if (name !== "flow") return [`FAIL unknown drive ${name}`];
+
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function sortObj(o) { return Object.fromEntries(Object.entries(o).sort()); }
+
+  /** Today's key map (Probe.swift's): j j k return esc / f, each one moves something. */
+  function keyMap(P, paneName, fieldId) {
+    document.body.focus();
+    let moved = false;
+    for (const k of ["j", "j", "k", "Enter", "Escape", "/", "f"]) {
+      // The active element goes under its own key: Landing's state has a "focus" (its open row).
+      const before = JSON.stringify({ ...P.state(), activeId: document.activeElement?.id ?? "" });
+      key(k, k === "f" ? document.body : document.activeElement || document.body);
+      const after = JSON.stringify({ ...P.state(), activeId: document.activeElement?.id ?? "" });
+      const changed = before !== after;
+      const atEnd = k === "j" && moved && !changed;
+      if (k === "j" && changed) moved = true;
+      ok(changed || atEnd, `key ${k === "Enter" ? "return" : k === "Escape" ? "esc" : k} on ${paneName}`, changed ? "" : "nothing changed");
+      if (k === "/") { ok(document.activeElement?.id === fieldId, `/ focuses the ${paneName} search`); document.activeElement.blur(); }
+    }
+  }
+
+  async function driveReader() {
+    const R = A.reader;
+    A.command("pane:reader");
+    await wait(30);
+    const sec = A.store.get("reader");
+
+    // Cards and chip counts equal Swift's for twelve filter states.
+    for (const x of expected.readerStates || []) {
+      R.setFilter({ ...x.filter, run: x.filter.run ?? null });
+      const s = R.state(), cc = R.chipCounts();
+      ok(same(s.rows, x.ids) && same(sortObj(cc.kinds), sortObj(x.kinds)) && same(sortObj(cc.domains), sortObj(x.domains)),
+        `cards and chip counts equal Swift's for "${x.name}"`, `${s.rows.length} cards, want ${x.ids.length}; kinds ${JSON.stringify(sortObj(cc.kinds))} want ${JSON.stringify(sortObj(x.kinds))}`);
+    }
+    if (!(expected.readerStates || []).length) out.push("FAIL no readerStates in the fixture");
+    R.clear();
+
+    keyMap(R, "Reader", "rd-q");
+    R.clear(); document.body.focus();
+
+    // Return opens the cursor card; esc closes it, then clears the filters, and never leaves the pane.
+    key("j", document.body); key("Enter", document.body);
+    const s1 = R.state();
+    ok(s1.expanded === s1.cursorId && !!document.querySelector(`.rd-card.open .rd-detail[data-detail="${CSS.escape(s1.expanded ?? "")}"]`), "return opens the cursor card's detail", s1.expanded);
+    R.setFilter({ kinds: [sec.findings.find((f) => f.week === sec.latest)?.kind] }); R.expand(R.state().rows.length ? sec.findings.find((f) => f.id === R.state().rows[0]).cluster : null);
+    key("Escape", document.body); const e1 = R.state();
+    key("Escape", document.body); const e2 = R.state();
+    ok(e1.expanded === null && e1.kinds.length === 1 && e2.kinds.length === 0 && !document.querySelector(".pane-reader").hidden,
+      "esc closes the open card, then clears the filters, and never leaves the pane", JSON.stringify([e1.expanded, e1.kinds, e2.kinds]));
+
+    // Typing in search keeps focus; esc in the field leaves it with the text kept.
+    key("/", document.body);
+    const q = document.activeElement;
+    q.value = "a"; q.dispatchEvent(new Event("input", { bubbles: true }));
+    ok(document.activeElement === q && R.state().search === "a", "typing in search keeps the field focused", `${R.state().rows.length} cards for "a"`);
+    key("Escape", q);
+    ok(document.activeElement !== q && R.state().search === "a", "esc in the field leaves it and keeps the text");
+    R.clear();
+
+    // An open card: its evidence rows, the join line, Open in Claude for the finding, id chips that send openId.
+    const f = sec.findings.find((x) => x.week === sec.latest && x.evidence.length) ?? sec.findings[0];
+    if (f) {
+      R.expand(f.cluster);
+      const c = document.querySelector(`.rd-card[data-id="${CSS.escape(`cluster:${f.cluster}`)}"]`);
+      const rows = c?.querySelectorAll(".rd-ev-row") ?? [];
+      ok(rows.length === f.evidence.length && (!f.joinLine || c.querySelector(".rd-join")?.textContent === f.joinLine.replace(/\s*—\s*/g, ", ")),
+        "the open card lists every evidence row and the join key", `${rows.length} of ${f.evidence.length} rows`);
+      let n = mark();
+      c?.querySelector(".rd-foot .idchip-open")?.click();
+      ok(since(n).some((a) => a.action === "openId" && a.args.id === f.cluster), "the card's id chip sends openId with the cluster", f.cluster);
+      n = mark();
+      rows[0]?.querySelector(".idchip-open")?.click();
+      ok(!f.evidence.length || since(n).some((a) => a.action === "openId" && a.args.id === f.evidence[0].id), "an evidence id chip sends openId with the evidence id", f.evidence[0]?.id);
+      n = mark();
+      c?.querySelector('[data-act="oic-copy"]')?.click();
+      await wait(20);
+      const asked = since(n).find((a) => a.action === "openInClaude");
+      ok(asked?.args.kind === "finding" && asked?.args.id === f.cluster && since(n).some((a) => a.action === "copy"), "Open in Claude asks Swift for the finding's command and copies it", JSON.stringify(asked?.args ?? null));
+    } else out.push("FAIL no finding in the record");
+    R.clear();
+
+    // "Its effect" follows to the slug in Landing, on the page.
+    const withEffect = sec.findings.find((x) => x.effect);
+    if (withEffect) {
+      R.setFilter({ run: withEffect.week === sec.latest ? null : withEffect.week });
+      R.expand(withEffect.cluster);
+      const n = mark();
+      document.querySelector(`.rd-card[data-id="${CSS.escape(`cluster:${withEffect.cluster}`)}"] [data-act="its-effect"]`)?.click();
+      await wait(20);
+      ok(since(n).some((a) => a.action === "nav.pane" && a.args.pane === "landing") && A.landing.state().focus === withEffect.key,
+        "Its effect opens the slug's row in Landing on the page", `${withEffect.key} -> focus ${A.landing.state().focus}`);
+      A.command("pane:reader");
+    } else out.push("NOTE no finding with a measured slug: Its effect not exercised");
+    R.clear();
+
+    // Rule on it and the awaiting highlight open the decision page. Today's record may await nothing,
+    // so a stand-in section marks the latest run's first finding as awaiting, and the real one goes back after.
+    const seq = A.store.seqOf("reader");
+    const run0 = sec.runs.find((r) => r.week === sec.latest);
+    const url = run0?.pageURL ?? sec.runs.find((r) => r.pageURL)?.pageURL;
+    const real = sec.findings.find((x) => x.awaiting && x.pageURL);
+    const stand = real || !url || !run0 ? sec : {
+      ...sec, runs: sec.runs.map((r) => (r === run0 ? { ...r, awaiting: 1, pageURL: url } : r)),
+      findings: sec.findings.map((x, i) => (i === sec.findings.findIndex((y) => y.week === sec.latest)
+        ? { ...x, awaiting: true, pageURL: url, landing: { word: "awaiting you", tone: "wait" } } : x)),
+    };
+    if (stand !== sec) A.store.apply("reader", seq + 1, stand);
+    const aw = stand.findings.find((x) => x.awaiting && x.pageURL);
+    if (aw) {
+      R.setFilter({ run: aw.week === stand.latest ? null : aw.week });
+      let n = mark();
+      document.querySelector(`.rd-card[data-id="${CSS.escape(`cluster:${aw.cluster}`)}"] [data-act="rule-on-it"]`)?.click();
+      ok(since(n).some((a) => a.action === "openURL" && a.args.url === aw.pageURL), `Rule on it opens the decision page${stand === sec ? "" : " (stand-in)"}`, aw.pageURL);
+      n = mark();
+      document.querySelector('.rd-high [data-act="awaiting-page"]')?.click();
+      ok(since(n).some((a) => a.action === "openURL" && /^https?:/.test(a.args.url)), `the awaiting highlight opens the page${stand === sec ? "" : " (stand-in)"}`);
+    } else out.push("NOTE no run with a decision page: Rule on it not exercised");
+    if (stand !== sec) A.store.apply("reader", seq + 2, sec);
+    R.clear();
+
+    // Run chips pick the week; dives: .run shows that week, .cluster opens the card, both land visible.
+    const older = sec.runs[1];
+    if (older) {
+      document.querySelector(`.rd-run[data-run="${CSS.escape(older.week)}"]`)?.click();
+      ok(R.state().run === older.week, "a run chip shows that week", R.state().run);
+      R.clear();
+      const rep = await A.dive({ pane: "reader", scope: { kind: "run", value: older.week } });
+      ok(rep.landed && rep.visible && R.state().run === older.week, "a .run dive shows that week and lands visible", JSON.stringify(rep));
+    } else out.push("NOTE one weekly run only: the run chip and an older .run dive not exercised");
+    const last = sec.findings[sec.findings.length - 1];
+    R.setFilter({ search: "zzzz" });
+    const rep2 = await A.dive({ pane: "reader", scope: { kind: "cluster", value: last.cluster } });
+    ok(rep2.landed && rep2.visible && rep2.selected === last.cluster && R.state().search === "" && R.state().run === last.week,
+      "a .cluster dive clears the filters, shows its week, opens the card and lands visible", JSON.stringify(rep2));
+
+    // The owner's place survives a capture and restore.
+    R.clear(); R.expand(R.state().rows.length ? sec.findings.find((x) => x.id === R.state().rows[0]).cluster : last.cluster);
+    const want = R.state(), snap = A.snapshot();
+    R.clear();
+    const restored = A.restore(snap);
+    ok(restored && R.state().expanded === want.expanded && R.state().run === want.run, "capture and restore keep the open card and the run", `${want.expanded} -> ${R.state().expanded}`);
+    R.clear();
+  }
+
+  async function driveLanding() {
+    const L = A.landing;
+    A.command("pane:landing");
+    await wait(30);
+    const sec = A.store.get("landing");
+
+    // Rows, in order, and group chip counts equal Swift's for twelve filter states.
+    for (const x of expected.landingStates || []) {
+      L.setFilter(x.filter);
+      const s = L.state(), cc = L.chipCounts();
+      ok(same(s.rows, x.ids) && same(sortObj(cc), sortObj(x.groups)), `effects and chip counts equal Swift's for "${x.name}"`,
+        `${s.rows.length} rows, want ${x.ids.length}; groups ${JSON.stringify(sortObj(cc))} want ${JSON.stringify(sortObj(x.groups))}`);
+    }
+    if (!(expected.landingStates || []).length) out.push("FAIL no landingStates in the fixture");
+    L.clear();
+
+    keyMap(L, "Landing", "ln-q");
+    L.clear(); document.body.focus();
+
+    // Return opens the cursor row (it sets, never toggles); esc closes it, then clears the filters.
+    key("j", document.body); key("Enter", document.body); key("Enter", document.body);
+    const s1 = L.state();
+    ok(s1.focus === s1.cursorId && !!document.querySelector(`.ln-detail[data-detail="${CSS.escape(s1.focus ?? "")}"]`), "return opens the cursor row's detail, and again keeps it open", s1.focus);
+    L.setFilter({ groups: ["flat", "worsening", "easing"] }); L.focus(L.state().rows[0]);
+    key("Escape", document.body); const e1 = L.state();
+    key("Escape", document.body); const e2 = L.state();
+    ok(e1.focus === null && e1.groups.length === 3 && e2.groups.length === 0 && !document.querySelector(".pane-landing").hidden,
+      "esc closes the open row, then clears the filters, and never leaves the pane", JSON.stringify([e1.focus, e1.groups, e2.groups]));
+
+    // Column tooltips, today's words; the gate lock and last-event tooltips.
+    const tips = Object.fromEntries([...document.querySelectorAll(".ln-book .tbl-h")].map((c) => [c.dataset.col, c.title]));
+    ok(tips.weeks === "Atone events, the week before and this week" && tips.move === "Change from the week before to this week"
+      && tips.total === "All atone events for the slug" && tips.last === "Time since the last event" && tips.credit === "The landing that gets the credit for the move",
+      "column tooltips match today's", JSON.stringify(tips));
+    const lock = document.querySelector(".ln-gate");
+    if (sec.effects.some((e) => e.gate)) ok(lock?.title === "Gate candidate: needs a hook", "the gate lock carries its tooltip", lock?.title);
+    else out.push("NOTE no gate candidate in this record: the lock tooltip not exercised");
+    const age = document.querySelector(".ln-age[title]");
+    ok(/^Last event \w{3} \d{1,2} \w{3} \d\d:\d\d$/.test(age?.title ?? ""), "the last-event time carries its absolute time", age?.title);
+
+    // The gate candidates highlight filters to them and back.
+    const gate = document.querySelector('.ln-high [data-act="gate-candidates"]');
+    gate?.click(); const g1 = L.state().groups; document.querySelector('.ln-high [data-act="gate-candidates"]')?.click(); const g2 = L.state().groups;
+    ok(same(g1, ["gate candidate"]) && g2.length === 0, "the gate candidates highlight filters to them, then back", `${g1} then ${g2}`);
+
+    // An open row: the summary, the reader's finding with its chain row, Open in Claude for the slug.
+    const named = sec.effects.find((e) => e.chain) ?? sec.effects[0];
+    if (named) {
+      L.focus(named.slug);
+      const d = document.querySelector(`.ln-detail[data-detail="${CSS.escape(named.slug)}"]`);
+      ok(!!d?.querySelector(".ln-sum") && (!named.chain || !!d.querySelector(".crow")), "the open row shows its counts and the finding's chain row", named.slug);
+      const n = mark();
+      d?.querySelector('[data-act="oic-copy"]')?.click();
+      await wait(20);
+      const asked = since(n).find((a) => a.action === "openInClaude");
+      ok(asked?.args.kind === "slug" && asked?.args.id === named.slug, "Open in Claude asks Swift for the slug's command", JSON.stringify(asked?.args ?? null));
+    }
+    L.clear();
+
+    // The whole chain draws every landing state. Today's record may not hold each one, so the
+    // demo rows (one finding per state) go in front for this check, and the real chain goes back after.
+    const demo = expected.demoChain ?? window.__FIXTURE__?.demo?.chain ?? [];
+    const seq = A.store.seqOf("landing");
+    const hasDemo = sec.chain.some((r) => String(r.id).startsWith("c-demo-"));
+    if (!hasDemo && demo.length) A.store.apply("landing", seq + 1, { ...sec, chain: [...demo, ...sec.chain] });
+    const host = ".pane-landing .ln-chain";
+    const states = ["answered", "awaiting", "page-closed", "never-paged"];
+    const drawn = states.filter((st) => document.querySelector(`${host} .chole.st-${st}`));
+    ok(drawn.length === 4 && !!document.querySelector(`${host} .ceff.none`) && !!document.querySelector(`${host} button.ceff`) && document.querySelectorAll(`${host} .crow`).length === A.store.get("landing").chain.length,
+      "the whole chain draws every finding and every landing and effect state", `${drawn.join(", ")}; ${document.querySelectorAll(`${host} .crow`).length} rows`);
+    const rows = A.store.get("landing").chain;
+    const want = {
+      answered: (a) => a?.action === "nav.pane" ? a.args.pane === "landing" : !a && A.landing && !document.querySelector(".pane-landing").hidden,
+      awaiting: (a, r) => a?.action === "openURL" && a.args.url === r.landing.dest.url,
+      "page-closed": (a, r) => a?.action === "nav.pane" && a.args.pane === "reader" && A.reader.state().expanded === r.landing.dest.dive.scope.value,
+      "never-paged": (a, r) => a?.action === "nav.pane" && a.args.pane === "reader" && A.reader.state().expanded === r.landing.dest.dive.scope.value,
+    };
+    for (const [st, test] of Object.entries(want)) {
+      A.command("pane:landing");
+      const cell = document.querySelector(`${host} .chole.st-${st}`);
+      if (!cell) continue;
+      const r = rows[+cell.dataset.row];
+      cell.focus();
+      const n = mark();
+      key("Enter", cell);
+      await wait(10);
+      const a = since(n).find((x) => x.action === "nav.pane" || x.action === "openURL" || x.action === "nav.native");
+      ok(test(a, r), `return on the ${st} landing cell in Landing follows its destination`, JSON.stringify(a ?? null));
+    }
+    A.command("pane:landing");
+    const eff = document.querySelector(`${host} button.ceff`);
+    if (eff) {
+      const r = rows[+eff.dataset.row];
+      eff.focus(); key("Enter", eff);
+      ok(L.state().focus === r.effect.dest.dive.scope.value, "return on a measured effect cell opens that slug's row", `${r.effect.dest.dive.scope.value} -> ${L.state().focus}`);
+    }
+    const loose = [...document.querySelectorAll(`${host} .ceff.none`)];
+    ok(loose.length > 0 && loose.every((c) => !c.hasAttribute("tabindex") && c.tagName !== "BUTTON"), "a no-slug-to-measure cell is not focusable", `${loose.length} such cells`);
+    if (!hasDemo && demo.length) A.store.apply("landing", seq + 2, sec);
+    L.clear();
+
+    // Dives: .slug clears the filters and opens the row; .landingGroup shows one group; both land visible.
+    const lastE = sec.effects[sec.effects.length - 1];
+    if (lastE) {
+      L.setFilter({ search: "zzzz" });
+      const rep = await A.dive({ pane: "landing", scope: { kind: "slug", value: lastE.slug } });
+      ok(rep.landed && rep.visible && rep.selected === lastE.slug && L.state().search === "", "a .slug dive clears the filters, opens the row and lands visible", JSON.stringify(rep));
+    }
+    for (const g of sec.groups) {
+      const rep = await A.dive({ pane: "landing", scope: { kind: "landingGroup", value: g } });
+      const empty = !L.state().rows.length;
+      ok(rep.landed && (rep.visible || empty) && same(L.state().groups, [g]), `a .landingGroup ${g} dive shows only that group${empty ? " (no rows: lands on the pane)" : " and lands visible"}`, JSON.stringify(rep));
+    }
+
+    // The owner's place survives a capture and restore.
+    L.clear(); L.setFilter({ groups: ["worsening", "flat"] }); if (L.state().rows[0]) L.focus(L.state().rows[0]);
+    const before = L.state(), snap = A.snapshot();
+    L.clear();
+    const restored = A.restore(snap);
+    ok(restored && L.state().focus === before.focus && same(L.state().groups, before.groups), "capture and restore keep the open row and the groups", `${before.focus} -> ${L.state().focus}`);
+    L.clear();
+  }
 
   async function driveLedger() {
     const L = A.ledger;
@@ -332,8 +603,10 @@ window.__drive = async function (name, expected, opts = {}) {
     if (expected.readerRun) {
       F.pick(expected.readerRun); n = mark();
       key("Enter", document.body);
-      const a = native(n);
-      ok(a?.args.pane === "reader" && a?.args.scope?.kind === "run", "return on a reader run dives to Reader (native)", JSON.stringify(a?.args ?? null));
+      const a = since(n).find((x) => (x.action === "nav.pane" || x.action === "nav.native") && x.args.pane === "reader");
+      const rs = A.reader?.state();
+      ok(a?.action === "nav.pane" && !!rs?.run, "return on a reader run dives to the page's Reader, on that run", `${a ? `${a.action} ${a.args.pane}` : "nothing"}, run ${rs?.run}`);
+      A.command("pane:flow");
     } else out.push("NOTE no reader run in the track's week: Return on a reader run not exercised");
 
     F.pick(expected.ordinaryCycle); key("Escape", document.body);
@@ -358,7 +631,7 @@ window.__drive = async function (name, expected, opts = {}) {
 
     // Tab order: one stop per group, so Tab reaches the stages, then the chain.
     const stageStops = [...document.querySelectorAll(".flow-hero .stage")].filter((b) => b.tabIndex === 0);
-    const chainStops = [...document.querySelectorAll(".chain [data-cell]")].filter((c) => c.getAttribute("tabindex") === "0");
+    const chainStops = [...document.querySelectorAll(".pane-flow .chain [data-cell]")].filter((c) => c.getAttribute("tabindex") === "0");
     ok(stageStops.length === 1 && chainStops.length === 1, "tab reaches the stages and the chain, one stop each", `${stageStops.length} stage stop, ${chainStops.length} chain stop`);
 
     F.focusStages();
@@ -380,22 +653,29 @@ window.__drive = async function (name, expected, opts = {}) {
     const r2 = document.activeElement?.closest("[data-row]")?.dataset.row;
     ok(r0 === "0" && r1 === "1" && r2 === "0", "down and up move between chain rows", `${r0} -> ${r1} -> ${r2}`);
 
+    // Reader and Landing are drawn on the page now, so every chain cell lands here (nav.pane), and the
+    // destination pane shows what the cell named; an awaiting cell opens its page outside.
     const want = {
-      answered: (a) => a?.action === "nav.native" && a.args.pane === "landing",
+      answered: (a) => a?.action === "nav.pane" && a.args.pane === "landing",
       awaiting: (a) => a?.action === "openURL" && /^https?:/.test(a.args.url),
-      "page-closed": (a) => a?.action === "nav.native" && a.args.pane === "reader" && a.args.scope.kind === "cluster",
-      "never-paged": (a) => a?.action === "nav.native" && a.args.pane === "reader" && a.args.scope.kind === "cluster",
+      "page-closed": (a, row) => a?.action === "nav.pane" && a.args.pane === "reader" && A.reader.state().expanded === row?.dataset.cluster,
+      "never-paged": (a, row) => a?.action === "nav.pane" && a.args.pane === "reader" && A.reader.state().expanded === row?.dataset.cluster,
     };
+    const flowRows = A.store.get("flow")?.chain ?? [];
     for (const [state, test] of Object.entries(want)) {
-      const cell = document.querySelector(`.chain .chole.st-${state}`);
+      A.command("pane:flow");
+      const cell = document.querySelector(`.pane-flow .chain .chole.st-${state}`);
       if (!cell) { out.push(`NOTE no ${state} row in this record: its destination not exercised`); continue; }
+      const row = flowRows[+cell.dataset.row];
+      const holder = { dataset: { cluster: row?.landing?.dest?.dive?.scope?.value } };
       cell.focus();
       n = mark();
       key("Enter", cell);
-      const a = since(n).find((x) => x.action === "nav.native" || x.action === "openURL");
-      ok(test(a), `return on the ${state} landing cell follows its destination`, JSON.stringify(a ?? null));
+      const a = since(n).find((x) => x.action === "nav.pane" || x.action === "nav.native" || x.action === "openURL");
+      ok(test(a, holder), `return on the ${state} landing cell follows its destination`, JSON.stringify(a ?? null));
     }
-    const loose = [...document.querySelectorAll(".chain .ceff.none")];
+    A.command("pane:flow");
+    const loose = [...document.querySelectorAll(".pane-flow .chain .ceff.none")];
     if (loose.length) {
       loose[0].focus?.();
       ok(loose.every((c) => !c.hasAttribute("tabindex") && c.tagName !== "BUTTON") && document.activeElement !== loose[0],

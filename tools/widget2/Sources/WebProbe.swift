@@ -156,6 +156,69 @@ enum WebProbe {
         }
     }
 
+    /// Swift's own cards and chip counts for twelve Reader filter states: kinds,
+    /// domains, both, search over title, reason and join key, and an older
+    /// run. Chip counts cover the kinds and domains of the filter's run, as the
+    /// pane draws them. What the page's select.js must equal.
+    static func readerStates(_ m: AppModel) -> [[String: Any]] {
+        guard let r = m.record else { return [] }
+        let latest = r.runs.first?.week
+        let inLatest = r.findings.filter { $0.week == latest }
+        let kinds = Array(Set(inLatest.map(\.kind))).sorted()
+        let domains = Array(Set(inLatest.flatMap(\.joinedDomains))).sorted()
+        // Search words taken from the data, so they match whatever today's record holds.
+        let titleWord = inLatest.compactMap { $0.title.split(separator: " ").map(String.init).first { $0.count >= 5 } }.first ?? "the"
+        let whyWord = inLatest.compactMap { $0.why.split(separator: " ").map(String.init).last { $0.count >= 6 } }.first ?? "because"
+        let keyBit = inLatest.compactMap(\.key).first.map { String($0.prefix(6)) } ?? "atone"
+        let older = r.runs.dropFirst().first?.week
+        let states: [(String, ReaderFilter)] = [
+            ("no filter", ReaderFilter()),
+            ("one kind", ReaderFilter(kinds: Set(kinds.prefix(1)))),
+            ("two kinds", ReaderFilter(kinds: Set(kinds.prefix(2)))),
+            ("one domain", ReaderFilter(domains: Set(domains.prefix(1)))),
+            ("two domains", ReaderFilter(domains: Set(domains.suffix(2)))),
+            ("kind and domain", ReaderFilter(kinds: Set(kinds.suffix(1)), domains: Set(domains.prefix(1)))),
+            ("search a title word", ReaderFilter(search: titleWord.uppercased())),
+            ("search a reason word", ReaderFilter(search: whyWord)),
+            ("search a join key piece", ReaderFilter(search: keyBit)),
+            ("an older run", ReaderFilter(run: older)),
+            ("an older run with a kind", ReaderFilter(kinds: ["structural-need"], run: older)),
+            ("search with no match", ReaderFilter(search: "zzzz-nothing")),
+        ]
+        return states.map { name, f in
+            let inRun = r.findings.filter { $0.week == (f.run ?? latest) }
+            var kc: [String: Int] = [:], dc: [String: Int] = [:]
+            for k in Set(inRun.map(\.kind)) { var g = f; g.kinds.insert(k); kc[k] = m.readerCards(g).count }
+            for d in Set(inRun.flatMap(\.joinedDomains)) { var g = f; g.domains.insert(d); dc[d] = m.readerCards(g).count }
+            return ["name": name, "filter": ["search": f.search, "kinds": f.kinds.sorted(), "domains": f.domains.sorted(), "run": f.run.map { $0 as Any } ?? NSNull()],
+                    "ids": m.readerCards(f).map(\.id), "kinds": kc, "domains": dc]
+        }
+    }
+
+    /// Swift's own effect rows, in order, and group chip counts for twelve
+    /// Landing filter states: each group alone, two together, and search over
+    /// the slug. What the page's select.js must equal.
+    static func landingStates(_ m: AppModel) -> [[String: Any]] {
+        guard let r = m.record else { return [] }
+        let groups = ["worsening", "easing", "flat", "credited", "unattributed", "gate candidate"]
+        let bit = r.effects.first.map { String($0.slug.split(separator: "-").first ?? "") } ?? "a"
+        var states: [(String, LandingFilter)] = [("no filter", LandingFilter())]
+        states += groups.map { ($0, LandingFilter(groups: [$0])) }
+        states += [
+            ("worsening or easing", LandingFilter(groups: ["worsening", "easing"])),
+            ("credited or gate candidate", LandingFilter(groups: ["credited", "gate candidate"])),
+            ("search a slug piece", LandingFilter(search: bit.uppercased())),
+            ("search with flat", LandingFilter(search: "e", groups: ["flat"])),
+            ("search with no match", LandingFilter(search: "zzzz-nothing")),
+        ]
+        return states.map { name, f in
+            var gc: [String: Int] = [:]
+            for g in groups { var x = f; x.groups.insert(g); gc[g] = m.landingEffects(x).count }
+            return ["name": name, "filter": ["search": f.search, "groups": f.groups.sorted()],
+                    "ids": m.landingEffects(f).map(\.slug), "groups": gc]
+        }
+    }
+
     /// Findings copied from the record with one fact changed each, so every
     /// chain state is drawn whatever today's data holds.
     static func demoChain(_ r: Record) -> [[String: Any]] {
@@ -203,6 +266,8 @@ enum WebProbe {
         var exp = expected(r)
         exp["patternStates"] = patternStates(m)
         exp["ledgerStates"] = ledgerStates(m)
+        exp["readerStates"] = readerStates(m)
+        exp["landingStates"] = landingStates(m)
         write("expected", json(exp))
         let reading: [String: Any] = [
             "loading": ["state": "loading"],
@@ -381,6 +446,14 @@ enum WebProbe {
                     lexp["ledgerStates"] = WebProbe.ledgerStates(m)
                     let lres = WebProbe.js(dash.web, source + "\nreturn await window.__drive('ledger', e, {dry: true});", ["e": lexp], wait: 30) as? [String]
                     for l in lres ?? ["FAIL drive.js (ledger) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive ledger: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive ledger: ")) }
+                    var rexp = (exp as? [String: Any]) ?? [:]
+                    rexp["readerStates"] = WebProbe.readerStates(m)
+                    rexp["landingStates"] = WebProbe.landingStates(m)
+                    rexp["demoChain"] = WebProbe.demoChain(r)
+                    for pane in ["reader", "landing"] {
+                        let res = WebProbe.js(dash.web, source + "\nreturn await window.__drive(p, e, {dry: true});", ["e": rexp, "p": pane], wait: 30) as? [String]
+                        for l in res ?? ["FAIL drive.js (\(pane)) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive \(pane): ").replacingOccurrences(of: "FAIL ", with: "FAIL drive \(pane): ")) }
+                    }
                     m.open(Dive(pane: .flow))
                     _ = WebProbe.waitUntil(0.5) { false }
                 } else { check(false, "drive.js readable from the source tree", src.path) }
@@ -401,6 +474,11 @@ enum WebProbe {
                 // Every Ledger scope, whatever today's rows hold: the last source (often past the fold) and each health.
                 if let s = r.sources.last { dives.append(("ledger source \(s.id)", Dive(pane: .ledger, scope: .source(s.id)))) }
                 dives += Health.allCases.map { ("ledger health \($0.rawValue)", Dive(pane: .ledger, scope: .sourceState($0))) }
+                // Every Reader and Landing scope: each run, the last finding and last effect (often past the fold), each group.
+                dives += r.runs.prefix(3).map { ("reader run \($0.week)", Dive(pane: .reader, scope: .run($0.week))) }
+                if let f = r.findings.last { dives.append(("reader finding \(f.cluster.prefix(12))", Dive(pane: .reader, scope: .cluster(f.cluster)))) }
+                if let e = r.effects.last { dives.append(("landing slug \(e.slug)", Dive(pane: .landing, scope: .slug(e.slug)))) }
+                dives += ["worsening", "easing", "flat", "credited", "unattributed", "gate candidate"].map { ("landing group \($0)", Dive(pane: .landing, scope: .landingGroup($0))) }
                 dives += [("dropdown Dashboard button", Dive(pane: .flow)), ("change list button", Dive(pane: .changes)), ("landing strip button", Dive(pane: .landing))]
                 var nativeShot = false
                 for (entry, d) in dives {
@@ -414,24 +492,43 @@ enum WebProbe {
                     } else {
                         let ok = dash.showingNative && m.pane == d.pane && Probe.scopeHolds(m, d)
                         check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) native, scopeHolds", ok ? "" : "native \(dash.showingNative) pane \(m.pane.rawValue)")
-                        if ok, d.pane == .reader, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-reader-from-web-\(tag).png"); nativeShot = true }
+                        if ok, d.pane == .changes, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-changes-from-web-\(tag).png"); nativeShot = true }
                     }
                 }
                 if !nativeShot {
-                    m.open(Dive(pane: .reader))
+                    m.open(Dive(pane: .changes))
                     _ = WebProbe.waitUntil(0.4) { false }
-                    saveNative(dash.nativeHost, "native-reader-from-web-\(tag).png")
+                    saveNative(dash.nativeHost, "native-changes-from-web-\(tag).png")
                 }
                 // A native sidebar click back to Flow hands the window back to the page.
+                m.open(Dive(pane: .changes))
+                _ = WebProbe.waitUntil(1) { dash.showingNative }
                 let n = dash.diveReplies.count
                 m.pane = .flow
                 let back = WebProbe.waitUntil(3) { !dash.showingNative && dash.diveReplies.count > n }
                 check(back && dash.diveReplies.last?["visible"] as? Bool == true, "a native sidebar click on Flow returns to the page, landed visible")
-                // From the page, a stage's dive goes native for real (Findings opens Reader, still native).
-                _ = WebProbe.js(dash.web, "app.flow.focusStages(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true})); "
-                                + "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true")
-                let went = WebProbe.waitUntil(2) { dash.showingNative && m.pane == .reader }
-                check(went, "a stage on the page dives to its native pane (Findings -> Reader)", "pane \(m.pane.rawValue), native \(dash.showingNative)")
+                // From the page, Findings and Effect now open panes the page draws: no native switch.
+                for (i, pane) in [(3, "reader"), (6, "landing")] {
+                    m.open(Dive(pane: .flow))
+                    _ = WebProbe.waitUntil(0.5) { false }
+                    _ = WebProbe.js(dash.web, "app.flow.focusStages(); for (let i = 0; i < n; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true})); "
+                                    + "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true", ["n": i])
+                    _ = WebProbe.waitUntil(1) { false }
+                    let shown = (WebProbe.js(dash.web, "return document.querySelector('.pane-' + p)?.hidden === false", ["p": pane]) as? Bool) == true
+                    check(shown && !dash.showingNative && dash.lastPane == pane, "a stage dives to a pane the page draws (\(pane == "reader" ? "Findings -> Reader" : "Effect -> Landing")), no native switch",
+                          "page \(pane) \(shown), native \(dash.showingNative), last pane \(dash.lastPane)")
+                }
+                // A Flow chain cell lands in a web pane: the first row's finding opens its card in Reader.
+                m.open(Dive(pane: .flow))
+                _ = WebProbe.waitUntil(0.5) { false }
+                if let f = r.findings.first {
+                    let before = dash.diveReplies.count
+                    _ = WebProbe.js(dash.web, "document.querySelector('.pane-flow .cfind')?.click(); return true")
+                    _ = WebProbe.waitUntil(1) { false }
+                    let st = WebProbe.js(dash.web, "return [document.querySelector('.pane-reader')?.hidden === false, app.reader.state().expanded]") as? [Any]
+                    check((st?[0] as? Bool) == true && (st?[1] as? String) == f.cluster && !dash.showingNative && dash.diveReplies.count == before,
+                          "a Flow chain finding cell lands in the page's Reader with its card open", "\(st ?? []), want \(f.cluster)")
+                }
                 m.open(Dive(pane: .flow))
                 _ = WebProbe.waitUntil(1) { !dash.showingNative }
                 // And Signals now opens Ledger on the page itself.
@@ -456,6 +553,16 @@ enum WebProbe {
                     m.open(Dive(pane: .ledger, scope: .source(s.id)))
                     _ = WebProbe.waitUntil(0.6) { false }
                     snapshot(dash, "native-ledger-\(tag).png")
+                }
+                if let f = r.findings.first {
+                    m.open(Dive(pane: .reader, scope: .cluster(f.cluster)))
+                    _ = WebProbe.waitUntil(0.6) { false }
+                    snapshot(dash, "native-reader-\(tag).png")
+                }
+                if let e = r.effects.first {
+                    m.open(Dive(pane: .landing, scope: .slug(e.slug)))
+                    _ = WebProbe.waitUntil(0.6) { false }
+                    snapshot(dash, "native-landing-\(tag).png")
                 }
                 m.open(Dive(pane: .flow))
                 _ = WebProbe.waitUntil(0.5) { false }
@@ -510,6 +617,21 @@ enum WebProbe {
                 _ = WebProbe.waitUntil(0.4) { false }
                 let st = WebProbe.js(dash.web, "return [app.ledger.state().expanded, document.querySelector('.pane-ledger')?.hidden === false]") as? [Any]
                 check((st?[0] as? String) == s.id && (st?[1] as? Bool) == true, "Dock reopen restores Ledger with the same row open", "\(st ?? []), want \(s.id)")
+                m.open(Dive(pane: .flow))
+                _ = WebProbe.waitUntil(0.5) { false }
+            }
+            // 8c. Reader: open a card, close, reopen from the Dock: the same card is open.
+            autoreleasepool {
+                guard let f = r.findings.dropFirst().first ?? r.findings.first else { return }
+                m.open(Dive(pane: .reader, scope: .cluster(f.cluster)))
+                _ = WebProbe.waitUntil(0.6) { false }
+                dash.requestClose()
+                _ = WebProbe.waitUntil(1) { false }
+                dash.show()
+                _ = WebProbe.waitUntil(10) { dash.ready }
+                _ = WebProbe.waitUntil(0.4) { false }
+                let st = WebProbe.js(dash.web, "return [app.reader.state().expanded, document.querySelector('.pane-reader')?.hidden === false]") as? [Any]
+                check((st?[0] as? String) == f.cluster && (st?[1] as? Bool) == true, "Dock reopen restores Reader with the same card open", "\(st ?? []), want \(f.cluster)")
                 m.open(Dive(pane: .flow))
                 _ = WebProbe.waitUntil(0.5) { false }
             }
@@ -580,10 +702,23 @@ enum WebProbe {
                       "openId on a pattern id lands on the page's Patterns, visible", "\(rep)")
             }
             if let f = r.findings.first(where: { kind($0.cluster) == "finding" }) {
+                before = dash.diveReplies.count
                 _ = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: i}})", ["i": f.cluster])
-                let native = WebProbe.waitUntil(2) { dash.showingNative && m.pane == .reader }
-                check(native && Probe.scopeHolds(m, Dive(pane: .reader, scope: .cluster(f.cluster))),
-                      "openId on a finding id opens native Reader, scoped to its cluster", "native \(dash.showingNative), pane \(m.pane.rawValue)")
+                got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                rep = got ? dash.diveReplies.last! : [:]
+                check(!dash.showingNative && rep["pane"] as? String == "reader" && rep["visible"] as? Bool == true && rep["selected"] as? String == f.cluster,
+                      "openId on a finding id lands on the page's Reader with its card open, visible", "\(rep)")
+            } else { note("no finding id resolves to a finding: Reader id chip not exercised") }
+            // The Reader card's own id chip, clicked on the page, round-trips through Swift.
+            if let f = r.findings.first(where: { kind($0.cluster) == "finding" }) {
+                m.open(Dive(pane: .reader, scope: .cluster(f.cluster)))
+                _ = WebProbe.waitUntil(0.6) { false }
+                before = dash.diveReplies.count
+                let clicked = WebProbe.js(dash.web, "const c = document.querySelector('.rd-card.open .rd-foot .idchip-open'); c?.click(); return c?.textContent ?? null") as? String
+                got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                rep = got ? dash.diveReplies.last! : [:]
+                check(clicked == f.cluster && rep["pane"] as? String == "reader" && rep["visible"] as? Bool == true,
+                      "the Reader card's id chip sends openId and Swift routes it back to the card", "chip '\(clicked ?? "none")', reply \(rep)")
             }
             let refused = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: ''}})") as? [String: Any]
             check(refused?["error"] as? String == "refused", "bridge refuses an empty id")
