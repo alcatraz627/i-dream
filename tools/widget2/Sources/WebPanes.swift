@@ -2,5 +2,5 @@
 /// native SwiftUI view, scoped as before. One journey joins this set per
 /// slice, once its pane, dives, keys and detail pass (SPEC.md §2.1.1).
 enum WebPanes {
-    static let ported: Set<Pane> = [.flow, .patterns, .ledger]
+    static let ported: Set<Pane> = [.flow, .patterns, .ledger, .reader, .landing]
 }

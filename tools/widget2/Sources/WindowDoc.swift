@@ -78,6 +78,8 @@ final class WindowDoc {
         out["flow"] = m.record.map { flow($0) } ?? NSNull()
         out["patterns"] = m.record.map { patterns($0) } ?? NSNull()
         out["ledger"] = m.record.map { ledger($0) } ?? NSNull()
+        out["reader"] = m.record.map { reader($0) } ?? NSNull()
+        out["landing"] = m.record.map { landing($0) } ?? NSNull()
         return out
     }
 
@@ -334,6 +336,105 @@ final class WindowDoc {
             "busiest": busiest.map { ["id": $0.id, "text": "busiest: \($0.id), \($0.events ?? 0) events"] } ?? NSNull(),
             "oldest": oldest.map { ["id": $0.id, "text": "oldest write: \($0.id), \(ageText($0.writtenAge))"] } ?? NSNull(),
             "retiredNote": r.retired.isEmpty ? NSNull() : "\(plural(r.retired.count, "retired source")) collapsed: \(r.retired.map(\.id).joined(separator: ", "))",
+        ]
+    }
+
+    // MARK: Reader
+
+    /// Every weekly run and every named finding, with the words each card and
+    /// its open detail show. Which cards a filter keeps and each chip's count
+    /// are the page's (select.js), checked against `AppModel.readerCards`.
+    static func reader(_ r: Record) -> [String: Any] {
+        let f = DateFormatter(); f.dateFormat = "EEE d MMM HH:mm"
+        let runs: [[String: Any]] = r.runs.map { run in
+            let named = run.named.items
+            let noise = named.filter { $0.kind == "noise" }
+            return [
+                "week": run.week,
+                "chip": "\(run.week) · \(parseDate(run.at).map { f.string(from: $0) } ?? "no date") · \(plural(run.items.count, "item"))",
+                "short": "\(run.week) · \(plural(run.items.count, "item"))",
+                "when": parseDate(run.at).map { f.string(from: $0) } ?? "no date",
+                "forwarded": run.forwarded.count,
+                "named": named.filter { $0.kind != "noise" }.count,
+                "noise": noise.map { ["title": $0.title, "why": $0.why] },
+                "awaiting": r.findings.filter { $0.week == run.week && $0.awaiting }.count,
+                "pageURL": run.page_url ?? NSNull(),
+                "note": run.named.process_note.flatMap { $0.isEmpty ? nil : $0 } ?? NSNull(),
+                "clusters": named.map(\.cluster),
+            ]
+        }
+        let slugs = Set(r.effects.map(\.slug))
+        let findings: [[String: Any]] = r.findings.map { fd in
+            let evidence: [[String: Any]] = fd.evidenceIds.map { id in
+                let ev = r.evidence[id]
+                let domain = ev?.domain ?? String(id.split(separator: ":").first ?? "")
+                let age = parseDate(ev?.ts).map { r.now.timeIntervalSince($0) }
+                return ["id": id, "domain": domain, "text": ev?.text ?? NSNull(),
+                        "meta": "\(ev?.provenance ?? "?") · \(ageText(age)) ago\(ev?.project.map { " · \($0)" } ?? "")"]
+            }
+            var landing: Any = NSNull()
+            if fd.awaiting { landing = ["word": "awaiting you", "tone": "wait"] }
+            else if let o = fd.outcome { landing = ["word": landingWord(o, status: fd.proposalStatus), "tone": sevWord(landingSev(o, status: fd.proposalStatus))] }
+            return [
+                "id": fd.id, "cluster": fd.cluster, "week": fd.week, "kind": fd.kind, "title": fd.title, "why": fd.why,
+                "key": fd.key ?? NSNull(), "domains": fd.joinedDomains, "evidence": evidence,
+                "joinLine": fd.key.map { "joined on: \($0) across \(fd.joinedDomains.joined(separator: ", "))" } ?? NSNull(),
+                "change": (fd.target != nil && fd.change != nil) ? "\(fd.target!): \(fd.change!)" : NSNull(),
+                "awaiting": fd.awaiting, "pageURL": fd.awaiting ? (fd.pageURL?.absoluteString ?? NSNull()) : NSNull(),
+                "landing": landing, "effect": fd.key.map { slugs.contains($0) } ?? false,
+            ]
+        }
+        let recon: Any = r.reconAt.map { at in
+            "latest daily recon \(ageText(r.now.timeIntervalSince(at))) ago: \(plural(r.reconClusters.count, "cluster")) from \(r.evidenceCount.formatted()) evidence rows"
+        } ?? NSNull()
+        return [
+            "runs": runs,
+            "latest": r.runs.first?.week ?? NSNull(),
+            "recon": recon,
+            "findings": findings,
+            "clusters": r.reconClusters.map { c in
+                ["id": c.id, "kind": c.kind, "summary": c.summary,
+                 "meta": "\(c.kind) · \(plural(c.evidence.count, "evidence row")) · \(c.domains.joined(separator: ", ")) · score \(String(format: "%.1f", c.score))"]
+            },
+        ]
+    }
+
+    // MARK: Landing
+
+    /// Where every finding went and what moved on its slug. Which effects a
+    /// filter keeps, their order and each chip's count are the page's
+    /// (select.js), checked against `AppModel.landingEffects`.
+    static func landing(_ r: Record) -> [String: Any] {
+        let i = r.interventions
+        let awaiting = r.findings.filter(\.awaiting).count
+        let effects: [[String: Any]] = r.effects.map { e in
+            var groups = [e.delta > 0 ? "worsening" : (e.delta < 0 ? "easing" : "flat"), e.landing == nil ? "unattributed" : "credited"]
+            if e.gateCandidate { groups.append("gate candidate") }
+            let f = r.findings.first { $0.key == e.slug }
+            let age = e.last.map { r.now.timeIntervalSince($0) }
+            return [
+                "slug": e.slug, "total": e.total, "last7": e.last7, "prior7": e.prior7, "delta": e.delta,
+                "move": "\(e.delta > 0 ? "+" : "")\(e.delta)",
+                "last": age.map { ageText($0) } ?? NSNull(), "lastTip": age.map { "Last event \(absoluteTime(age: $0, now: r.now))" } ?? NSNull(),
+                "credit": e.landing ?? e.recentLanding ?? "unattributed", "credited": e.landing != nil,
+                "gate": e.gateCandidate, "groups": groups,
+                "summary": "\(e.slug): \(e.total) atone events in all; \(e.prior7) the week before, \(e.last7) this week.",
+                "named": f.map { "The reader named it: \($0.title) (\($0.week))." } ?? NSNull(),
+                "chain": f.map { chainRow(r, $0) } ?? NSNull(),
+            ]
+        }
+        return [
+            "note": "The " + r.recordingNote + ".",
+            "interventions": "\(i.live) live nudges · \(i.candidate) candidates · \(i.shadow) in shadow · \(i.fired_7d) fired in the last 7 days · heed is not measured yet",
+            "armed": r.armed.count,
+            "filed": r.filed.count,
+            "filedLine": r.filed.isEmpty ? NSNull() : "Filed proposals now: \(r.filedStatusLine)",
+            "awaiting": awaiting,
+            "awaitingURL": awaiting > 0 ? (r.awaitingPages.first?.url?.absoluteString ?? NSNull()) : NSNull(),
+            "gates": r.effects.filter(\.gateCandidate).count,
+            "groups": ["worsening", "easing", "flat", "credited", "unattributed", "gate candidate"],
+            "chain": r.findings.map { chainRow(r, $0) },
+            "effects": effects,
         ]
     }
 

@@ -518,6 +518,12 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             case "source":
                 guard let s = (r.sources + r.retired).first(where: { $0.id == id }) else { return refuse("openInClaude \(a)", replyHandler) }
                 replyHandler(["command": OpenInClaude.command(kind: "source", id: s.id, title: s.reason)], nil)
+            case "finding":
+                guard let f = r.findings.first(where: { $0.cluster == id }) else { return refuse("openInClaude \(a)", replyHandler) }
+                replyHandler(["command": OpenInClaude.command(kind: "finding", id: f.cluster, title: f.title)], nil)
+            case "slug":
+                guard let e = r.effects.first(where: { $0.slug == id }) else { return refuse("openInClaude \(a)", replyHandler) }
+                replyHandler(["command": OpenInClaude.command(kind: "slug", id: e.slug, title: "\(e.total) atone events, \(e.last7) in the last 7 days")], nil)
             default:
                 refuse("openInClaude \(a)", replyHandler)
             }
