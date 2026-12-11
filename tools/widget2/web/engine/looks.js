@@ -5,7 +5,7 @@ export const THEMES = [
   { id: "librarium", name: "Librarium", built: true, load: () => import("../themes/librarium/theme.js") },
   { id: "star-atlas", name: "Star atlas", built: true, load: () => import("../themes/star-atlas/theme.js") },
   { id: "survey", name: "Survey", built: true, load: () => import("../themes/survey/theme.js") },
-  { id: "culture", name: "Culture", built: false },
+  { id: "culture", name: "Culture", built: true, load: () => import("../themes/culture/theme.js") },
 ];
 
 /** The built look a stored id names, or the first built one. */

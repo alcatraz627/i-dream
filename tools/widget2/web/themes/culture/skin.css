@@ -1,0 +1,174 @@
+.side { background: linear-gradient(145deg, var(--side-2), var(--side) 55%); border-right: 1px solid var(--hair); }
+.idcard, .side-search { background: var(--surface); border: 1px solid var(--hair); border-radius: 8px; }
+.nav-item.on { box-shadow: inset 0 0 0 1px var(--hair-2); }
+.mini-track { background: var(--surface); border: 1px solid var(--hair); }
+.mini-track .mini-mark { background: var(--ok); border-radius: 50%; width: 5px; }
+.status { background: var(--side); }
+.ptitle { font-weight: 650; }
+.chip, .pterms { background: var(--surface); }
+.chip-btn:hover { background: var(--surface-hover); }
+
+.pane-flow .pane-scroll { container-type: inline-size; }
+.flow-body { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); align-items: start; gap: 14px; margin-top: 14px; }
+.flow-lower { display: grid; gap: 12px; min-width: 0; }
+.card { min-width: 0; padding: 12px 13px; border: 1px solid var(--hair); border-radius: 12px; background: var(--surface); }
+.card-title, .desk-h {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+  margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+}
+.card-title::before { content: "◉"; color: var(--ok); }
+.card-chain .card-title::before { color: var(--c-domain); }
+.card-title .n, .card-title .all { font-size: 11px; font-weight: 450; letter-spacing: normal; text-transform: none; }
+.card-title .n { color: var(--text-3); }
+.card-title .all { margin-left: auto; }
+@container (max-width: 670px) {
+  .flow-body { grid-template-columns: minmax(0, 1fr); }
+  .culture-hero { max-width: 570px; justify-self: center; width: 100%; }
+}
+
+.culture-organism { position: relative; aspect-ratio: 1; container-type: inline-size; }
+.culture-dish, .culture-organelles { position: absolute; inset: 0; width: 100%; height: 100%; }
+.culture-dish { pointer-events: none; }
+.field-core { stop-color: var(--culture-field-core); }
+.field-rim { stop-color: var(--culture-field-rim); }
+#culture-cytoplasm stop { stop-color: var(--accent); }
+.culture-aperture { fill: url(#culture-field); stroke: var(--culture-aperture); stroke-width: 1.4; }
+.culture-grain { fill: none; stroke: var(--culture-aperture); stroke-dasharray: 1 6; }
+.culture-membrane { transform-box: view-box; transform-origin: center; transform: scale(var(--culture-breath-scale, 1)); }
+.culture-wall { fill: url(#culture-cytoplasm); stroke: var(--accent); stroke-opacity: .42; stroke-width: 1.5; }
+.culture-wall-outer { fill: none; stroke: var(--accent); stroke-opacity: .12; stroke-width: 7; }
+.culture-current { fill: none; stroke: var(--accent); stroke-opacity: .62; stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 2 14; stroke-dashoffset: var(--culture-current-shift, 0); }
+.culture-nucleus { fill: var(--accent-soft); stroke: var(--accent); stroke-opacity: .30; }
+.culture-nucleus-ring { fill: none; stroke: var(--accent); stroke-opacity: .25; stroke-dasharray: 1 5; }
+.culture-cycle-stamp { position: absolute; inset: 50% auto auto 50%; width: 25%; transform: translate(-50%, -50%); text-align: center; color: var(--text-2); line-height: 1.2; }
+.culture-cycle-stamp b { display: block; color: var(--text); font-size: clamp(20px, 6.2cqw, 38px); font-variant-numeric: tabular-nums; }
+.culture-cycle-stamp span { font-size: clamp(9px, 2.1cqw, 12px); }
+
+.culture-organelles .stage {
+  position: absolute; inset: var(--cell-y) auto auto var(--cell-x); transform: translate(-50%, -50%);
+  width: max(35px, var(--cell-size)); aspect-ratio: 1; border-radius: 50%; cursor: pointer; text-align: center;
+}
+.culture-organelles .stage:is(:hover, :focus-visible, .force-hover) { z-index: 2; }
+.culture-organelle-body {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  border-radius: 50%; border: 1.5px solid var(--stain);
+  background: radial-gradient(circle at 42% 70%, transparent, color-mix(in srgb, var(--stain) 23%, transparent));
+}
+.culture-organelle-body i { position: absolute; inset: 20% 20% auto auto; width: 13%; aspect-ratio: 1; border-radius: 50%; background: var(--stain); opacity: .68; }
+.culture-organelles .stage:is(:hover, :focus-visible, .force-hover) .culture-organelle-body { box-shadow: 0 0 0 5px color-mix(in srgb, var(--stain) 25%, transparent); }
+.culture-organelles .num { color: var(--text); font-size: clamp(15px, 4.15cqw, 24px); font-weight: 680; font-variant-numeric: tabular-nums; }
+.culture-organelles .unranged .num, .culture-organelles .unranged .culture-organelle-label span { opacity: .66; }
+.culture-organelle-label {
+  position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%); width: max-content;
+  max-width: 20cqw; line-height: 1.14; color: var(--text-2); font-size: clamp(9px, 2.05cqw, 12px);
+}
+.culture-organelle-label b { display: block; color: var(--text); font-weight: 600; }
+.cell-east .culture-organelle-label { top: 55%; bottom: auto; left: calc(100% + 5px); transform: none; text-align: left; }
+.cell-west .culture-organelle-label { top: 55%; bottom: auto; right: calc(100% + 5px); left: auto; transform: none; text-align: right; }
+.cell-low:not([data-stage="associations"]):not([data-stage="landed"]) .culture-organelle-label {
+  top: calc(100% + 5px); left: 50%; bottom: auto; right: auto; transform: translateX(-50%); text-align: center;
+}
+.culture-organelles .pop {
+  visibility: hidden; pointer-events: none; position: absolute; top: calc(100% + 6px);
+  left: 50%; transform: translateX(-50%); width: 186px; padding: 8px 10px;
+  display: grid; gap: 3px; border: 1px solid var(--hair-2); border-radius: 8px;
+  color: var(--text-2); background: var(--surface); box-shadow: var(--shadow); font-size: 11px; text-align: left;
+}
+.culture-organelles .cell-east .pop { right: 0; left: auto; transform: none; }
+.culture-organelles .cell-west .pop { left: 0; transform: none; }
+.culture-organelles .cell-low .pop { top: auto; bottom: calc(100% + 6px); }
+.culture-organelles .stage:is(:hover, :focus-visible, .force-hover) .pop { visibility: visible; }
+.culture-organelles .pop b { color: var(--stain); }
+.culture-organelles .pop-go { color: var(--accent); }
+
+.culture-filed-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.culture-filed-legend i { display: inline-block; width: 7px; height: 7px; background: var(--ink); border-radius: 2px; margin-right: 4px; }
+.culture-filed-bar { display: flex; height: 7px; margin-top: 6px; gap: 2px; border-radius: 4px; overflow: hidden; }
+.culture-effect { margin: 8px 0 0; color: var(--text-2); }
+.culture-effect b { color: var(--text); font-size: 22px; font-variant-numeric: tabular-nums; }
+
+.culture-breath { padding-inline: 5px; }
+.breath-plot { position: relative; height: 58px; }
+.breath-plot svg, .breath-range { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.breath-plot .slip-row { position: absolute; inset-block: 0; border-left: 1px solid var(--hair); }
+.breath-plot .line { height: 100%; }
+.breath-area { fill: var(--ok); fill-opacity: .16; }
+.breath-trace { fill: none; stroke: var(--ok); stroke-width: 1.45; vector-effect: non-scaling-stroke; }
+.breath-scale { position: relative; height: 12px; color: var(--text-3); font-size: 10px; }
+.breath-scale span { position: absolute; text-align: center; }
+.breath-mark { position: absolute; width: 8px; height: 8px; border-radius: 50%; transform: translate(-50%, -50%); background: var(--surface); border: 1.5px solid var(--text-3); }
+.breath-mark.produced { background: var(--ok); border-color: var(--ok); }
+.breath-mark.reader { background: var(--accent); border-color: var(--accent); border-radius: 2px; transform: translate(-50%, -50%) rotate(45deg); }
+.breath-mark:is(.picked, .hov) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.breath-range { background: var(--accent-soft); }
+.breath-range.drag { border-inline: 1px dashed var(--accent); }
+.track-foot { display: grid; gap: 4px; margin: 8px 0; color: var(--text-2); font-size: 11px; }
+.track-foot .legend { display: flex; flex-wrap: wrap; gap: 2px 9px; color: var(--text-3); }
+.lg i { display: inline-block; width: 11px; height: 8px; margin-right: 4px; vertical-align: 0; }
+.lg-produced i { border-radius: 50%; background: var(--ok); }
+.lg-idle i { border: 1px solid var(--text-3); border-radius: 50%; }
+.lg-reader i { border-radius: 2px; background: var(--accent); }
+.cycle-card { border-top: 1px solid var(--hair); padding-top: 8px; }
+.cc-label, .cc-lines dt { color: var(--text-3); }
+.cc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 3px 0; }
+.cc-verdict { margin-left: auto; color: var(--text-3); }
+.cc-verdict.yes { color: var(--ok); }
+.cc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 0; font-size: 11.5px; }
+.cc-lines dd { margin: 0; color: var(--text-2); }
+
+.culture-immune { display: grid; gap: 3px; }
+.immune-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(64px, 1fr) minmax(57px, .8fr); align-items: center; gap: 6px; border-radius: 6px; padding: 4px 2px; }
+.immune-row:is(:hover, .focused) { background: var(--surface-hover); }
+.immune-cell { display: flex; align-items: center; min-width: 0; gap: 5px; font-size: 11px; line-height: 1.25; color: var(--text-2); }
+.immune-cell span { overflow-wrap: anywhere; }
+.immune-cell svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.immune-finding svg { color: var(--c-domain); }
+.immune-landing svg { color: var(--warn); }
+.immune-landing.tone-ok svg { color: var(--ok); }
+.immune-finding span {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text);
+}
+.immune-effect { flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.healing-bar { flex: 0 0 24px; height: 5px; background: var(--hair); border-radius: 4px; overflow: hidden; }
+.healing-bar::after { content: ""; display: block; height: 100%; width: var(--growth); background: var(--text-3); }
+.immune-effect.tone-ok .healing-bar::after { background: var(--ok); }
+.immune-effect.tone-warn .healing-bar::after { background: var(--warn); }
+.immune-effect.none .healing-bar { border: 1px dashed var(--text-3); background: none; }
+
+.pt { grid-template-columns: minmax(0, 1fr) clamp(224px, 25vw, 300px); }
+.pt-stage { background: var(--culture-field-core); border: 1px solid var(--hair-2); }
+.pt-search, .pt-zoom, .pt-tip, .pt-found { background: var(--surface); border: 1px solid var(--hair-2); }
+.pt-zoom { border-radius: 18px; }
+.pt-zoom button + button { border-left: 1px solid var(--hair); }
+.pt-zoom button:hover { background: var(--surface-hover); }
+.desk { background: var(--surface); border-left: 1px solid var(--hair); }
+.desk-h { margin: 12px 0 6px; }
+.icard { border-top: 2px solid var(--c); }
+.prow i, .mem i { border-radius: 50%; background: color-mix(in srgb, var(--c) 32%, transparent); border: 1px solid var(--c); }
+.icard .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.icard .stats > div { background: var(--surface-2); border: 1px solid var(--hair); padding: 4px 3px; border-radius: 6px; text-align: center; }
+.xref { background: var(--surface-2); border: 1px solid var(--hair); border-radius: 7px; }
+.lg-culture-cell i, .lg-culture-new i, .lg-culture-inflamed i, .lg-culture-gain i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--accent); }
+.lg-culture-new i { outline: 1px solid var(--accent); outline-offset: 1px; }
+.lg-culture-inflamed i { border: 2px dotted var(--err); }
+.lg-culture-gain i { border: 1.5px solid var(--ok); }
+.lg-culture-filament i { border-top: 1px solid var(--text-3); border-radius: 50%; }
+.culture-turret { position: absolute; z-index: 2; bottom: 10px; left: 10px; display: flex; padding: 2px; gap: 2px; background: var(--surface); border: 1px solid var(--hair-2); border-radius: 18px; }
+.culture-turret button { height: 25px; min-width: 36px; border-radius: 14px; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.culture-turret button:hover { background: var(--surface-hover); }
+.culture-turret button[aria-pressed="true"] { background: var(--accent); color: var(--culture-on-accent); }
+.pt-search:focus-within, .fchip.on { border-color: var(--accent); }
+.fchip { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 12px; }
+.fchip:hover, .fchip.on { background: var(--surface-hover); }
+.fchip i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--c); background: color-mix(in srgb, var(--c) 34%, transparent); }
+.icard .top { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: var(--text-3); font-size: 11px; }
+.icard .top i { width: 7px; height: 7px; border: 1px solid var(--c); border-radius: 50%; }
+.icard .top .id { margin-left: auto; overflow-wrap: anywhere; }
+.icard .stats > div { display: grid; gap: 2px; }
+.icard .stats b { font-variant-numeric: tabular-nums; }
+.icard .stats span { color: var(--text-3); font-size: 10px; }
+.icard .iline { margin-top: 6px; color: var(--text-3); font-size: 11px; }
+.xref { padding: 6px 8px; margin-bottom: 6px; }
+.xref :is(.hy, .rule) { display: block; }
+.xref .rule { margin-top: 4px; color: var(--text-2); }
+.xref .meta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 5px; color: var(--text-3); font-size: 11px; }

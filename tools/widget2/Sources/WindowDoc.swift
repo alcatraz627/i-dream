@@ -606,6 +606,7 @@ enum Looks {
         "librarium": ["dark": ["night"], "light": ["day"]],
         "star-atlas": ["dark": ["night"], "light": ["dawn"]],
         "survey": ["dark": ["night-survey"], "light": ["printed-sheet"]],
+        "culture": ["dark": ["dark-field"], "light": ["bright-field"]],
     ]
 
     static func paletteKey(_ theme: String, _ scheme: String) -> String { "ui.palette.\(theme).\(scheme)" }
