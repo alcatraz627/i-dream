@@ -1,0 +1,7 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>spike frame host</title>
+<!-- Probe fixture only. The scheme handler serves this page with frame-src 'self'
+     added and the probe lets sub.html through navigation, so a sub-frame exists
+     at all and the bridge's own sub-frame refusal can be exercised. -->
+<iframe src="sub.html"></iframe>

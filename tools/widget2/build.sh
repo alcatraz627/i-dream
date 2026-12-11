@@ -19,7 +19,21 @@ INSTALL_APP="$HOME/Applications/$APP_NAME.app"
 
 SOURCES=()
 while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$HERE/Sources" "$HERE/Vendor/ClaudeMacKit" -name '*.swift' | sort)
-src_hash() { cat "${SOURCES[@]}" | shasum | cut -c1-10; }
+# The HTML dashboard's files ship in Contents/Resources/web/, except web/test/.
+WEB_FILES=()
+if [[ -d "$HERE/web" ]]; then
+  while IFS= read -r f; do WEB_FILES+=("$f"); done < <(cd "$HERE" && find web -type f -not -path 'web/test/*' -not -name '.DS_Store' | LC_ALL=C sort)
+fi
+# Paths are hashed as well as contents, so a renamed web file reads as a change.
+src_hash() {
+  {
+    cat "${SOURCES[@]}"
+    if (( ${#WEB_FILES[@]} )); then
+      printf '%s\n' "${WEB_FILES[@]}"
+      (cd "$HERE" && cat "${WEB_FILES[@]}")
+    fi
+  } | shasum | cut -c1-10
+}
 
 if [[ "${1:-}" == "--status" ]]; then
   echo "Sources:   $(src_hash)"
@@ -61,6 +75,10 @@ COMMIT="$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || echo dev)"
 src_hash > "$STAGE/Contents/Resources/src-hash"
 # The app icon, made from icon.svg by make-icon.sh.
 cp -f "$HERE/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
+for f in ${WEB_FILES[@]+"${WEB_FILES[@]}"}; do
+  mkdir -p "$STAGE/Contents/Resources/$(dirname "$f")"
+  cp -f "$HERE/$f" "$STAGE/Contents/Resources/$f"
+done
 cat > "$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
