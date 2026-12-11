@@ -18,6 +18,11 @@ window.__drive = async function (name, expected, opts = {}) {
   const heads = () => F.state().headlines.map(Number);
   const ptr = (type, el, x, y) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, isPrimary: true }));
 
+  if (name === "bootthrow") {
+    const lf = A.actions.filter((a) => a.action === "loadFailed");
+    ok(lf.length === 1 && !A.ready && /restore broke/.test(lf[0].args?.why ?? ""), "an exception while the page starts is reported to Swift as loadFailed, with its message", JSON.stringify(lf));
+    return out;
+  }
   if (name === "layout") {
     await wait(300);
     const w = (q) => { const e = document.querySelector(q); if (!e) return `${q} none`; const r = e.getBoundingClientRect(); return `${q} ${Math.round(r.width)} (scroll ${e.scrollWidth}, client ${e.clientWidth})`; };

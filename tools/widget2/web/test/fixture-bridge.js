@@ -91,13 +91,28 @@ export async function create(H) {
     push("prefs");
     return { ok: true };
   }
+  // fail=1: the first data fetch answers 500. fail=throw: restoring the owner's place throws while the page starts.
   let failFirst = H.get("fail") === "1";
+  const restoreThrows = H.get("fail") === "throw";
+  /** The browser lane's drive for a page that failed to start: Swift's loadFailed is its cue, since no ready follows. */
+  async function bootDrive() {
+    await loadScript("test/drive.js");
+    const out = await window.__drive("bootthrow", F.expected, {});
+    const pre = document.createElement("pre");
+    pre.id = "drive-log";
+    pre.textContent = out.join("\n");
+    document.body.append(pre);
+  }
   // Layouts the page saved this load, by key, newest last.
   const layouts = new Map();
 
   return {
     async post(action, args) {
-      if (action === "manifest") return { versions, snapshot: null, dive: null };
+      if (action === "manifest") {
+        const snap = restoreThrows ? { v: 1, pane: "flow", panes: { flow: { get picked() { throw new Error("restore broke (test)"); } } } } : null;
+        return { versions, snapshot: snap, dive: null };
+      }
+      if (action === "loadFailed" && restoreThrows) { setTimeout(bootDrive, 0); return { ok: true }; }
       if (action === "setFlowRange") {
         if (!args) return { stages: sec.flow?.stages ?? [], rangeText: null };
         const hit = (F.expected?.flowRanges || []).find((r) => r.range && r.range.from === args.from && r.range.to === args.to);

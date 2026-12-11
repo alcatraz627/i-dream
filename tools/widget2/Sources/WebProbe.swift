@@ -509,6 +509,9 @@ enum WebProbe {
             let r = m.record!
             var pid: pid_t?
 
+            // 0. The window with nothing to show yet, and the ways a page can fail to come up.
+            autoreleasepool { startFailures(res: res, src: src, makeModel: makeModel, dash: dash, m: m) }
+
             // 1. Cold open with a forced 500 on the first data fetch: the cover offers Retry, and Retry loads.
             autoreleasepool {
                 dash.failNextData = true
@@ -926,6 +929,74 @@ enum WebProbe {
             check(refused?["error"] as? String == "refused", "bridge refuses an empty id")
         }
 
+        /// What happens before the page is up: a window opened while no record has been read, an index
+        /// read that failed after a good one, a window closed without ever showing the record, a page
+        /// whose script never starts, and a bundle with no route table.
+        mutating func startFailures(res: URL, src: URL, makeModel: () -> AppModel, dash: WebDashboard, m: AppModel) {
+            let fm = FileManager.default
+            // No record yet: the first asynchronous read has not landed, or the CLI failed. Six sections are
+            // a bare null then; opening must encode them (an exception here ends the app) and come up.
+            do {
+                let bare = makeModel()
+                bare.record = nil
+                let d = WebDashboard(model: bare, root: res, offscreen: true)
+                d.layoutDir = freshLayoutDir()
+                d.show()
+                let up = WebProbe.waitUntil(10) { d.ready || d.coverShowsRetry }
+                let nulls = ["flow", "patterns", "ledger", "reader", "landing", "changes"].map { d.doc?.sections[$0].map { String(decoding: $0.bytes, as: UTF8.self) } }
+                check(up && d.ready && nulls.allSatisfy { $0 == "null" },
+                      "opening the window with no record encodes its null sections and the page comes up",
+                      "ready \(d.ready), cover '\(d.coverText)', sections \(nulls.map { $0 ?? "missing" })")
+                d.closeWindow()
+                _ = WebProbe.waitUntil(1) { false }
+            }
+            // An index read that failed after a good one: the decoded index is held, its bytes are not.
+            if m.index != nil {
+                let m2 = makeModel()
+                m2.keepIndexBytes = false
+                m2.indexError = "probe: index --json did not finish"
+                let state = WindowDoc.indexState(m2)["state"] as? String
+                check(m2.index != nil && state == "failed", "a failed read after a good one reports failed, not reading, though the old index is held", "state \(state ?? "nil")")
+            } else { note("no index (pass --index): the failed-reopen index state was not exercised") }
+            // A window that never got past its cover has shown the owner nothing: closing it is not looking.
+            do {
+                let had = m.defaults.data(forKey: AppModel.lookKey)
+                dash.failNextData = true
+                dash.show()
+                let failed = WebProbe.waitUntil(10) { dash.coverShowsRetry }
+                dash.closeWindow()
+                _ = WebProbe.waitUntil(0.5) { false }
+                check(failed && had == nil && m.defaults.data(forKey: AppModel.lookKey) == nil,
+                      "closing a window that never got past its cover does not move the last look", "cover retry \(failed), look kept \(m.defaults.data(forKey: AppModel.lookKey) != nil)")
+            }
+            // A page whose script never starts cannot say it failed: the host gives up after its wait and offers Retry.
+            do {
+                let d = WebDashboard(model: nil, root: res, offscreen: true)
+                d.readyTimeout = 1.5
+                d.cspOverride["/index.html"] = "default-src 'none'"
+                d.show()
+                let retry = WebProbe.waitUntil(8) { d.coverShowsRetry }
+                check(retry && !d.ready, "a page that never says ready is given up on: the cover offers Retry after the wait", "cover '\(d.coverText)', events \(d.events.suffix(3))")
+                d.closeWindow()
+            }
+            // No route table (missing or unreadable manifest): nothing in the bundle folder is served.
+            do {
+                let tmp = fm.temporaryDirectory.appendingPathComponent("idream-noroutes-\(getpid())")
+                try? fm.removeItem(at: tmp)
+                try? fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+                try? Data("secret".utf8).write(to: tmp.appendingPathComponent("secret.txt"))
+                let d = WebDashboard(model: nil, root: tmp, offscreen: true)
+                d.testRoot = src
+                d.show()
+                d.web?.load(URLRequest(url: URL(string: "idream://app/test/frames/sub.html")!))
+                _ = WebProbe.waitUntil(5) { (WebProbe.js(d.web, "return location.href") as? String)?.hasSuffix("sub.html") == true }
+                let status = WebProbe.js(d.web, "const r = await fetch('/secret.txt'); return r.status") as? Int
+                check(status == 404 && d.coverShowsRetry, "a bundle with no route table serves nothing and shows Retry", "secret.txt answered \(status.map(String.init) ?? "nil"), cover retry \(d.coverShowsRetry)")
+                d.closeWindow()
+                try? fm.removeItem(at: tmp)
+            }
+        }
+
         /// Promote and demote on the page, not dry: three clicks reach Swift as one `flip`, one
         /// `i-dream promotions` call goes to the recorder (never the real CLI), the row is busy
         /// while it runs, and then shows the answer. Also an item past the 200, pinned, for the frames.
@@ -1020,6 +1091,49 @@ enum WebProbe {
                   "a value the CLI turns down shows the error and the field goes back to the saved value",
                   "last call \(rec.calls.last ?? []), field \(back5h ?? "nil") (saved \(saved5h ?? "nil")), error \(err ?? "none")")
             snapshot(dash, "native-settings-failed-\(tag).png")
+
+            // b2. The usage guard's two writes, whichever fails: the page says which, and never "saved".
+            for (label, keys, named) in [("the 5-hour write fails", ["limits.output_tokens_5h"], ["5-hour limit"]),
+                                         ("the 7-day write fails", ["limits.output_tokens_7d"], ["7-day limit"]),
+                                         ("both fail", ["limits.output_tokens_5h", "limits.output_tokens_7d"], ["5-hour limit", "7-day limit"])] {
+                rec.failKeys = Set(keys)
+                _ = post("settings.usageGuard", ["on": true])
+                idle()
+                let said = page("return document.querySelector('.pane-settings [data-st=failed]')?.textContent ?? null") as? String
+                let saved = page("return document.querySelector('.pane-settings [data-st=notice]')?.textContent ?? null") as? String
+                check((said ?? "").hasPrefix("Not done") && named.allSatisfy { (said ?? "").contains($0) } && saved == nil,
+                      "usage guard: when \(label) the page names it and does not say saved", "error \(said ?? "none"), notice \(saved ?? "none")")
+            }
+            rec.failKeys = []
+
+            // b3. A second click or Return while one is running starts nothing: one operation, one run.
+            func twice(_ action: String, _ args: [String: Any]) -> (replies: [String], calls: Int) {
+                let c0 = rec.calls.count
+                let r = WebProbe.js(dash.web, "const p = () => window.webkit.messageHandlers.idream.postMessage({action: a, args: g}); const r = await Promise.all([p(), p()]); return r.map((x) => x.error ?? 'ok')",
+                                    ["a": action, "g": args], wait: 10) as? [String]
+                idle()
+                return (r ?? [], rec.calls.count - c0)
+            }
+            let dSet = twice("settings.set", ["key": "modules.dreaming.enabled", "value": "true"])
+            let dGuard = twice("settings.usageGuard", ["on": false])
+            check(dSet.replies == ["ok", "refused"] && dSet.calls == 1 && dGuard.replies == ["ok", "refused"] && dGuard.calls == 2,
+                  "two clicks in one breath run one config write, and one usage guard switch runs its two writes once",
+                  "set \(dSet), guard \(dGuard)")
+            if m.settings.scheduleToolPath() != nil, let sc = cfg.schedules.first(where: { $0.registered }) {
+                let on = m.settings.isOn(sc, jobs: m.record?.jobs ?? [])
+                let dSched = twice("settings.schedule", ["name": sc.name, "on": !on])
+                check(dSched.replies == ["ok", "refused"] && dSched.calls == 1, "two clicks on a schedule's switch run one gcc-schedule call", "\(dSched)")
+            } else { note("no scheduler tool or registered schedule: the schedule double click was not exercised") }
+
+            // b4. A usage limit the account-wide gate has taken over is not writable, whatever the page held.
+            let gate0 = rec.calls.count
+            m.settings.accountGate = { true }
+            let held = [("limits.warn_pct", "0.9"), ("limits.output_tokens_5h", "1000")].map { post("settings.set", ["key": $0.0, "value": $0.1])?["error"] as? String }
+            m.settings.accountGate = { false }
+            let freed = post("settings.set", ["key": "limits.warn_pct", "value": "0.9"])
+            idle()
+            check(held.allSatisfy { $0 == "refused" } && freed?["ok"] as? Bool == true && rec.calls.count - gate0 == 1,
+                  "with the account-wide gate in charge a usage limit is refused; with it gone the same write runs", "refused \(held), then \(freed ?? [:]), calls \(rec.calls.count - gate0)")
 
             // c. The usage guard's switch: two writes in order, and the reply names the one that failed.
             rec.failKeys = ["limits.output_tokens_7d"]

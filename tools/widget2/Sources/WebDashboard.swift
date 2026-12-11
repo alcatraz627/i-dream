@@ -38,6 +38,12 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     /// The owner's place on the page, as the page last posted it. In memory only.
     private(set) var snapshot: Any?
     private var pending: [Dive] = []
+    /// This opening got as far as showing the record: only then does closing count as having looked.
+    private var displayed = false
+    /// How long the page may take to say `ready` before the cover offers Retry. Covers a page whose
+    /// script never starts, which can report nothing itself.
+    var readyTimeout: TimeInterval = 20
+    private var readyWatch: DispatchWorkItem?
     /// The pane the page last said it shows.
     private(set) var lastPane = "flow"
 
@@ -111,6 +117,10 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
               let r = o["routes"] as? [String: String] else { return }
         routes = r
     }
+
+    /// Whether the scheme handler may serve a file of the bundle. Only a file the build listed:
+    /// with no readable route table nothing is served, so a missing manifest never widens the surface.
+    func serves(_ rel: String) -> Bool { routes[rel] != nil }
 
     var coverShowsRetry: Bool { cover.map { !$0.isHidden && !$0.retry.isHidden } ?? false }
     var coverHidden: Bool { cover?.isHidden ?? true }
@@ -208,7 +218,27 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         }
         applyWindowAppearance()
         note("open")
+        loadPage()
+    }
+
+    /// Loads the page and starts the wait for its `ready`.
+    private func loadPage() {
+        guard let wv = web else { return }
+        armReadyWatch()
+        if routes.isEmpty { showFailed("no route table in the bundle"); return }
         wv.load(URLRequest(url: URL(string: "\(Self.scheme)://app/index.html")!))
+    }
+
+    private func armReadyWatch() {
+        readyWatch?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.web != nil, !self.ready else { return }
+                self.showFailed("no ready in \(Int(self.readyTimeout)) s")
+            }
+        }
+        readyWatch = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + readyTimeout, execute: w)
     }
 
     /// The scheme the page's palette is drawn in, as the window's own appearance, so its title bar and controls match.
@@ -232,7 +262,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         ready = false
         manifestSent = false
         showAt = Date()
-        web?.load(URLRequest(url: URL(string: "\(Self.scheme)://app/index.html")!))
+        loadPage()
     }
 
     /// Closes after the page has handed over its final snapshot, or after 150 ms.
@@ -272,8 +302,10 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     }
 
     func windowWillClose(_ n: Notification) {
+        let looked = displayed
         teardown()
-        model?.markLooked()
+        // A window that never got past its cover showed nothing, so nothing counts as seen.
+        if looked { model?.markLooked() }
         onClose?()
         if !offscreen { DockPresence.windowClosed() }
     }
@@ -302,6 +334,9 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         ready = false
         manifestSent = false
         pending = []
+        displayed = false
+        readyWatch?.cancel()
+        readyWatch = nil
         note("closed")
     }
 
@@ -401,6 +436,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         case "ready":
             readyCount += 1
             ready = true
+            displayed = true
+            readyWatch?.cancel()
             if let at = showAt { openMs = Int(Date().timeIntervalSince(at) * 1000) }
             pageTimes = ["t0": a["t0"] as? Double ?? -1, "firstData": a["firstData"] as? Double ?? -1]
             note("ready in \(openMs ?? -1) ms")
@@ -550,18 +587,21 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             replyHandler(ok, nil)
         case "settings.set":
             // A key the report says can be set, with a value of its type: the CLI gets argv, never a shell.
-            guard let s = model?.settings, let key = a["key"] as? String, let value = a["value"] as? String, value.count <= 32,
-                  let d = s.doc, SettingsExport.valid(key, value, in: d), s.binary() != nil else { return refuse("settings.set \(a)", replyHandler) }
+            // Admitted only when the page's control for it is usable now: nothing already running, and a
+            // usage limit only while the account-wide gate leaves the guard in charge.
+            guard let s = model?.settings, s.busy == nil, let key = a["key"] as? String, let value = a["value"] as? String, value.count <= 32,
+                  let d = s.doc, SettingsExport.valid(key, value, in: d), s.binary() != nil,
+                  !(SettingsExport.guardKeys.contains(key) && s.accountGate()) else { return refuse("settings.set \(a)", replyHandler) }
             s.set(key, value)
             replyHandler(ok, nil)
         case "settings.usageGuard":
             // One switch, two writes; the reply waits for both and names any that failed.
-            guard let s = model?.settings, let on = a["on"] as? Bool, s.doc != nil, !s.accountGate(), s.binary() != nil else {
+            guard let s = model?.settings, s.busy == nil, let on = a["on"] as? Bool, s.doc != nil, !s.accountGate(), s.binary() != nil else {
                 return refuse("settings.usageGuard \(a)", replyHandler)
             }
             s.setUsageGuard(on) { failed in MainActor.assumeIsolated { replyHandler(["ok": failed.isEmpty, "failed": failed], nil) } }
         case "settings.schedule":
-            guard let s = model?.settings, let name = a["name"] as? String, let on = a["on"] as? Bool,
+            guard let s = model?.settings, s.busy == nil, let name = a["name"] as? String, let on = a["on"] as? Bool,
                   let sc = s.doc?.schedules.first(where: { $0.name == name }), sc.registered, s.scheduleToolPath() != nil else {
                 return refuse("settings.schedule \(a)", replyHandler)
             }
@@ -640,7 +680,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             return serveFile(task, root: testRoot, rel: String(rel.dropFirst(5)), path: path)
         }
         // Only the files the build listed, so nothing else in Resources is reachable.
-        guard routes.isEmpty || routes[rel] != nil else { return respond(task, 404, "text/plain", Data("not found".utf8)) }
+        guard serves(rel) else { return respond(task, 404, "text/plain", Data("not found".utf8)) }
         serveFile(task, root: root, rel: rel, path: path)
     }
 

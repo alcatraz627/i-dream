@@ -435,4 +435,9 @@ async function runDrive(name) {
   document.body.append(pre);
 }
 
-boot();
+/** A start that threw, before or after the first data: tell Swift, so the cover offers Retry and not "Loading" for ever. */
+function startFailed(e) {
+  bridge.post("loadFailed", { status: e?.status ?? 0, why: String(e?.message ?? e).slice(0, 200) }).catch(() => {});
+}
+
+boot().catch(startFailed);
