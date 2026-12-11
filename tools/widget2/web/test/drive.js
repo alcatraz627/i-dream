@@ -60,6 +60,11 @@ window.__drive = async function (name, expected, opts = {}) {
     try { await driveCamera(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
     return out;
   }
+  if (name === "controls") {
+    try { await driveControls(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
   if (name === "settings") {
     try { await driveSettings(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
     if (opts.dry) A.setDry(false);
@@ -1209,6 +1214,69 @@ window.__drive = async function (name, expected, opts = {}) {
     await wait(3200);
     ok(running() === 0, "no animation is left running after the last journey", JSON.stringify(A.stats.animations));
     A.command("pane:flow");
+  }
+  /**
+   * The controls a look lays over the Patterns map (Survey's compass, Culture's objective turret):
+   * each does what it says on the real map, and none is left behind when the look is changed.
+   */
+  async function driveControls() {
+    const P = A.patterns;
+    const look = A.looks.theme();
+    const mount = { survey: ".survey-compass", culture: ".culture-turret" }[look];
+    if (!mount) { out.push(`NOTE ${look} lays no controls over the map`); return; }
+    A.command("pane:patterns");
+    await P.whenLaid();
+    await wait(80);
+    ok(document.querySelectorAll(mount).length === 1, `one ${mount} stands on the map`, String(document.querySelectorAll(mount).length));
+    const cam = () => P.state().cam;
+    if (look === "survey") {
+      const compass = document.querySelector(mount);
+      // The newest summit by the compass's own rule: strength .7 or more, latest first sighting, strongest on a tie.
+      let want = null;
+      for (const n of P.graph().nodes) {
+        if (n.strength < 0.7) continue;
+        const seen = n.firstSeen ?? "", cur = want?.firstSeen ?? "";
+        if (!want || seen > cur || (seen === cur && n.strength > want.strength)) want = n;
+      }
+      ok(!compass.hidden && !!want, "the compass shows once a summit exists", want?.id ?? "no summit");
+      const needle = () => compass.querySelector("svg > g").getAttribute("transform");
+      const n0 = needle();
+      P.camera(cam().x + 400, cam().y, cam().k);
+      A.command("zoomIn");
+      await wait(40);
+      ok(needle() !== n0, "the needle turns when the map moves", `${n0} -> ${needle()}`);
+      compass.click();
+      P.settle();
+      await wait(40);
+      ok(P.state().sel === want.id, "a click opens the newest summit", `${P.state().sel} want ${want.id}`);
+    } else {
+      const btn = [...document.querySelectorAll(`${mount} button`)];
+      ok(btn.length === 3, "the turret has three objectives", String(btn.length));
+      A.command("fit");
+      P.settle();
+      await wait(40);
+      const fit = cam().k;
+      const pressed = () => btn.map((b) => b.getAttribute("aria-pressed") === "true");
+      ok(same(pressed(), [true, false, false]), "at the fit the 4x objective is the one in use", JSON.stringify(pressed()));
+      for (const [i, power] of [[1, 2.5], [2, 8], [0, 1]]) {
+        btn[i].click();
+        await wait(40);
+        const want = Math.min(6, fit * power);
+        ok(Math.abs(cam().k - want) < 1e-3 * want, `${btn[i].textContent} sets the zoom to ${power} times the fit`, `${cam().k.toFixed(3)} want ${want.toFixed(3)}`);
+      }
+      ok(same(pressed(), [true, false, false]), "going back to 4x marks 4x again", JSON.stringify(pressed()));
+    }
+    P.clear();
+    // Change the look the way Settings does: the old look's controls are gone.
+    const to = new URLSearchParams(location.hash.slice(1)).get("to") || "librarium";
+    A.command("pane:settings");
+    await wait(60);
+    document.querySelector(`.st-picks [data-theme="${to}"]`)?.click();
+    for (let i = 0; i < 100 && A.looks.theme() !== to; i++) await wait(25);
+    await A.looks.settled();
+    await A.looks.ready();
+    await wait(120);
+    ok(A.looks.theme() === to && document.querySelectorAll(mount).length === 0, `after the switch to ${to} no ${mount} is left`, `${A.looks.theme()} ${document.querySelectorAll(mount).length}`);
   }
   /**
    * The selection camera: opening any pattern leaves its whole category on screen, whatever the

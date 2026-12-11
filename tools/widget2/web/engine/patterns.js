@@ -5,6 +5,14 @@
 // redraws when the data, filters, selection or camera change, and the
 // overlay redraws alone for what follows the pointer, so a hover sweep never
 // repaints the map (SPEC.md §4.2).
+//
+// A look may also export `patterns.controls(stage, api)`: extra controls laid
+// over the map (a compass, a lens turret). It is called once per pane and
+// returns `{ update(view), hide(), destroy() }`, all optional. `update` runs
+// after each main-layer draw with the draw's view (`g`, `k`, `fitK`, `W`, `H`,
+// `toS`, `shown`). `api` is `select(id)` (opens a pattern, flying the camera),
+// `objective(n)` (zoom to n times the fit-all zoom), `animate`,
+// `reducedMotion` and `redrawOverlay` (repaint the overlay layer once).
 
 import { openInClaude as openInClaudeRow } from "./components/open-in-claude.js";
 import { h, clear, fill, icon } from "./dom.js";
@@ -29,6 +37,7 @@ export function create(root, theme, api) {
   const st = { search: "", cats: new Set(), trends: new Set(), sel: -1, cursor: -1, hov: -1, kf: -1, group: null, xrefAll: false, nAll: false, cmd: null };
   let sec = null, copy = null, g = buildGraph(null), rows = [], rowPos = new Map(), shown = new Set(), match = null;
   let laid = false, shownNow = false, pendingCam = null, colorsKey = "", C = {}, dpr = 1, nlist = [];
+  let fitStale = true, fitSize = "", fitKValue = 0;
 
   // ---- DOM ----
   const el = h("section", { class: "pane pane-patterns", data: { id: "patterns" }, "aria-label": "Patterns", hidden: true });
@@ -61,6 +70,13 @@ export function create(root, theme, api) {
   const cam = createCamera(() => drawMain(), (fn, ms) => api.animate(fn, ms));
   const ptr = bindPointer(over, cam, g, { hover: (i) => setHover(i), click: (i) => (i >= 0 ? select(i, { fly: true }) : select(-1)) });
   const unResize = api.observeResize(stage, () => resize());
+  const ctl = T.controls?.(stage, {
+    select: (id) => selectId(id),
+    objective: (n) => { const fk = fitK(); if (fk) { cam.zoomAt((fk * n) / cam.cam.k); api.changed(); } },
+    animate: (fn, ms) => api.animate(fn, ms),
+    reducedMotion: api.reducedMotion,
+    redrawOverlay: () => drawOver(),
+  });
 
   input.addEventListener("input", () => { st.search = input.value; refilter(); api.changed(); });
   input.addEventListener("keydown", (e) => {
@@ -76,6 +92,7 @@ export function create(root, theme, api) {
     rows = patternRows(g.nodes, f);
     rowPos = new Map(rows.map((n, k) => [n.i, k]));
     shown = new Set(rows.map((n) => n.i));
+    fitStale = true;
     const q = st.search.trim().toLowerCase();
     match = q ? new Set(patternRows(g.nodes, { search: st.search, cats: new Set(), trends: new Set() }).map((n) => n.i)) : null;
     if (st.cursor >= rows.length) st.cursor = rows.length - 1;
@@ -282,7 +299,15 @@ export function create(root, theme, api) {
     cam.focusFit(pts, anim);
   }
 
-  function fitAll(anim) { cam.fit(g.nodes.filter((n) => shown.has(n.i) || !rows.length).map((n) => [n.x, n.y]), anim); }
+  const fitPoints = () => g.nodes.filter((n) => shown.has(n.i) || !rows.length).map((n) => [n.x, n.y]);
+  function fitAll(anim) { cam.fit(fitPoints(), anim); }
+  /** The fit-all zoom, worked out again only after the size, the filters or the layout change. */
+  function fitK() {
+    const key = `${cam.cam.W}x${cam.cam.H}`;
+    if (fitStale || key !== fitSize) { fitStale = false; fitSize = key; fitKValue = laid ? cam.fitZoom(fitPoints()) : 0; }
+    return fitKValue;
+  }
+  function selectId(id) { const i = idx(id); if (i >= 0) select(i, { fly: !!cam.cam.W }); }
 
   function command(name) {
     if (name === "zoomIn") cam.zoomAt(1.3);
@@ -321,7 +346,11 @@ export function create(root, theme, api) {
       if (c.width !== w || c.height !== hh) { c.width = w; c.height = hh; }
     }
     const first = !cam.cam.W;
+    // A map still sitting at its fit keeps fitting when the stage changes size.
+    const t = laid && !first && st.sel < 0 ? cam.fitTarget(fitPoints()) : null;
+    const atFit = !!t && Math.abs(cam.cam.k - t.k) < 1e-6 && Math.abs(cam.cam.x - t.x) < 0.5 && Math.abs(cam.cam.y - t.y) < 0.5;
     cam.resize(W, H);
+    if (atFit) fitAll(false);
     stats.canvasBytes = 3 * Math.round(W * dpr) * Math.round(H * dpr) * 4;
     if (laid && (first || pendingCam)) placeCamera();
     drawMain(); drawOver();
@@ -338,7 +367,7 @@ export function create(root, theme, api) {
     const lit = new Set(sel >= 0 ? [sel, ...g.nbr[sel].keys()] : []);
     const hulls = {};
     return {
-      g, W: cam.cam.W, H: cam.cam.H, k: cam.cam.k, dpr, c: C, scratch, toS: cam.toS,
+      g, W: cam.cam.W, H: cam.cam.H, k: cam.cam.k, fitK: fitK(), dpr, c: C, scratch, toS: cam.toS,
       sel, lit, match, hov: st.hov, kf: st.kf, group: st.group, cursor: rows[st.cursor]?.i ?? -1,
       shown: (i) => shown.has(i),
       catOn: (c) => !st.cats.size || st.cats.has(c),
@@ -359,6 +388,7 @@ export function create(root, theme, api) {
     lastView = view(ctx);
     T.drawMain(ctx, lastView);
     countDraw("patterns", "main");
+    ctl?.update?.(lastView);
   }
 
   function drawOver() {
@@ -414,6 +444,7 @@ export function create(root, theme, api) {
     laying = 0;
     if (run !== layoutRun) return;
     laid = true;
+    fitStale = true;
     ready.resolve?.();
     if (cam.cam.W) placeCamera(); else resize();
     drawMain(); drawOver();
@@ -445,7 +476,7 @@ export function create(root, theme, api) {
       resize(); drawMain(); drawOver();
       ensureLaid();
     },
-    hide() { el.hidden = true; shownNow = false; setShown("patterns", false); tip.hidden = true; },
+    hide() { el.hidden = true; shownNow = false; setShown("patterns", false); tip.hidden = true; ctl?.hide?.(); },
     capture: () => ({
       search: st.search, cats: [...st.cats], trends: [...st.trends], sel: st.sel >= 0 ? node(st.sel).id : null,
       cursor: rows[st.cursor]?.id ?? null, cam: cam.cam.W ? { x: cam.cam.x, y: cam.cam.y, k: cam.cam.k } : null, terms: hdr.isOpen(),
@@ -496,7 +527,7 @@ export function create(root, theme, api) {
         }
         return out;
       },
-      select: (id) => { const i = idx(id); if (i >= 0) select(i, { fly: !!cam.cam.W }); },
+      select: selectId,
       /** Shows an association on the open card and lights its whole group on the map, as hovering it does. */
       revealAssoc(id) {
         if (st.sel < 0) return false;
@@ -520,6 +551,6 @@ export function create(root, theme, api) {
       openTerms: (on) => hdr.update({ open: on }),
       hoverAt: (cx, cy) => over.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: cx, clientY: cy, buttons: 0, pointerId: 1 })),
     },
-    destroy() { unResize(); ptr.destroy(); palette?.removeEventListener("load", repaint); el.remove(); },
+    destroy() { ctl?.destroy?.(); unResize(); ptr.destroy(); palette?.removeEventListener("load", repaint); el.remove(); },
   };
 }

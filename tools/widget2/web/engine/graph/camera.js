@@ -27,15 +27,24 @@ export function createCamera(onChange, animate) {
     return { x0, y0, x1, y1 };
   }
 
+  /** Where `fit` puts the camera for these points, as { x, y, k }; null when there is nothing to fit. */
+  function fitTarget(pts) {
+    if (!pts.length || !cam.W) return null;
+    const b = bounds(pts);
+    const k = Math.max(0.2, Math.min(3, (cam.W - 60) / (b.x1 - b.x0 + 40), (cam.H - 70) / (b.y1 - b.y0 + 60)));
+    return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 - 8, k };
+  }
+  /** The zoom `fit` uses, so a look can offer steps of it (0 when there is nothing to fit). */
+  const fitZoom = (pts) => fitTarget(pts)?.k ?? 0;
+
   return {
-    cam, toS, toW, set,
+    cam, toS, toW, set, fitTarget,
     resize(W, H) { cam.W = W; cam.H = H; },
+    fitZoom,
     /** Every given point in view, with room for labels. */
     fit(pts, anim) {
-      if (!pts.length || !cam.W) return;
-      const b = bounds(pts);
-      const k = Math.max(0.2, Math.min(3, (cam.W - 60) / (b.x1 - b.x0 + 40), (cam.H - 70) / (b.y1 - b.y0 + 60)));
-      set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2 - 8, k, anim);
+      const t = fitTarget(pts);
+      if (t) set(t.x, t.y, t.k, anim);
     },
     /** A node, its neighbours and its whole category in view, zoom capped so a small cluster stays recognisable (E8). */
     focusFit(pts, anim) {
