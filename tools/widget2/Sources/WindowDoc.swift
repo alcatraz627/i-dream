@@ -76,6 +76,7 @@ final class WindowDoc {
     static func build(_ m: AppModel) -> [String: Any] {
         var out: [String: Any] = ["meta": meta(m), "copy": copy(), "prefs": prefs(m)]
         out["flow"] = m.record.map { flow($0) } ?? NSNull()
+        out["patterns"] = m.record.map { patterns($0) } ?? NSNull()
         return out
     }
 
@@ -155,8 +156,6 @@ final class WindowDoc {
             return ["t": ms(ds), "label": day.string(from: ds).uppercased(), "today": cal.isDate(ds, inSameDayAs: r.now)]
         }
         let marks = r.cycles.filter { win.contains($0.at) }
-        let week = r.cycles.filter { $0.kind == "cycle" && $0.at >= r.now.addingTimeInterval(-7 * 86400) }
-        let ran = Set(r.cycles.filter { $0.kind == "cycle" && win.contains($0.at) }.map { cal.startOfDay(for: $0.at) }).count
         let latest = r.cycles.last.map { c -> [String: Any] in
             let f = DateFormatter(); f.dateFormat = "HH:mm"
             return ["text": "\(kindWord(c)) \(f.string(from: c.at))", "produced": c.produced]
@@ -174,7 +173,8 @@ final class WindowDoc {
             "chainTotal": r.findings.count,
             "chainNote": r.findings.count > 6 ? "the first 6 of \(r.findings.count) findings" : plural(r.findings.count, "finding"),
             "latest": latest ?? NSNull(),
-            "stamp": ["n": ran, "of": 7, "cycles": week.count],
+            // The stamp and the caption count the same cycles.
+            "stamp": ["n": r.weekCycles.count, "days": 7],
             "filedMix": r.filedByStatus.map { ["status": $0.status, "count": $0.count] },
             "filedLine": r.filedStatusLine,
             "filedTotal": r.filed.count,
@@ -249,6 +249,45 @@ final class WindowDoc {
             stage("effect", "Effect", r.effects.filter { $0.delta != 0 }.count, "moved, not measured", false, [:],
                   [r.recordingShort, "a real measure waits on the before/after design"],
                   Dive(pane: .landing)),
+        ]
+    }
+
+    // MARK: Patterns
+
+    static let trendOrder = ["new", "worsening", "reinforced", "easing", "steady", "quiet"]
+
+    /// The drawn patterns with every association as a whole group, and the
+    /// pane's fact counts. Counts that follow the owner's filters are the
+    /// page's (select.js), checked against `AppModel.patternRows`.
+    static func patterns(_ r: Record) -> [String: Any] {
+        let day = DateFormatter(); day.dateFormat = "d MMM yyyy"
+        let nodes: [[String: Any]] = r.patterns.map { p in
+            ["id": p.id, "text": p.text, "category": p.category, "valence": p.valence,
+             "strength": p.strength, "confidence": p.confidence, "rank": p.rank, "occurrences": p.occurrences,
+             "last7": p.last7, "prior7": p.prior7, "trend": p.trend, "links": p.links, "projects": p.projects,
+             "lastSeen": p.lastSeen.map { ageText(r.now.timeIntervalSince($0)) } ?? NSNull(),
+             "firstSeen": p.firstSeen.map { day.string(from: $0) } ?? NSNull()]
+        }
+        let drawn = Set(r.patterns.map(\.id))
+        let assocs: [[String: Any]] = r.associations.map { a in
+            ["id": a.id, "members": a.allMembers.filter { drawn.contains($0) }, "size": a.allMembers.count,
+             "hypothesis": a.hypothesis, "confidence": a.confidence, "promoted": a.promoted ?? false, "rule": a.rule ?? NSNull()]
+        }
+        let reinforced = r.patterns.filter { $0.trend == "reinforced" }.max { ($0.last7 - $0.prior7) < ($1.last7 - $1.prior7) }
+        return [
+            "total": r.patternTotal,
+            "drawn": r.patterns.count,
+            "status": "The \(r.patterns.count) strongest of \(r.patternTotal) patterns, linked by \(r.associations.count) associations.",
+            "categories": r.patternsByCategory.keys.sorted(),
+            "trends": trendOrder,
+            "nodes": nodes,
+            "associations": assocs,
+            "highlights": [
+                "strongest": r.patterns.first.map { ["id": $0.id, "text": "strongest: rank 1, \(String(format: "%.2f", $0.strength))"] } ?? NSNull(),
+                "reinforced": reinforced.map { ["id": $0.id, "text": "most reinforced: +\($0.last7 - $0.prior7) this week"] } ?? NSNull(),
+                "worsening": r.patterns.filter { $0.trend == "worsening" }.count,
+                "unlinked": r.patterns.filter { $0.links.isEmpty }.count,
+            ] as [String: Any],
         ]
     }
 
@@ -374,9 +413,12 @@ extension Record {
         return "Since you last looked \(ageText(s.ago)) ago: " + (parts.isEmpty ? "nothing moved." : parts.joined(separator: ", ") + ".")
     }
 
+    /// Full cycles in the seven days before now: what the caption and the Flow stamp count.
+    var weekCycles: [CycleMark] { cycles.filter { $0.kind == "cycle" && $0.at >= now.addingTimeInterval(-7 * 86400) } }
+
     /// The line under the cycle track. It names no marks: each look's legend does.
     var flowCaption: String {
-        let week = cycles.filter { $0.kind == "cycle" && $0.at >= now.addingTimeInterval(-7 * 86400) }
+        let week = weekCycles
         let prod = week.filter(\.produced).count
         let idle = idleNow ? " · the latest cycle, \(ageText(lastCycle.map { now.timeIntervalSince($0) })) ago, was idle" : ""
         return "\(plural(week.count, "full cycle")) in 7 days, \(prod) productive\(idle) · reader runs and idle cycles are marked in the legend"

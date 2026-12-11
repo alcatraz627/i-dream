@@ -91,6 +91,36 @@ enum WebProbe {
         ]
     }
 
+    /// Swift's own rows and chip counts for twelve Patterns filter states,
+    /// including intersecting category and trend filters: what the page's
+    /// select.js must equal.
+    static func patternStates(_ m: AppModel) -> [[String: Any]] {
+        guard let r = m.record else { return [] }
+        let cats = r.patternsByCategory.keys.sorted()
+        let idq = String(r.patterns.first?.id.prefix(6) ?? "")
+        let states: [(String, PatternFilter)] = [
+            ("no filter", PatternFilter()),
+            ("one category", PatternFilter(cats: ["approach"])),
+            ("two categories", PatternFilter(cats: ["approach", "domain"])),
+            ("worsening", PatternFilter(trends: ["worsening"])),
+            ("two trends", PatternFilter(trends: ["new", "steady"])),
+            ("category and trend", PatternFilter(cats: ["user-preference"], trends: ["worsening"])),
+            ("two categories and two trends", PatternFilter(cats: ["approach", "tool-use"], trends: ["reinforced", "easing"])),
+            ("search text", PatternFilter(search: "verif")),
+            ("search and category", PatternFilter(search: "The", cats: ["user-preference"])),
+            ("search by id", PatternFilter(search: idq)),
+            ("search with no match", PatternFilter(search: "zzzz-nothing")),
+            ("all three", PatternFilter(search: "a", cats: ["architecture", "domain"], trends: ["quiet", "steady"])),
+        ]
+        return states.map { name, f in
+            var cc: [String: Int] = [:], tc: [String: Int] = [:]
+            for c in cats { var g = f; g.cats.insert(c); cc[c] = m.patternRows(g).count }
+            for t in WindowDoc.trendOrder { var g = f; g.trends.insert(t); tc[t] = m.patternRows(g).count }
+            return ["name": name, "filter": ["search": f.search, "cats": f.cats.sorted(), "trends": f.trends.sorted()],
+                    "ids": m.patternRows(f).map(\.id), "cats": cc, "trends": tc]
+        }
+    }
+
     /// Findings copied from the record with one fact changed each, so every
     /// chain state is drawn whatever today's data holds.
     static func demoChain(_ r: Record) -> [[String: Any]] {
@@ -135,7 +165,9 @@ enum WebProbe {
         rec.append(Data("}}".utf8))
         write("record", rec)
         let json = { (o: Any) in (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("null".utf8) }
-        write("expected", json(expected(r)))
+        var exp = expected(r)
+        exp["patternStates"] = patternStates(m)
+        write("expected", json(exp))
         let reading: [String: Any] = [
             "loading": ["state": "loading"],
             "failed": ["state": "failed", "why": "i-dream status --json did not finish in 25 s"],
@@ -187,6 +219,7 @@ enum WebProbe {
             let m = makeModel()
             let dash = WebDashboard(model: m, root: res, offscreen: true)
             dash.testRoot = src
+            dash.layoutDir = freshLayoutDir()
             var opened: [URL] = []
             var copied: [String] = []
             dash.openURL = { opened.append($0) }
@@ -226,6 +259,9 @@ enum WebProbe {
                 check(pid.map { kill($0, 0) == 0 } ?? false, "content-process pid attributed and alive while open", "pid \(pid.map(String.init) ?? "none")")
                 snapshot(dash, "native-flow-\(tag).png")
             }
+
+            // 1b. Patterns: the first open lays the map out and stores it; the next open reads it back.
+            autoreleasepool { patternsLayout(dash, m) }
 
             // 2. Bridge refusals.
             autoreleasepool {
@@ -301,6 +337,12 @@ enum WebProbe {
                    let exp = try? JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: WebProbe.expected(r))) {
                     let res = WebProbe.js(dash.web, source + "\nreturn await window.__drive('flow', e, {dry: true});", ["e": exp], wait: 20) as? [String]
                     for l in res ?? ["FAIL drive.js returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive: ")) }
+                    var pexp = (exp as? [String: Any]) ?? [:]
+                    pexp["patternStates"] = WebProbe.patternStates(m)
+                    let pres = WebProbe.js(dash.web, source + "\nreturn await window.__drive('patterns', e, {dry: true});", ["e": pexp], wait: 40) as? [String]
+                    for l in pres ?? ["FAIL drive.js (patterns) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive patterns: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive patterns: ")) }
+                    m.open(Dive(pane: .flow))
+                    _ = WebProbe.waitUntil(0.5) { false }
                 } else { check(false, "drive.js readable from the source tree", src.path) }
                 _ = WebProbe.js(dash.web, "app.flow.clear(); return true")
             }
@@ -441,6 +483,7 @@ enum WebProbe {
             _ = WebProbe.waitUntil(3) { false }
             info("perf before open: app \(footprint(me)), cputime \(cpu(me) ?? -1) s")
             let dash = WebDashboard(model: m, root: res, offscreen: true)
+            dash.layoutDir = freshLayoutDir()
             m.webOpen = { [weak dash] d in dash?.open(d) }
             autoreleasepool {
                 dash.show()
@@ -449,6 +492,7 @@ enum WebProbe {
             }
             var wc: pid_t?
             autoreleasepool { measure(dash, m); wc = WebProbe.contentPid(dash.web) }
+            autoreleasepool { hoverSweep(dash, m) }
             autoreleasepool { dash.closeWindow() }
             _ = WebProbe.waitUntil(2) { false }
             check(dash.weakWeb == nil && dash.weakHost == nil, "web view and host released after close")
@@ -477,6 +521,72 @@ enum WebProbe {
             dash.show()
             _ = WebProbe.waitUntil(10) { dash.ready }
             info("perf reopen: ready in \(dash.openMs ?? -1) ms, first data \(Int(dash.pageTimes["firstData"] ?? -1)) ms after page t0")
+        }
+
+        /// A layout folder of the probe's own, emptied, so the first open always lays out.
+        func freshLayoutDir() -> URL {
+            let d = out.appendingPathComponent("layout-\(tag)")
+            if FileManager.default.fileExists(atPath: d.path) { try? FileManager.default.trashItem(at: d, resultingItemURL: nil) }
+            return d
+        }
+
+        mutating func patternsLayout(_ dash: WebDashboard, _ m: AppModel) {
+            let r = m.record!
+            func openPatterns() -> [String: Any]? {
+                m.open(Dive(pane: .patterns))
+                _ = WebProbe.waitUntil(5) { (WebProbe.js(dash.web, "return app.stats.layout?.key ?? null") as? String) != nil }
+                return WebProbe.js(dash.web, "return app.stats.layout ?? null") as? [String: Any]
+            }
+            let first = openPatterns()
+            let key = first?["key"] as? String ?? ""
+            let saved = WebProbe.waitUntil(2) { FileManager.default.fileExists(atPath: dash.layoutDir.appendingPathComponent("\(key).json").path) }
+            check(first?["hit"] as? Bool == false && saved, "first open lays out \(r.patterns.count) nodes in \(first?["ms"] ?? "?") ms and saves layout \(key)",
+                  "\(first ?? [:])")
+            _ = WebProbe.waitUntil(0.3) { false }
+            snapshot(dash, "native-patterns-\(tag).png")
+            dash.requestClose()
+            _ = WebProbe.waitUntil(1) { false }
+            dash.show()
+            _ = WebProbe.waitUntil(10) { dash.ready }
+            let second = openPatterns()
+            check(second?["hit"] as? Bool == true && second?["key"] as? String == key, "second open logs layout: cache hit", "\(second ?? [:])")
+            let served = dash.events.contains { $0 == "layout served \(key)" }
+            check(served, "the cached layout came through the scheme handler", "events \(dash.events.suffix(5))")
+            m.open(Dive(pane: .flow))
+            _ = WebProbe.waitUntil(0.5) { false }
+        }
+
+        /// Patterns with the pointer sweeping the map for 10 s, at about 60 moves a second, as today's baseline did by hand.
+        mutating func hoverSweep(_ dash: WebDashboard, _ m: AppModel) {
+            guard let wc = WebProbe.contentPid(dash.web) else { note("hover: no content pid"); return }
+            let me = getpid()
+            m.open(Dive(pane: .patterns))
+            _ = WebProbe.waitUntil(5) { (WebProbe.js(dash.web, "return app.stats.layout?.key ?? null") as? String) != nil }
+            _ = WebProbe.js(dash.web, "app.patterns.settle(); return true")
+            _ = WebProbe.waitUntil(2) { false }
+            let rect = WebProbe.js(dash.web, "const r = document.querySelector('.pt-over').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]") as? [Double] ?? [0, 0, 0, 0]
+            let d0 = WebProbe.js(dash.web, "return [app.stats.draws.patterns?.main ?? 0, app.stats.draws.patterns?.over ?? 0, app.stats.frames]") as? [Int] ?? []
+            let c0 = (cpu(me), cpu(wc)), f0 = footprint(wc)
+            let start = Date()
+            var moves = 0
+            while Date().timeIntervalSince(start) < 10 {
+                let t = Double(moves)
+                let x = rect[0] + 10 + (t * 7).truncatingRemainder(dividingBy: max(1, rect[2] - 20))
+                let y = rect[1] + 10 + (t * 3.1).truncatingRemainder(dividingBy: max(1, rect[3] - 20))
+                _ = WebProbe.js(dash.web, "app.patterns.hoverAt(x, y); return true", ["x": x, "y": y])
+                moves += 1
+                _ = WebProbe.waitUntil(0.012) { false }
+            }
+            let secs = Date().timeIntervalSince(start)
+            let c1 = (cpu(me), cpu(wc))
+            let d1 = WebProbe.js(dash.web, "return [app.stats.draws.patterns?.main ?? 0, app.stats.draws.patterns?.over ?? 0, app.stats.frames]") as? [Int] ?? []
+            let pct = { (a: Double?, b: Double?) in (a != nil && b != nil) ? String(format: "%.1f%%", (b! - a!) / secs * 100) : "?" }
+            info("perf Patterns hover sweep \(String(format: "%.1f", secs)) s, \(moves) moves: WebContent CPU \(pct(c0.1, c1.1)) (\(c0.1 ?? -1) -> \(c1.1 ?? -1) s), "
+                 + "app CPU \(pct(c0.0, c1.0)) (includes the probe's own \(moves) script calls), WebContent \(f0) -> \(footprint(wc))")
+            check(d0.count == 3 && d1.count == 3 && d1[0] == d0[0] && d1[1] - d0[1] <= moves,
+                  "hover sweep: main layer draws unchanged, at most one overlay draw per move", "main \(d0.first ?? -1) -> \(d1.first ?? -1), overlay \(d0[safe: 1] ?? -1) -> \(d1[safe: 1] ?? -1), frames \(d0[safe: 2] ?? -1) -> \(d1[safe: 2] ?? -1)")
+            let canvas = WebProbe.js(dash.web, "return app.stats.canvasBytes ?? 0") as? Int ?? 0
+            info("perf Patterns canvas backing stores \(canvas / 1_000_000) MB (3 canvases)")
         }
 
         mutating func afterClose(_ dash: WebDashboard) {

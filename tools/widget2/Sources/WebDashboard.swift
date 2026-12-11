@@ -73,6 +73,11 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     var testRoot: URL?
     /// Sections served beside the record's, for probe fixtures.
     var extraSections: [String: (bytes: Data, seq: Int)] = [:]
+    /// Where the pattern map's cached layouts live; the probe points it at its own folder.
+    var layoutDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("i-dream-bar/layout")
+    /// How many layout files to keep, newest first.
+    static let layoutsKept = 8
 
     /// What happened, for the probe.
     private(set) var events: [String] = []
@@ -494,6 +499,20 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             let rg = Date(timeIntervalSince1970: from / 1000)...Date(timeIntervalSince1970: to / 1000)
             guard win.contains(rg.lowerBound), win.contains(rg.upperBound) else { return refuse("setFlowRange outside the window", replyHandler) }
             replyHandler(["stages": WindowDoc.stages(r, range: rg), "rangeText": WindowDoc.rangeText(rg)], nil)
+        case "layout.save":
+            guard let key = a["key"] as? String, key.range(of: "^[0-9a-f]{12}$", options: .regularExpression) != nil,
+                  let pos = a["positions"] as? [String: Any], pos.count <= 5000,
+                  pos.values.allSatisfy({ ($0 as? [Any]).map { $0.count == 2 && $0.allSatisfy { $0 is NSNumber } } ?? false }),
+                  let bytes = try? JSONSerialization.data(withJSONObject: pos), bytes.count <= 256 * 1024 else {
+                return refuse("layout.save", replyHandler)
+            }
+            saveLayout(key, bytes)
+            replyHandler(ok, nil)
+        case "openInClaude":
+            guard let id = a["id"] as? String, let r = model?.record, let p = r.patterns.first(where: { $0.id == id }) else {
+                return refuse("openInClaude \(a)", replyHandler)
+            }
+            replyHandler(["command": OpenInClaude.command(kind: "pattern", id: p.id, title: p.text)], nil)
         case "ui.set":
             guard let model, let key = a["key"] as? String, let value = a["value"] as? String,
                   let allowed = Self.uiValues[key], allowed.contains(value) else { return refuse("ui.set \(a)", replyHandler) }
@@ -508,6 +527,32 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     }
 
     static let uiValues: [String: Set<String>] = ["ui.scale": ["S", "M", "L"], "ui.appearance": ["system", "dark", "light"]]
+
+    /// Writes one layout by its key and keeps only the newest few.
+    private func saveLayout(_ key: String, _ bytes: Data) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: layoutDir, withIntermediateDirectories: true)
+        try? bytes.write(to: layoutDir.appendingPathComponent("\(key).json"), options: .atomic)
+        note("layout saved \(key)")
+        let files = ((try? fm.contentsOfDirectory(at: layoutDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "json" }
+            .sorted { (mtime($0) ?? .distantPast) > (mtime($1) ?? .distantPast) }
+        for old in files.dropFirst(Self.layoutsKept) { try? fm.removeItem(at: old) }
+    }
+
+    private func mtime(_ u: URL) -> Date? { (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+
+    /// A saved layout by key, or the newest one for `latest`, so a changed record starts from the last positions.
+    private func layoutBytes(_ name: String) -> Data? {
+        if name == "latest" {
+            let files = ((try? FileManager.default.contentsOfDirectory(at: layoutDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .filter { $0.pathExtension == "json" }
+            guard let newest = files.max(by: { (mtime($0) ?? .distantPast) < (mtime($1) ?? .distantPast) }) else { return nil }
+            return try? Data(contentsOf: newest)
+        }
+        guard name.range(of: "^[0-9a-f]{12}$", options: .regularExpression) != nil else { return nil }
+        return try? Data(contentsOf: layoutDir.appendingPathComponent("\(name).json"))
+    }
 
     /// Every outside page the record names: the only links the page may open.
     private func knownURLs() -> Set<String> {
@@ -559,6 +604,11 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
 
     private func serveData(_ task: WKURLSchemeTask, _ url: URL) {
         let name = url.deletingPathExtension().lastPathComponent
+        if url.path.hasPrefix("/data/layout/") {
+            guard let bytes = layoutBytes(name) else { return respond(task, 404, "text/plain", Data("no layout".utf8)) }
+            note("layout served \(name)")
+            return respond(task, 200, "application/json", bytes)
+        }
         let seq = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first { $0.name == "seq" }?.value.flatMap(Int.init)
         if failNextData {
