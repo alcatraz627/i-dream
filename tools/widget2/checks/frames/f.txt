@@ -1,0 +1,40 @@
+# Slice (f): the eight lists and promote/demote. One frame per line: name|hash state|WxH.
+# web-* frames are drawn by checks/web-frames.sh in headless Chrome from the
+# fixture; native-* frames come from the WebKit lane (--probe <out> --web).
+# p=<list> opens a list; open=@first|@hint|@deep opens its first row, its first
+# hint, or the first row past the 200 drawn (by a dive); flip=busy|note|failed
+# shows the opened hint's promotion running, answered or failed (stand-in
+# answers); indexState=reading|failed holds the index back.
+web-proposals-dark|t=dark&p=proposals|1240x820
+web-proposals-light|t=light&p=proposals|1240x820
+web-hints-dark|t=dark&p=hints|1240x820
+web-hints-light|t=light&p=hints|1240x820
+web-intentions-dark|t=dark&p=intentions|1240x820
+web-intentions-light|t=light&p=intentions|1240x820
+web-insights-dark|t=dark&p=insights|1240x820
+web-insights-light|t=light&p=insights|1240x820
+web-sessions-dark|t=dark&p=sessions|1240x820
+web-sessions-light|t=light&p=sessions|1240x820
+web-evidence-dark|t=dark&p=evidence|1240x820
+web-evidence-light|t=light&p=evidence|1240x820
+web-gates-dark|t=dark&p=gates|1240x820
+web-gates-light|t=light&p=gates|1240x820
+web-runs-dark|t=dark&p=runs|1240x820
+web-runs-light|t=light&p=runs|1240x820
+web-detail-hint-dark|t=dark&p=hints&open=@hint|1240x820
+web-detail-hint-light|t=light&p=hints&open=@hint|1240x820
+web-wait-hint-busy-dark|t=dark&p=hints&open=@hint&flip=busy|1240x820
+web-list-pinned-dark|t=dark&p=evidence&open=@deep|1240x820
+web-terms-hints-dark|t=dark&p=hints&terms=1|1240x820
+web-terms-hints-light|t=light&p=hints&terms=1|1240x820
+web-terms-gates-dark|t=dark&p=gates&terms=1|1240x820
+web-terms-gates-light|t=light&p=gates&terms=1|1240x820
+web-list-flip-note-dark|t=dark&p=hints&open=@hint&flip=note|1240x820
+web-list-flip-failed-dark|t=dark&p=hints&open=@hint&flip=failed|1240x820
+web-detail-run-dark|t=dark&p=runs&q=failed&open=@first|1240x820
+web-list-chip-dark|t=dark&p=proposals&chip=open&j=2|1240x820
+web-list-min-L-dark|t=dark&p=hints&size=L&open=@hint|1000x600
+web-wait-list-index-waiting-dark|t=dark&p=sessions&indexState=reading|1240x820
+web-wait-list-index-failed-dark|t=dark&p=sessions&indexState=failed|1240x820
+native-hints-dark|native|1240x820
+native-list-pinned-dark|native|1240x820

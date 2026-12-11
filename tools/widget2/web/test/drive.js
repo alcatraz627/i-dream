@@ -45,6 +45,11 @@ window.__drive = async function (name, expected, opts = {}) {
     if (opts.dry) A.setDry(false);
     return out;
   }
+  if (name === "lists") {
+    try { await driveLists(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
   if (name !== "flow") return [`FAIL unknown drive ${name}`];
 
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -215,6 +220,220 @@ window.__drive = async function (name, expected, opts = {}) {
     A.command("back"); const p1 = A.pane();
     A.command("back"); const p2 = A.pane();
     ok(p1 === "ledger" && p2 === "flow", "⌘[ steps back across the page's panes: Reader, Ledger, Flow", `${p1}, ${p2}`);
+  }
+
+  /**
+   * The eight lists: rows, "N more" and chips equal Swift's for each list's states; the key map;
+   * an opened row past 200 is pinned and in view; every id on a list resolves; links open where
+   * the item lives; promote and demote send one flip per burst of clicks and show busy, then the
+   * answer; Back restores a list's search, chip and open row.
+   */
+  async function driveLists() {
+    const LISTS = ["proposals", "hints", "intentions", "insights", "sessions", "evidence", "gates", "runs"];
+    const idx = await A.search.ready(20000);
+    ok(!!idx, "the index is here for the lists");
+    if (!idx) return;
+    const spec = A.store.get("lists");
+    const body = () => document.body;
+
+    // Rows, the "N more" line and the chips equal Swift's for each list's states.
+    const states = expected.listStates || [];
+    if (!states.length) out.push("FAIL no listStates in the fixture");
+    for (const x of states.filter((x) => x.ids)) {
+      const L = A.lists[x.pane];
+      A.command(`pane:${x.pane}`);
+      L.setFilter(x.filter);
+      const s = L.state();
+      const drawn = s.drawn;
+      const chips = L.chips();
+      const want = Object.entries(x.chips || {}).map(([value, count]) => ({ value, count }));
+      const nShown = Math.min(10, want.length);
+      const chipBad = chips.length !== nShown || chips.some((c) => x.chips[c.value] !== c.count)
+        || want.some((w) => !chips.some((c) => c.value === w.value) && chips.length && w.count > Math.min(...chips.map((c) => c.count)));
+      const more = L.moreText();
+      const rowsOk = s.count === x.count && same(drawn, x.ids);
+      ok(rowsOk && more === (x.more ?? null) && !chipBad,
+        `${x.pane}: rows, "N more" and chips equal Swift's for "${x.name}"`,
+        `${s.count} rows (want ${x.count})${rowsOk ? "" : `, first differing at ${drawn.findIndex((d, i) => d !== x.ids[i])}`}; more "${more}"; ${chips.length} chips${chipBad ? ` ${JSON.stringify(chips.slice(0, 3))} want ${JSON.stringify(want.slice(0, 3))}` : ""}`);
+    }
+    for (const id of LISTS) A.lists[id].setFilter({});
+
+    // Each list: its column tooltips are Swift's, and each age carries its clock time.
+    for (const id of LISTS) {
+      A.command(`pane:${id}`);
+      const tips = Object.fromEntries([...document.querySelectorAll(`.pane-${id} .tbl-h`)].map((c) => [c.dataset.col, c.title]));
+      const sp = spec?.specs?.[id];
+      const bad = (sp?.columns ?? []).filter((c) => tips[c.key] !== c.title).map((c) => c.key);
+      const ages = [...document.querySelectorAll(`.pane-${id} .ls-age`)].slice(0, 5);
+      ok(!!sp && !bad.length && tips.when === "How long ago it happened" && ages.every((a) => a.title),
+        `${id}: column tooltips are today's, and every age has its clock time`, bad.length ? `wrong: ${bad}` : `${ages.length} ages checked`);
+    }
+
+    // Today's key map on each list: j j k return esc / f, each moves something (f only where the list has chips).
+    for (const id of LISTS) {
+      const L = A.lists[id];
+      A.command(`pane:${id}`);
+      L.setFilter({});
+      body().focus();
+      const hasChips = !!spec?.specs?.[id]?.chipColumn;
+      const empty = L.state().count === 0;
+      let moved = false;
+      const bad = [];
+      for (const k of ["j", "j", "k", "Enter", "Escape", "/", "f"]) {
+        const before = JSON.stringify({ ...L.state(), focus: document.activeElement?.id ?? "" });
+        key(k, k === "f" ? body() : document.activeElement || body());
+        const after = JSON.stringify({ ...L.state(), focus: document.activeElement?.id ?? "" });
+        const changed = before !== after;
+        if (k === "j" && changed) moved = true;
+        // An empty list has nothing to move or open; a list with no chips takes no f.
+        const expectChange = !(empty && ["j", "k", "Enter", "Escape"].includes(k)) && !(k === "f" && (!hasChips || empty)) && !(k === "j" && moved && !changed);
+        if (expectChange !== changed && !(k === "j" && moved)) bad.push(`${k}: ${changed ? "changed" : "nothing changed"}`);
+        if (k === "/") { if (document.activeElement?.id !== `ls-q-${id}`) bad.push("/ did not focus the search"); document.activeElement.blur(); }
+      }
+      ok(!bad.length, `${id}: j j k return esc / f do what today's key map does${empty ? " (empty list)" : ""}${hasChips ? "" : " (no chips, f does nothing)"}`, bad.join("; "));
+      L.setFilter({});
+    }
+
+    // Return opens the cursor row; esc closes it, then clears the search and chip, and stays on the list (E15).
+    {
+      const L = A.lists.proposals;
+      A.command("pane:proposals");
+      L.setFilter({ search: "hook", chip: "open" });
+      body().focus();
+      key("j", body()); key("Enter", body());
+      const opened = L.state().expanded, second = L.state().drawn[1];
+      const det = document.querySelector(`.pane-proposals .ls-entry.open .ls-detail`);
+      key("Escape", body()); const e1 = L.state();
+      key("Escape", body()); const e2 = L.state();
+      ok(!!opened && opened === second && !!det && e1.expanded === null && e1.search === "hook" && e2.search === "" && e2.chip === null && A.pane() === "proposals",
+        "return opens the cursor row; esc closes it, then clears the search and chip, and never leaves the list", JSON.stringify([opened, e1.search, e2.chip]));
+    }
+
+    // An opened row past the first 200, reached by a dive, is drawn first and in view.
+    for (const x of states.filter((x) => x.expanded)) {
+      const r = await A.dive({ pane: x.pane, scope: { kind: "item", value: x.expanded } });
+      const L = A.lists[x.pane];
+      ok(!!r && r.landed && r.visible && r.selected === x.expanded && L.state().drawn[0] === x.visibleFirst && !!document.querySelector(`.pane-${x.pane} .ls-entry.pinned.open`),
+        `${x.pane}: a row past the first 200 opened by a dive is pinned at the top and visible`, `${x.expanded}: ${JSON.stringify(r)}`);
+      L.setFilter({});
+    }
+
+    // Every id on each list (its rows and everything they point at) resolves to an item: none dangles.
+    const homes = { card: 0, pane: 0 };
+    const dangling = [];
+    for (const id of LISTS) {
+      A.command(`pane:${id}`);
+      const L = A.lists[id];
+      L.setFilter({});
+      const rows = idx.entries.filter((e) => spec.specs[id].kinds.includes(e.kind));
+      const ids = new Set(rows.flatMap((e) => [e.id, ...(e.related ?? [])]));
+      const bad = [...ids].filter((i) => !A.search.resolve(i));
+      for (const i of ids) { const u = A.search.resolve(i); if (u) { const h = A.search.home(u); if (h) homes.pane++; else homes.card++; } }
+      dangling.push(...bad.map((b) => `${id}:${b}`));
+      ok(!bad.length, `${id}: every id on the list opens a home or a card (${ids.size} ids)`, bad.length ? `${bad.length} resolve to nothing, e.g. ${bad.slice(0, 3).join(", ")}` : "");
+    }
+    out.push(`NOTE ids on the lists: ${homes.pane} open a pane, ${homes.card} the search's card, ${dangling.length} dangle`);
+
+    // A link in an opened row asks Swift where its item lives (openId), as an id chip does.
+    {
+      const L = A.lists.hints;
+      A.command("pane:hints");
+      L.setFilter({});
+      const hint = L.state().drawn.find((i) => idx.entries.some((e) => e.id === i && e.kind === "hint" && e.related?.length));
+      L.expand(hint);
+      const n = mark();
+      document.querySelector(".pane-hints .ls-entry.open .bl-link")?.click();
+      document.querySelector(".pane-hints .ls-entry.open .idchip-open")?.click();
+      const sent = since(n).filter((a) => a.action === "openId").map((a) => a.args.id);
+      const e = idx.entries.find((x) => x.id === hint && x.kind === "hint");
+      ok(sent.length === 2 && sent[0] === e.related[0] && sent[1] === hint, "a row's link and its id chip send openId for the item they name", JSON.stringify(sent));
+      // Open in Claude asks Swift for the hint's command.
+      const m = mark();
+      document.querySelector(".pane-hints .ls-entry.open [data-act=oic-copy]")?.click();
+      await wait(20);
+      ok(since(m).some((a) => a.action === "openInClaude" && a.args.kind === "hint" && a.args.id === hint), "the opened row's Open in Claude asks Swift for the item's command");
+      // The detail leaves out what the columns already show, and every field it lists is the item's.
+      const dts = [...document.querySelectorAll(".pane-hints .ls-entry.open .fields dt")].map((d) => d.textContent);
+      ok(!dts.some((d) => spec.specs.hints.columns.some((c) => c.key === d)), "the opened row does not repeat the columns", JSON.stringify(dts));
+    }
+
+    // A run's log: the first eight lines, the rest one click away.
+    {
+      const run = idx.entries.find((e) => (e.kind === "run" || e.kind === "cycle") && (e.fields?.log ?? "").split("\n").length > 8);
+      if (run) {
+        await A.dive({ pane: "runs", scope: { kind: "item", value: run.id } });
+        const pre = () => document.querySelector(".pane-runs .ls-entry.open .lb-text");
+        const n0 = pre()?.textContent.split("\n").length;
+        document.querySelector(".pane-runs .ls-entry.open [data-act=log-all]")?.click();
+        const n1 = pre()?.textContent.split("\n").length;
+        ok(n0 === 8 && n1 === run.fields.log.split("\n").length, "a run's log shows 8 lines, then all of them on show all", `${n0} -> ${n1}`);
+      } else out.push("NOTE no run with more than 8 log lines: show all not exercised");
+    }
+
+    // Promote and demote: three clicks send one flip; the row is busy until Swift answers, then shows the answer.
+    {
+      const L = A.lists.hints;
+      A.command("pane:hints");
+      L.setFilter({});
+      const hint = idx.entries.find((e) => e.kind === "hint" && e.fields?.state !== "live");
+      if (hint) {
+        L.expand(hint.id);
+        const n = mark();
+        const btn = document.querySelector(".pane-hints .ls-entry.open [data-act=promote]");
+        btn?.click(); btn?.click(); btn?.click();
+        const busyNow = !!document.querySelector(".pane-hints .ls-entry.open [data-st=flip-busy]");
+        const flips = since(n).filter((a) => a.action === "flip");
+        ok(flips.length === 1 && flips[0].args.id === hint.id && flips[0].args.promote === true && (busyNow || opts.dry),
+          "three promote clicks in a row send one flip with the row's id, and the row shows it is busy", `${flips.length} flips, busy ${busyNow}`);
+        // Swift's answers, as its index.flip section carries them: running, then done.
+        // Shown through the list itself, not the store, so the page still takes Swift's next real answer.
+        L.showFlip({ busy: [hint.id], note: null });
+        const b1 = !!document.querySelector(".pane-hints .ls-entry.open [data-st=flip-busy]");
+        btn?.click();
+        const again = since(n).filter((a) => a.action === "flip").length;
+        L.showFlip({ busy: [], note: { id: hint.id, text: "promoted (drive)", failed: false } });
+        const note = document.querySelector(".pane-hints .ls-entry.open [data-st=flip-note]")?.textContent;
+        const back = !!document.querySelector(".pane-hints .ls-entry.open [data-act=promote]");
+        ok(b1 && again === 1 && note === "promoted (drive)" && back, "while Swift runs it the row stays busy and a click sends nothing; then it shows Swift's answer and the buttons return",
+          JSON.stringify([b1, again, note, back]));
+        L.showFlip(A.store.get("index.flip"));
+        // A live hint offers only demote; a shadow one only promote.
+        const live = idx.entries.find((e) => e.kind === "hint" && e.fields?.state === "live");
+        const shadow = idx.entries.find((e) => (e.kind === "hint" || e.kind === "nudge") && e.fields?.state === "shadow");
+        const acts = (e) => { L.expand(e.id); return [...document.querySelectorAll(".pane-hints .ls-entry.open .ls-flip button")].map((b) => b.dataset.act); };
+        const la = live ? acts(live) : null, sa = shadow ? acts(shadow) : null;
+        ok(same(la, ["demote"]) && same(sa, ["promote"]), "a live hint offers only demote, a shadow one only promote", JSON.stringify([la, sa]));
+        // Only hints and nudges can be flipped.
+        L.setFilter({});
+        A.command("pane:proposals");
+        A.lists.proposals.expand(A.lists.proposals.state().drawn[0]);
+        ok(!document.querySelector(".pane-proposals .ls-flip"), "a proposal offers no promote or demote");
+      } else out.push("NOTE no hint that is not live: promote not exercised");
+    }
+
+    // Back: a list keeps its search, chip and open row across a jump and ⌘[ restores them.
+    {
+      const L = A.lists.proposals;
+      A.command("pane:proposals");
+      L.setFilter({ search: "hook", chip: "open" });
+      L.expand(L.state().drawn[2]);
+      const before = L.state();
+      const ev = idx.entries.find((e) => e.kind === "evidence");
+      await A.dive({ pane: "evidence", scope: { kind: "item", value: ev.id } });
+      const on = A.pane();
+      A.command("back");
+      const after = L.state();
+      ok(on === "evidence" && A.pane() === "proposals" && after.search === "hook" && after.chip === "open" && after.expanded === before.expanded,
+        "⌘[ from a dive returns to the list with its search, chip and open row", JSON.stringify([on, A.pane(), after.search, after.chip, after.expanded === before.expanded]));
+      L.setFilter({});
+    }
+
+    // Changing lists hands the index around without fetching it again.
+    const f0 = A.stats.index.fetches;
+    for (const id of LISTS) A.command(`pane:${id}`);
+    A.searchOverlay.open({ keepQuery: false }); A.searchOverlay.close();
+    ok(A.stats.index.fetches === f0, "search and every list share one copy of the index", `fetches ${f0} -> ${A.stats.index.fetches}`);
+    A.command("pane:flow");
   }
 
   /** Changes: every kept change is a row with its seen state and clock time, and each row opens where it happened. */

@@ -50,6 +50,8 @@ enum WebProbe {
             m.defaults = suite
             m.openLogEnabled = false
             m.openURL = { _ in }
+            // Promote and demote write real state: every CLI call the lane makes goes to a recorder.
+            m.runCLI = CLIRecorder.shared.run
             m.record = RecordBuilder.build(status: status, reader: reader, now: now, fetchedAt: at, lastLook: m.lastLook, verify: verify)
             m.reading = .fresh(at)
             // A first look has nothing to compare, so Changes would be empty: the changes since an
@@ -70,6 +72,22 @@ enum WebProbe {
         var lane = Lane(out: out, tag: tag)
         if args.contains("--perf-only") { lane.perfOnly(model()) } else { lane.run(model: model, status: status, perf: args.contains("--perf")) }
         return lane.finish()
+    }
+
+    /// Stands in for `i-dream` in the WebKit lane: records each call's arguments and answers
+    /// as a successful run would, after `delay`, so a promotion's busy state can be seen.
+    final class CLIRecorder: @unchecked Sendable {
+        static let shared = CLIRecorder()
+        private let lock = NSLock()
+        private var _calls: [[String]] = []
+        var delay: TimeInterval = 0
+        var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return _calls }
+        func reset() { lock.lock(); _calls = []; lock.unlock() }
+        func run(_ args: [String]) -> (ok: Bool, out: String) {
+            lock.lock(); _calls.append(args); let d = delay; lock.unlock()
+            if d > 0 { Thread.sleep(forTimeInterval: d) }
+            return (true, "✓ recorded, not run (probe)")
+        }
     }
 
     // MARK: fixture
@@ -260,6 +278,49 @@ enum WebProbe {
         }
     }
 
+    /// Swift's own rows for each list home under a few filters (none, the commonest
+    /// chip, a word from the newest row, both, and no match): how many rows, the
+    /// first 200 in order, the "N more" line, every chip value's count, and which
+    /// row an opened row past the 200 puts first. What the page's select.js must equal.
+    static func listStates(_ m: AppModel) -> [[String: Any]] {
+        guard let doc = m.index else { return [] }
+        var out: [[String: Any]] = []
+        for p in Pane.lists {
+            guard let spec = ListSpec.of(p) else { continue }
+            let saved = m.lists[p]
+            m.lists[p] = ListState()
+            let all = m.listRows(p)
+            let word = all.first.flatMap { e in e.title.split(separator: " ").map(String.init).first { $0.count > 4 } } ?? "the"
+            let col = spec.chipColumn
+            let kindRows = doc.entries.filter { spec.kinds.contains($0.kind) }
+            let counts = col.map { c in Dictionary(grouping: kindRows, by: { $0.fields?[c] ?? "?" }).mapValues(\.count) } ?? [:]
+            let top = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.first?.key
+            var states: [(String, ListState)] = [("no filter", ListState()), ("a word from the newest row", ListState(search: word.uppercased())),
+                                                 ("no match", ListState(search: "zzzz-nothing"))]
+            if let top {
+                states.append(("the commonest chip", ListState(chip: top)))
+                states.append(("the commonest chip and a word", ListState(search: word, chip: top)))
+            }
+            for (name, st) in states {
+                m.lists[p] = st
+                let rows = m.listRows(p)
+                out.append(["pane": p.rawValue, "name": name, "filter": ["search": st.search, "chip": st.chip.map { $0 as Any } ?? NSNull()],
+                            "count": rows.count, "ids": rows.prefix(ListPane.cap).map(\.id),
+                            "more": rows.count > ListPane.cap ? "\(rows.count - ListPane.cap) more; narrow the search to see them" : NSNull(),
+                            "chips": counts])
+            }
+            // An opened row past the first 200: drawn first, pinned.
+            m.lists[p] = ListState()
+            if let deep = m.listRows(p).dropFirst(ListPane.cap).first {
+                m.lists[p] = ListState(expanded: deep.id)
+                out.append(["pane": p.rawValue, "name": "an opened row past the first 200", "filter": ["search": "", "chip": NSNull()],
+                            "expanded": deep.id, "visibleFirst": m.visibleRows(p).first?.id ?? NSNull(), "count": m.listRows(p).count])
+            }
+            m.lists[p] = saved
+        }
+        return out
+    }
+
     /// How an id with several kinds resolves, and how the card names a link: Swift's `resolve` and first-by-id.
     static func resolveStates(_ m: AppModel) -> [[String: Any]] {
         guard let doc = m.index else { return [] }
@@ -324,6 +385,7 @@ enum WebProbe {
         exp["landingStates"] = landingStates(m)
         exp["searchStates"] = searchStates(m)
         exp["resolveStates"] = resolveStates(m)
+        exp["listStates"] = listStates(m)
         write("expected", json(exp))
         let reading: [String: Any] = [
             "loading": ["state": "loading"],
@@ -517,6 +579,12 @@ enum WebProbe {
                         let res = WebProbe.js(dash.web, source + "\nreturn await window.__drive(p, e, {dry: true});", ["e": sexp, "p": pane], wait: 60) as? [String]
                         for l in res ?? ["FAIL drive.js (\(pane)) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive \(pane): ").replacingOccurrences(of: "FAIL ", with: "FAIL drive \(pane): ")) }
                     }
+                    var lsexp = (exp as? [String: Any]) ?? [:]
+                    lsexp["listStates"] = WebProbe.listStates(m)
+                    let calls0 = CLIRecorder.shared.calls.count
+                    let lsres = WebProbe.js(dash.web, source + "\nreturn await window.__drive('lists', e, {dry: true});", ["e": lsexp], wait: 90) as? [String]
+                    for l in lsres ?? ["FAIL drive.js (lists) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive lists: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive lists: ")) }
+                    check(CLIRecorder.shared.calls.count == calls0, "the dry lists drive runs no CLI command", "\(CLIRecorder.shared.calls.count - calls0) calls")
                     m.open(Dive(pane: .flow))
                     _ = WebProbe.waitUntil(0.5) { false }
                 } else { check(false, "drive.js readable from the source tree", src.path) }
@@ -536,6 +604,19 @@ enum WebProbe {
                 if let f = r.findings.last { dives.append(("reader finding \(f.cluster.prefix(12))", Dive(pane: .reader, scope: .cluster(f.cluster)))) }
                 if let e = r.effects.last { dives.append(("landing slug \(e.slug)", Dive(pane: .landing, scope: .slug(e.slug)))) }
                 dives += ["worsening", "easing", "flat", "credited", "unattributed", "gate candidate"].map { ("landing group \($0)", Dive(pane: .landing, scope: .landingGroup($0))) }
+                // Every list: its newest item, and its first item past the 200 drawn (pinned at the top).
+                if let doc = m.index {
+                    for p in Pane.lists {
+                        let saved = m.lists[p]
+                        m.lists[p] = ListState()
+                        let rows = m.listRows(p)
+                        m.lists[p] = saved
+                        if let first = rows.first { dives.append(("list \(p.rawValue) newest item", Dive(pane: p, scope: .item(first.id)))) }
+                        if let deep = rows.dropFirst(ListPane.cap).first { dives.append(("list \(p.rawValue) item past 200", Dive(pane: p, scope: .item(deep.id)))) }
+                        if rows.isEmpty { dives.append(("list \(p.rawValue), empty", Dive(pane: p))) }
+                    }
+                    _ = doc
+                }
                 dives += [("dropdown Dashboard button", Dive(pane: .flow)), ("change list button", Dive(pane: .changes)), ("landing strip button", Dive(pane: .landing))]
                 var nativeShot = false
                 for (entry, d) in dives {
@@ -549,16 +630,16 @@ enum WebProbe {
                     } else {
                         let ok = dash.showingNative && m.pane == d.pane && Probe.scopeHolds(m, d)
                         check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) native, scopeHolds", ok ? "" : "native \(dash.showingNative) pane \(m.pane.rawValue)")
-                        if ok, d.pane == .proposals, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-proposals-from-web-\(tag).png"); nativeShot = true }
+                        if ok, d.pane == .settings, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-settings-from-web-\(tag).png"); nativeShot = true }
                     }
                 }
                 if !nativeShot {
-                    m.open(Dive(pane: .proposals))
+                    m.open(Dive(pane: .settings))
                     _ = WebProbe.waitUntil(0.4) { false }
-                    saveNative(dash.nativeHost, "native-proposals-from-web-\(tag).png")
+                    saveNative(dash.nativeHost, "native-settings-from-web-\(tag).png")
                 }
                 // A native sidebar click back to Flow hands the window back to the page.
-                m.open(Dive(pane: .proposals))
+                m.open(Dive(pane: .settings))
                 _ = WebProbe.waitUntil(1) { dash.showingNative }
                 let n = dash.diveReplies.count
                 m.pane = .flow
@@ -627,6 +708,9 @@ enum WebProbe {
 
             // 7d. Search on the page: the index's cost, two identical reads, cards, unknown ids, and Back.
             autoreleasepool { searchAndBack(dash, m) }
+
+            // 7e. The lists in WebKit: promote with a burst of clicks through the real bridge, into the CLI recorder.
+            autoreleasepool { listsFlip(dash, m) }
 
             // 8. The snapshot across close and reopen, by the Dock and by Open Dashboard.
             autoreleasepool {
@@ -784,6 +868,53 @@ enum WebProbe {
             check(refused?["error"] as? String == "refused", "bridge refuses an empty id")
         }
 
+        /// Promote and demote on the page, not dry: three clicks reach Swift as one `flip`, one
+        /// `i-dream promotions` call goes to the recorder (never the real CLI), the row is busy
+        /// while it runs, and then shows the answer. Also an item past the 200, pinned, for the frames.
+        mutating func listsFlip(_ dash: WebDashboard, _ m: AppModel) {
+            guard let doc = m.index else { note("no index (pass --index): promote and demote not exercised"); return }
+            guard let h = doc.entries.first(where: { $0.kind == "hint" && $0.fields?["state"] != "live" }) else { note("no hint that is not live: promote not exercised"); return }
+            let rec = CLIRecorder.shared
+            rec.reset()
+            rec.delay = 0.8
+            m.open(Dive(pane: .hints, scope: .item(h.id)))
+            _ = WebProbe.waitUntil(0.6) { false }
+            let flips0 = (WebProbe.js(dash.web, "return app.actions.filter((a) => a.action === 'flip').length") as? Int) ?? -1
+            _ = WebProbe.js(dash.web, "const b = document.querySelector('.pane-hints .ls-entry.open [data-act=promote]'); b?.click(); b?.click(); b?.click(); return !!b")
+            let busySeen = WebProbe.waitUntil(1.5) { (WebProbe.js(dash.web, "return !!document.querySelector('.pane-hints .ls-entry.open [data-st=flip-busy]')") as? Bool) == true }
+            let swiftBusy = m.flipBusy.contains(h.id)
+            snapshot(dash, "native-wait-hint-busy-\(tag).png")
+            let flips = ((WebProbe.js(dash.web, "return app.actions.filter((a) => a.action === 'flip').length") as? Int) ?? -1) - flips0
+            let done = WebProbe.waitUntil(5) { (WebProbe.js(dash.web, "return document.querySelector('.pane-hints .ls-entry.open [data-st=flip-note]')?.textContent ?? null") as? String) != nil }
+            let noteText = WebProbe.js(dash.web, "return document.querySelector('.pane-hints .ls-entry.open [data-st=flip-note]')?.textContent ?? null") as? String
+            check(flips == 1 && rec.calls == [["promotions", "--promote", h.id]] && busySeen && swiftBusy,
+                  "three promote clicks reach Swift as one flip and run one i-dream promotions, into the recorder; the row is busy meanwhile",
+                  "page flips \(flips), CLI calls \(rec.calls), busy on the page \(busySeen), in Swift \(swiftBusy)")
+            check(done && noteText == "✓ recorded, not run (probe)" && !m.flipBusy.contains(h.id), "when the run ends the row shows its answer",
+                  "note \(noteText ?? "none")")
+            snapshot(dash, "native-hints-\(tag).png")
+            // A refused flip: an id that is not a hint or nudge never reaches the CLI.
+            let n0 = rec.calls.count
+            let bad = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'flip', args: {id: 'zzzz-not-a-hint', promote: true}})") as? [String: Any]
+            let src = doc.entries.first { $0.kind == "proposal" }?.id ?? "x"
+            let bad2 = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'flip', args: {id: i, promote: 'yes'}})", ["i": src]) as? [String: Any]
+            check(bad?["error"] as? String == "refused" && bad2?["error"] as? String == "refused" && rec.calls.count == n0,
+                  "bridge refuses a flip of an id that is not a hint or nudge, or without a yes or no", "calls \(rec.calls.count - n0)")
+            rec.delay = 0
+            // An item past the first 200, opened by a dive: pinned at the top, for the frame list.
+            let saved = m.lists[.evidence]
+            m.lists[.evidence] = ListState()
+            let deep = m.listRows(.evidence).dropFirst(ListPane.cap).first
+            m.lists[.evidence] = saved
+            if let deep {
+                m.open(Dive(pane: .evidence, scope: .item(deep.id)))
+                _ = WebProbe.waitUntil(0.6) { false }
+                snapshot(dash, "native-list-pinned-\(tag).png")
+            }
+            m.open(Dive(pane: .flow))
+            _ = WebProbe.waitUntil(0.5) { false }
+        }
+
         /// Search everything on the page, through the real scheme handler and bridge: what the
         /// index costs the content process, that a second read of the same entries moves
         /// nothing, that an id with no pane opens the page's card, and that Back walks the
@@ -870,11 +1001,11 @@ enum WebProbe {
             // f. Back across the page's panes, into a native list from the page's sidebar and out.
             _ = WebProbe.js(dash.web, "app.command('pane:flow'); app.command('pane:ledger'); app.command('pane:reader'); return true")
             _ = WebProbe.waitUntil(0.5) { false }
-            _ = WebProbe.js(dash.web, "document.querySelector('.nav-item[data-pane=\"proposals\"]').click(); return true")
-            let wentNative = WebProbe.waitUntil(3) { dash.showingNative && m.pane == .proposals }
+            _ = WebProbe.js(dash.web, "document.querySelector('.nav-item[data-pane=\"settings\"]').click(); return true")
+            let wentNative = WebProbe.waitUntil(3) { dash.showingNative && m.pane == .settings }
             _ = m.commandKey("[")
             let backIn = WebProbe.waitUntil(3) { !dash.showingNative && dash.lastPane == "reader" }
-            check(wentNative && backIn, "⌘[ on a native list opened from the page returns to the page's Reader",
+            check(wentNative && backIn, "⌘[ on native Settings opened from the page returns to the page's Reader",
                   "native \(wentNative), back on the page \(backIn), last pane \(dash.lastPane)")
             dash.command("back")
             _ = WebProbe.waitUntil(0.5) { false }
@@ -885,15 +1016,15 @@ enum WebProbe {
             check(p1 == "ledger" && p2 == "flow" && !dash.showingNative, "⌘[ steps back across the page's panes: Reader, Ledger, Flow", "\(p1 ?? "nil"), \(p2 ?? "nil")")
             // g. From a native list into the page by an id, Back out to the list, and Back again to the page.
             if let f = r.findings.first {
-                m.open(Dive(pane: .proposals))
+                m.open(Dive(pane: .settings))
                 _ = WebProbe.waitUntil(2) { dash.showingNative }
                 _ = m.openId(f.cluster)
                 let inPage = WebProbe.waitUntil(3) { !dash.showingNative && dash.lastPane == "reader" }
                 dash.command("back")
-                let out = WebProbe.waitUntil(3) { dash.showingNative && m.pane == .proposals }
+                let out = WebProbe.waitUntil(3) { dash.showingNative && m.pane == .settings }
                 _ = m.commandKey("[")
                 let again = WebProbe.waitUntil(3) { !dash.showingNative }
-                check(inPage && out && again, "an id on a native list opens the page's Reader; ⌘[ returns to the list, and ⌘[ again to the page",
+                check(inPage && out && again, "an id opened from native Settings opens the page's Reader; ⌘[ returns to Settings, and ⌘[ again to the page",
                       "in page \(inPage), back on the list \(out), back on the page \(again) (\(dash.lastPane))")
             }
             // h. Changes on the page, for the frame list.
