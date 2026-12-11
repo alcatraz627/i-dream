@@ -152,6 +152,8 @@ function regions(ctx, v) {
     const text = (NAMES[cat] ?? cat).toUpperCase();
     const width = ctx.measureText(text).width + 22;
     const p = clampLabel(label[0], label[1] - pad - 6, width, W, H - 36);
+    // Down in the corner a name stays left of the zoom buttons.
+    if (p.y > H - 100 && p.x + width / 2 > W - 46) p.x = W - 46 - width / 2;
     while (!v.placer.take([p.x - width / 2, p.y - 14, width, 17])) {
       p.y += 18;
       if (p.y > H - 48) { p.y = H - 48; break; }
