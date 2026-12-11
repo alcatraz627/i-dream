@@ -79,6 +79,25 @@ for f in ${WEB_FILES[@]+"${WEB_FILES[@]}"}; do
   mkdir -p "$STAGE/Contents/Resources/$(dirname "$f")"
   cp -f "$HERE/$f" "$STAGE/Contents/Resources/$f"
 done
+# The routes the page may load: every shipped web file and its content type.
+# The scheme handler serves these and the data sections, and nothing else.
+if (( ${#WEB_FILES[@]} )); then
+  {
+    printf '{"routes":{'
+    sep=""
+    for f in "${WEB_FILES[@]}"; do
+      case "${f##*.}" in
+        html) t="text/html; charset=utf-8" ;; js) t="text/javascript; charset=utf-8" ;;
+        css) t="text/css; charset=utf-8" ;; json) t="application/json" ;; woff2) t="font/woff2" ;;
+        png) t="image/png" ;; svg) t="image/svg+xml" ;; txt) t="text/plain; charset=utf-8" ;;
+        *) t="application/octet-stream" ;;
+      esac
+      printf '%s"%s":"%s"' "$sep" "${f#web/}" "$t"
+      sep=","
+    done
+    printf '}}\n'
+  } > "$STAGE/Contents/Resources/web/manifest.json"
+fi
 cat > "$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

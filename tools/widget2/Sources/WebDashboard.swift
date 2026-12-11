@@ -1,15 +1,19 @@
 import AppKit
+import Combine
+import SwiftUI
 import WebKit
 
-/// The dashboard window whose content is an HTML page shipped inside the app.
+/// The dashboard window. It shows the HTML dashboard for the panes the page
+/// draws, and today's native view for every other pane, one at a time.
 ///
-/// One window and at most one web view. The page is served from the bundle's
-/// `web/` folder through the `idream://app/` scheme, under a fixed content
-/// security policy, and talks to Swift through a reply-capable message bridge
-/// that only the main frame may use. A native cover sits over the page until it
-/// says `ready`, and turns into "did not load, Retry" on a failed load or a
-/// crashed page. Closing the window releases the web view, its content process
-/// and every pending scheme task. Design: the i-dream round SPEC.md §2.1.
+/// The page is served from the bundle's `web/` folder through the
+/// `idream://app/` scheme, under a fixed content security policy, and talks
+/// to Swift through a reply-capable message bridge that only the main frame
+/// may use, through an allow-list of actions. A native cover sits over the
+/// page until it says `ready`, and turns into "did not load, Retry" on a
+/// failed load or a crashed page. Closing the window releases the web view,
+/// its content process, the native view and every pending scheme task; the
+/// owner's place on the page survives in memory. Design: SPEC.md §2.1-2.4.
 @MainActor
 final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate,
     WKScriptMessageHandlerWithReply, WKURLSchemeHandler {
@@ -20,17 +24,41 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
 
     /// The folder whose files are served at `idream://app/`.
     let root: URL
+    let model: AppModel?
     /// An offscreen window is never shown on a screen and never activates the app.
     let offscreen: Bool
     let size: NSSize
 
     private(set) var window: NSWindow?
     private(set) var web: WKWebView?
-    private var host: NSView?
+    private var container: NSView?
+    private var webBox: NSView?
     private var cover: Cover?
+    private var nativeView: NSView?
+    private(set) var doc: WindowDoc?
+    private(set) var showingNative = false
+    private(set) var ready = false
+    private var manifestSent = false
+    /// Files the bundle ships, by path under `web/`, with their content type.
+    private var routes: [String: String] = [:]
+    /// The owner's place on the page, as the page last posted it. In memory only.
+    private(set) var snapshot: Any?
+    private var pending: [Dive] = []
+    private var paneSub: AnyCancellable?
+    private var routing = false
+    /// The pane the page last said it shows.
+    private(set) var lastPane = "flow"
 
-    /// Data sections the page may fetch at `data/<name>.json?seq=N`.
-    var sections: [String: (bytes: Data, seq: Int)] = [:]
+    /// Called on every open, and after the window has closed.
+    var onShow: (() -> Void)?
+    var onClose: (() -> Void)?
+
+    // Side effects. The probe swaps each for a recorder.
+    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var copyText: (String) -> Void = { s in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
+    }
 
     // Probe hooks. Each is off by default and changes nothing in a normal run.
     /// Answer the next data request with a 500.
@@ -41,6 +69,10 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     var cspOverride: [String: String] = [:]
     /// Sub-frame loads to let through navigation (the frame-host fixture).
     var allowSubframes: Set<String> = []
+    /// Serves `/test/*` from this folder of the source tree. Never set in the app.
+    var testRoot: URL?
+    /// Sections served beside the record's, for probe fixtures.
+    var extraSections: [String: (bytes: Data, seq: Int)] = [:]
 
     /// What happened, for the probe.
     private(set) var events: [String] = []
@@ -48,33 +80,64 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     private(set) var liveTasks: [ObjectIdentifier: WKURLSchemeTask] = [:]
     private(set) var stoppedByWebKit = 0
     private(set) var stoppedByClose = 0
-    /// Every stop WebKit sent, including for tasks a close had already stopped.
     private(set) var stopCalls = 0
-    /// Answers that were ready after their task had stopped, and so were not sent.
     private(set) var skippedAfterStop = 0
+    private(set) var diveReplies: [[String: Any]] = []
+    private(set) var openMs: Int?
+    private(set) var pageTimes: [String: Double] = [:]
+    private var showAt: Date?
     weak var weakWeb: WKWebView?
     weak var weakHost: NSView?
+    weak var weakNative: NSView?
 
-    init(root: URL, offscreen: Bool = false, size: NSSize = NSSize(width: 1240, height: 820)) {
+    init(model: AppModel?, root: URL, offscreen: Bool = false, size: NSSize = NSSize(width: 1240, height: 820)) {
+        self.model = model
         self.root = root.standardizedFileURL
         self.offscreen = offscreen
         self.size = size
         super.init()
+        loadRoutes()
+    }
+
+    private func loadRoutes() {
+        guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let r = o["routes"] as? [String: String] else { return }
+        routes = r
     }
 
     var coverShowsRetry: Bool { cover.map { !$0.isHidden && !$0.retry.isHidden } ?? false }
     var coverHidden: Bool { cover?.isHidden ?? true }
     var coverText: String { cover?.label.stringValue ?? "" }
     var retryButton: NSButton? { cover?.retry }
+    var nativeHost: NSView? { nativeView }
 
     // MARK: Window
 
+    /// Opens the window where the owner left it: no dive (the Dock's reopen).
     func show() {
         if window == nil { makeWindow() }
         if web == nil { makeWeb() }
+        onShow?()
         if offscreen { return }
         DockPresence.windowOpened()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Opens the window on a pane the page draws, with the dive's scope applied.
+    func open(_ d: Dive) {
+        routing = true
+        model?.pane = d.pane
+        routing = false
+        showWebContent()
+        if web != nil, ready { send(d) } else { pending.append(d) }
+        show()
+    }
+
+    /// Opens the window on today's native view, which the model has already pointed.
+    func openNative() {
+        show()
+        showNativeContent()
     }
 
     private func makeWindow() {
@@ -86,11 +149,17 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
             w.ignoresMouseEvents = true
         } else {
-            w = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            w = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
             w.title = "i-dream"
-            w.center()
+            w.titlebarAppearsTransparent = true
+            // The native panes keep their translucent backdrop until they are ported.
+            w.isOpaque = false
+            w.backgroundColor = .clear
             DockPresence.decorate(w)
+            w.contentMinSize = NSSize(width: 1000, height: 600)
+            w.center()
+            w.setFrameAutosaveName("i-dream-dashboard")
         }
         w.isReleasedWhenClosed = false
         w.delegate = self
@@ -104,9 +173,11 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "idream")
         config.preferences.isElementFullscreenEnabled = false
 
-        let rect = NSRect(origin: .zero, size: size)
+        let rect = window?.contentView?.bounds ?? NSRect(origin: .zero, size: size)
         let box = NSView(frame: rect)
         box.autoresizingMask = [.width, .height]
+        let page = NSView(frame: rect)
+        page.autoresizingMask = [.width, .height]
         let wv = WKWebView(frame: rect, configuration: config)
         wv.autoresizingMask = [.width, .height]
         wv.allowsMagnification = false
@@ -116,32 +187,123 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         c.retry.target = self
         c.retry.action = #selector(retryLoad)
         c.loading()
-        box.addSubview(wv)
-        box.addSubview(c)
+        page.addSubview(wv)
+        page.addSubview(c)
+        box.addSubview(page)
         window?.contentView = box
 
         web = wv
-        host = box
+        container = box
+        webBox = page
         cover = c
         weakWeb = wv
         weakHost = box
+        ready = false
+        manifestSent = false
+        showingNative = false
+        showAt = Date()
+        if let model {
+            let d = WindowDoc(model: model)
+            d.onChange = { [weak self] changed in self?.push(changed) }
+            d.start()
+            doc = d
+            paneSub = model.$pane.dropFirst().sink { [weak self] p in
+                MainActor.assumeIsolated {
+                    // A native sidebar click on a pane the page draws hands the window back to the page.
+                    guard let self, !self.routing, self.showingNative, WebPanes.ported.contains(p) else { return }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self.open(Dive(pane: p)) } }
+                }
+            }
+        }
         note("open")
         wv.load(URLRequest(url: URL(string: "\(Self.scheme)://app/index.html")!))
+    }
+
+    private func showNativeContent() {
+        guard let container, let model else { return }
+        if nativeView == nil {
+            let h = NSHostingView(rootView: DashboardView(model: model))
+            h.sizingOptions = [.minSize]
+            h.frame = container.bounds
+            h.autoresizingMask = [.width, .height]
+            container.addSubview(h)
+            nativeView = h
+            weakNative = h
+        }
+        webBox?.isHidden = true
+        showingNative = true
+        note("content: native \(model.pane.rawValue)")
+        window?.makeFirstResponder(nativeView)
+    }
+
+    private func showWebContent() {
+        guard showingNative || nativeView != nil else { return }
+        nativeView?.removeFromSuperview()
+        nativeView = nil
+        webBox?.isHidden = false
+        showingNative = false
+        note("content: web")
+        if let web, ready { window?.makeFirstResponder(web) }
     }
 
     @objc func retryLoad() {
         note("retry")
         cover?.loading()
+        ready = false
+        manifestSent = false
+        showAt = Date()
         web?.load(URLRequest(url: URL(string: "\(Self.scheme)://app/index.html")!))
     }
 
-    func windowWillClose(_ n: Notification) { teardown() }
+    /// Closes after the page has handed over its final snapshot, or after 150 ms.
+    func requestClose() {
+        note("close requested")
+        guard let web, ready else { closeWindow(); return }
+        var done = false
+        let finish = { [weak self] in
+            guard !done else { return }
+            done = true
+            self?.note("closing")
+            self?.closeWindow()
+        }
+        web.callAsyncJavaScript("return app.snapshot()", arguments: [:], in: nil, in: .page) { [weak self] r in
+            if case .success(let v) = r, !(v is NSNull) { self?.snapshot = v }
+            finish()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { finish() }
+    }
 
-    /// Releases the page and everything it holds; the window itself is kept for the next open.
+    /// A shown window closes the AppKit way. The probe's offscreen window is never
+    /// ordered in, and AppKit announces the close of such a window only once, so it
+    /// runs the same close handler directly.
+    func closeWindow() {
+        guard let w = window else { return }
+        if offscreen {
+            windowWillClose(Notification(name: NSWindow.willCloseNotification, object: w))
+        } else {
+            w.close()
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard web != nil, ready else { return true }
+        requestClose()
+        return false
+    }
+
+    func windowWillClose(_ n: Notification) {
+        teardown()
+        model?.markLooked()
+        onClose?()
+        if !offscreen { DockPresence.windowClosed() }
+    }
+
+    /// Releases the page, the native view and everything they hold; the window
+    /// itself is kept for the next open.
     private func teardown() {
         stoppedByClose += liveTasks.count
-        // WebKit sends no stop for a pending task when the web view goes away (seen in the spike),
-        // so a close stops them here, and a late answer is never sent.
+        // WebKit sends no stop for a pending task when the web view goes away (seen in
+        // the spike), so a close stops them here, and a late answer is never sent.
         liveTasks.removeAll()
         if let wv = web {
             wv.stopLoading()
@@ -150,19 +312,61 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             wv.uiDelegate = nil
             wv.removeFromSuperview()
         }
+        nativeView?.removeFromSuperview()
         window?.contentView = nil
+        doc?.stop()
+        doc = nil
+        paneSub = nil
         web = nil
-        host = nil
+        container = nil
+        webBox = nil
         cover = nil
+        nativeView = nil
+        ready = false
+        manifestSent = false
+        showingNative = false
+        pending = []
         note("closed")
-        if !offscreen { DockPresence.windowClosed() }
     }
 
-    private func note(_ s: String) { events.append(s) }
+    private func note(_ s: String) {
+        events.append(s)
+        if events.count > 400 { events.removeFirst(100) }
+    }
 
     private func showFailed(_ why: String) {
         note("failed: \(why)")
+        ready = false
         cover?.failed()
+    }
+
+    // MARK: Page calls
+
+    /// A menu command, by name, for the page: `pane:flow`, `back`, `search`, `zoomIn`.
+    func command(_ name: String) {
+        web?.callAsyncJavaScript("app.command(n)", arguments: ["n": name], in: nil, in: .page) { _ in }
+    }
+
+    private func send(_ d: Dive) {
+        web?.callAsyncJavaScript("return await app.dive(d)", arguments: ["d": WindowDoc.diveDict(d)], in: nil, in: .page) { [weak self] r in
+            if case .success(let v) = r, let o = v as? [String: Any] {
+                self?.diveReplies.append(o)
+            } else {
+                self?.diveReplies.append(["error": "\(r)"])
+            }
+        }
+    }
+
+    private func push(_ changed: [String: Int]) {
+        guard manifestSent, let web else { return }
+        web.callAsyncJavaScript("app.changed(v)", arguments: ["v": changed], in: nil, in: .page) { _ in }
+    }
+
+    /// Rebuilds the sections now and tells the page, for changes the model does not publish.
+    func refreshDoc() {
+        guard let doc else { return }
+        let changed = doc.rebuild()
+        if !changed.isEmpty { push(changed) }
     }
 
     // MARK: Navigation
@@ -206,22 +410,112 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         }
         let body = message.body as? [String: Any] ?? [:]
         let action = body["action"] as? String ?? ""
+        let args = body["args"]
+        let a = args as? [String: Any] ?? [:]
+        let ok: [String: Any] = ["ok": true]
+
         switch action {
         case "manifest":
-            replyHandler(["versions": sections.mapValues { $0.seq }, "snapshot": NSNull(), "dive": NSNull()], nil)
+            manifestSent = true
+            let dive: Any = pending.isEmpty ? NSNull() : WindowDoc.diveDict(pending.removeFirst())
+            // Any later dive waits for the page to be ready, then goes in order.
+            replyHandler(["versions": doc?.versions.merging(extraSections.mapValues(\.seq)) { x, _ in x } ?? extraSections.mapValues(\.seq),
+                          "snapshot": snapshot ?? NSNull(), "dive": dive], nil)
         case "ready":
             readyCount += 1
-            note("ready")
+            ready = true
+            if let at = showAt { openMs = Int(Date().timeIntervalSince(at) * 1000) }
+            pageTimes = ["t0": a["t0"] as? Double ?? -1, "firstData": a["firstData"] as? Double ?? -1]
+            note("ready in \(openMs ?? -1) ms")
             cover?.isHidden = true
-            if let wv = web { window?.makeFirstResponder(wv) }
-            replyHandler(["ok": true], nil)
+            if let wv = web, !showingNative { window?.makeFirstResponder(wv) }
+            replyHandler(ok, nil)
+            let queued = pending
+            pending = []
+            queued.forEach(send)
         case "loadFailed":
-            let status = (body["args"] as? [String: Any])?["status"] as? Int ?? 0
-            showFailed("data \(status)")
-            replyHandler(["ok": true], nil)
+            showFailed("data \(a["status"] as? Int ?? 0)")
+            replyHandler(ok, nil)
+        case "nav.pane":
+            guard let p = a["pane"] as? String, Pane(rawValue: p) != nil else { return refuse("nav.pane \(a)", replyHandler) }
+            lastPane = p
+            replyHandler(ok, nil)
+        case "nav.state":
+            guard let s = args, JSONSerialization.isValidJSONObject(s),
+                  let bytes = try? JSONSerialization.data(withJSONObject: s), bytes.count <= 64 * 1024 else {
+                return refuse("nav.state too large or not JSON", replyHandler)
+            }
+            snapshot = s
+            replyHandler(ok, nil)
+        case "nav.native":
+            guard let d = WindowDoc.dive(from: args), !WebPanes.ported.contains(d.pane), let model else {
+                return refuse("nav.native \(a)", replyHandler)
+            }
+            note("native dive \(d.pane.rawValue)")
+            model.open(d)
+            replyHandler(ok, nil)
+        case "nav.backOut":
+            guard let model else { return refuse("nav.backOut", replyHandler) }
+            model.goBack()
+            if !WebPanes.ported.contains(model.pane) { showNativeContent() }
+            replyHandler(ok, nil)
+        case "nav.search":
+            guard let model else { return refuse("nav.search", replyHandler) }
+            model.openSearch()
+            showNativeContent()
+            replyHandler(ok, nil)
+        case "openURL":
+            guard let s = a["url"] as? String, let u = URL(string: s), ["http", "https"].contains(u.scheme ?? ""),
+                  knownURLs().contains(u.absoluteString) else { return refuse("openURL \(a)", replyHandler) }
+            openURL(u)
+            replyHandler(ok, nil)
+        case "copy":
+            guard let s = a["text"] as? String, s.utf8.count <= 64 * 1024 else { return refuse("copy", replyHandler) }
+            copyText(s)
+            replyHandler(ok, nil)
+        case "refresh":
+            model?.refresh()
+            replyHandler(ok, nil)
+        case "verifyRetry":
+            model?.refreshVerifyIfDue(force: true)
+            replyHandler(ok, nil)
+        case "indexReload":
+            model?.loadIndex(force: true)
+            replyHandler(ok, nil)
+        case "setFlowRange":
+            guard let r = model?.record else { return refuse("setFlowRange: no record", replyHandler) }
+            if args == nil || args is NSNull {
+                return replyHandler(["stages": WindowDoc.stages(r, range: nil), "rangeText": NSNull()], nil)
+            }
+            let win = WindowDoc.flowWindow(r)
+            guard let from = a["from"] as? Double, let to = a["to"] as? Double, from <= to else {
+                return refuse("setFlowRange \(a)", replyHandler)
+            }
+            let rg = Date(timeIntervalSince1970: from / 1000)...Date(timeIntervalSince1970: to / 1000)
+            guard win.contains(rg.lowerBound), win.contains(rg.upperBound) else { return refuse("setFlowRange outside the window", replyHandler) }
+            replyHandler(["stages": WindowDoc.stages(r, range: rg), "rangeText": WindowDoc.rangeText(rg)], nil)
+        case "ui.set":
+            guard let model, let key = a["key"] as? String, let value = a["value"] as? String,
+                  let allowed = Self.uiValues[key], allowed.contains(value) else { return refuse("ui.set \(a)", replyHandler) }
+            model.defaults.set(value, forKey: key)
+            if key == "ui.appearance" { applyAppearance(value) }
+            if key == "ui.scale" { model.scaleToken += 1 }
+            refreshDoc()
+            replyHandler(ok, nil)
         default:
             refuse("unknown action \(action)", replyHandler)
         }
+    }
+
+    static let uiValues: [String: Set<String>] = ["ui.scale": ["S", "M", "L"], "ui.appearance": ["system", "dark", "light"]]
+
+    /// Every outside page the record names: the only links the page may open.
+    private func knownURLs() -> Set<String> {
+        guard let r = model?.record else { return [] }
+        var s = Set(r.runs.compactMap(\.page_url))
+        s.formUnion(r.awaitingPages.compactMap { $0.url?.absoluteString })
+        s.formUnion(r.findings.compactMap { $0.pageURL?.absoluteString })
+        return s
     }
 
     private func refuse(_ why: String, _ reply: @MainActor (Any?, String?) -> Void) {
@@ -238,11 +532,19 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         }
         let path = url.path
         if path.hasPrefix("/data/") { return serveData(task, url) }
-
         let rel = String(path.dropFirst())
-        let file = root.appendingPathComponent(rel).standardizedFileURL
-        guard !rel.isEmpty, file.path.hasPrefix(root.path + "/"),
-              let bytes = try? Data(contentsOf: file) else {
+        if rel.hasPrefix("test/"), let testRoot {
+            return serveFile(task, root: testRoot, rel: String(rel.dropFirst(5)), path: path)
+        }
+        // Only the files the build listed, so nothing else in Resources is reachable.
+        guard routes.isEmpty || routes[rel] != nil else { return respond(task, 404, "text/plain", Data("not found".utf8)) }
+        serveFile(task, root: root, rel: rel, path: path)
+    }
+
+    private func serveFile(_ task: WKURLSchemeTask, root: URL, rel: String, path: String) {
+        let base = root.standardizedFileURL
+        let file = base.appendingPathComponent(rel).standardizedFileURL
+        guard !rel.isEmpty, file.path.hasPrefix(base.path + "/"), let bytes = try? Data(contentsOf: file) else {
             return respond(task, 404, "text/plain", Data("not found".utf8))
         }
         var headers: [String: String] = [:]
@@ -263,7 +565,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             failNextData = false
             return respond(task, 500, "text/plain", Data("forced failure".utf8))
         }
-        guard let s = sections[name], seq == s.seq else {
+        let s: (bytes: Data, seq: Int)? = extraSections[name] ?? doc?.sections[name].map { ($0.bytes, $0.seq) }
+        guard let s, seq == s.seq else {
             return respond(task, 404, "text/plain", Data("stale or unknown section".utf8))
         }
         if let delay = slowData[name] {
@@ -275,8 +578,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         respond(task, 200, "application/json", s.bytes)
     }
 
-    /// Sends one complete answer, unless WebKit or a close has stopped the task:
-    /// a callback after stop raises inside WebKit.
+    /// Sends one complete answer, unless WebKit or a close has stopped the task.
     private func respond(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ body: Data,
                          _ extra: [String: String] = [:]) {
         guard liveTasks.removeValue(forKey: ObjectIdentifier(task)) != nil, let url = task.request.url else {
@@ -302,6 +604,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         case "woff2": return "font/woff2"
         case "png": return "image/png"
         case "svg": return "image/svg+xml"
+        case "txt": return "text/plain; charset=utf-8"
         default: return "application/octet-stream"
         }
     }
@@ -335,7 +638,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
 
         func loading() {
             isHidden = false
-            label.stringValue = "Loading the dashboard"
+            label.stringValue = "Loading"
             retry.isHidden = true
         }
 

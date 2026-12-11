@@ -363,10 +363,18 @@ final class AppModel: ObservableObject {
 
     // MARK: navigation
 
+    /// Set by the window while the HTML dashboard is attached: a dive to a pane
+    /// it draws goes to the page, which applies the scope itself.
+    var webOpen: ((Dive) -> Void)?
+
     func open(_ d: Dive) {
         if !restoring, pane != d.pane || d.scope != .none {
             history.append((pane, ListSpec.of(pane) != nil ? (lists[pane] ?? ListState()) : nil))
             if history.count > 50 { history.removeFirst() }
+        }
+        if let webOpen, WebPanes.ported.contains(d.pane) {
+            webOpen(d)
+            return
         }
         pane = d.pane
         switch d.scope {
