@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 /// The words each pane uses, each with one plain line saying what it means.
 /// Shown under the pane header's `?`. Definitions follow the code that
@@ -128,15 +128,5 @@ enum Glossary {
             ("module", "One part of i-dream that can be switched on or off."),
         ]
         }
-    }
-}
-
-private struct TermsOpenKey: EnvironmentKey { static let defaultValue = false }
-
-extension EnvironmentValues {
-    /// Opens every pane's term list; the probe sets it to render them.
-    var termsOpen: Bool {
-        get { self[TermsOpenKey.self] }
-        set { self[TermsOpenKey.self] = newValue }
     }
 }

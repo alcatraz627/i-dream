@@ -638,3 +638,33 @@ struct Connector: View {
         .frame(width: 18)
     }
 }
+
+/// One change, as a row: what kind, what happened, why, and a click that
+/// opens where it happened.
+struct ChangeRow: View {
+    var change: Change
+    var now: Date
+    var unseen: Bool
+    /// Set in the popover, where tooltips never show; the hints go to its footer.
+    var help: HoverHelp? = nil
+    var open: (Dive) -> Void
+
+    var body: some View {
+        Button { open(change.dive) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Dot(color: unseen ? P.amber : P.fg3, size: 6)
+                    .hint(unseen ? "Not seen yet" : "Seen", help, rest: "Open where it happened")
+                Text(change.kindWord.uppercased()).font(F.label).tracking(0.6).foregroundStyle(P.fg3).frame(width: 74, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(change.text).font(F.meta).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
+                    Text("because " + change.cause).font(F.meta).foregroundStyle(P.fg2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 6)
+                AgeText(age: now.timeIntervalSince(change.seen), now: now, help: help, rest: "Open where it happened")
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hint("Open where it happened", help)
+    }
+}

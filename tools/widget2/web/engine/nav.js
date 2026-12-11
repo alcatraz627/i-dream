@@ -1,6 +1,6 @@
-// Where the page is: the pane it shows and the Back stack. A pane the page
-// draws opens here; any other goes to the native view, scoped. A dive from
-// Swift replies with where it landed and whether its target is in view.
+// Where the page is: the pane it shows and the Back stack. Every pane of the
+// window is drawn here. A dive from Swift replies with where it landed and
+// whether its target is in view.
 
 import * as bridge from "./bridge.js";
 import * as store from "./store.js";
@@ -26,9 +26,9 @@ function show(id) {
   onChange(id);
 }
 
-/** Opens a pane by id: here if the page draws it, else the native view. */
+/** Opens a pane by id; an id the page has no pane for does nothing. */
 export function go(id) {
-  if (!ported(id)) { bridge.post("nav.native", { pane: id, scope: { kind: "none" } }); return; }
+  if (!ported(id)) return;
   if (current && current !== id) back.push({ pane: current, state: panes[current].capture() });
   show(id);
 }
@@ -61,14 +61,10 @@ export let lastDive = null;
 /** Applies a dive and says where it landed: {pane, scope, landed, visible, selected}. */
 export async function dive(d) {
   if (!ported(d.pane)) {
-    await bridge.post("nav.native", d);
-    lastDive = { pane: d.pane, scope: d.scope?.kind ?? "none", landed: false, native: true };
+    lastDive = { pane: d.pane, scope: d.scope?.kind ?? "none", landed: false, visible: false, selected: null };
     return lastDive;
   }
-  if (d.fromNative) {
-    // The owner was on a native pane: Back steps out to it, through Swift's history.
-    back.push({ native: true });
-  } else if (current && (current !== d.pane || (d.scope && d.scope.kind !== "none"))) {
+  if (current && (current !== d.pane || (d.scope && d.scope.kind !== "none"))) {
     back.push({ pane: current, state: panes[current].capture() });
   }
   show(d.pane);
@@ -81,7 +77,7 @@ export async function dive(d) {
   return lastDive;
 }
 
-/** ⌘[: the page's own Back first, then Swift's. A step that came from a native pane goes back out to it. */
+/** ⌘[: the page's own Back first, then Swift's. */
 export function goBack() {
   const prev = back.pop();
   if (!prev || prev.native) { bridge.post("nav.backOut"); return; }

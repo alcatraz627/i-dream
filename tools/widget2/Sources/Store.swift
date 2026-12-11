@@ -36,9 +36,6 @@ final class AppModel: ObservableObject {
     var history: [(pane: Pane, list: ListState?)] = []
     var restoring = false
     @Published var flow = FlowFilter()
-    @Published var searchFocusToken = 0
-    @Published var scaleToken = 0
-    @Published var keyLog: [String] = []
     /// Jobs started from the widget, until the scheduler's history shows the run.
     @Published var jobStarted: [String: Date] = [:]
     /// Job rows opened to show their command, by-hand command and log.
@@ -490,99 +487,6 @@ final class AppModel: ObservableObject {
         }
         .sorted { abs($0.delta) != abs($1.delta) ? abs($0.delta) > abs($1.delta) : $0.total > $1.total }
     }
-
-    /// The ⌘ shortcuts, which work anywhere in the dashboard: ⌘F and ⌘K search
-    /// everything, ⌘G steps to the next result, ⌘[ goes back, ⌘1 to ⌘5 open
-    /// the five work panes.
-    func commandKey(_ c: String) -> Bool {
-        if c == "k" { toggleSearch(); return true }
-        if c == "f" { openSearch(); return true }
-        if c == "g" { stepResult(1); return true }
-        if c == "[" { goBack(); return true }
-        if let n = Int(c), let p = Pane.work[safe: n - 1] {
-            globalSearch.open = false
-            open(Dive(pane: p))
-            return true
-        }
-        return false
-    }
-
-    // MARK: the one key map, on every Work pane
-
-    /// j and k move, return opens, esc backs out, slash focuses search, f
-    /// toggles the pane's first filter. Returns false for a key it does not
-    /// own so typing in a search field still works.
-    func handleKey(_ key: String) -> Bool {
-        guard [.ledger, .patterns, .reader, .landing, .flow].contains(pane) || ListSpec.of(pane) != nil else { return false }
-        keyLog.append("\(pane.rawValue):\(key)")
-        let n: Int = {
-            switch pane {
-            case .ledger: ledgerRows().count
-            case .patterns: patternRows().count
-            case .reader: readerCards().count
-            case .landing: landingEffects().count
-            case .flow: record?.cycles.count ?? 0
-            case .settings, .changes: 0
-            case .proposals, .hints, .intentions, .insights, .sessions, .evidence, .gates, .runs: listRows(pane).prefix(ListPane.cap).count
-            }
-        }()
-        func move(_ d: Int) {
-            switch pane {
-            case .ledger: ledger.selected = clamp(ledger.selected + d, n)
-            case .patterns: patterns.selected = clamp(patterns.selected + d, n)
-            case .reader: reader.selected = clamp(reader.selected + d, n)
-            case .landing: landing.selected = clamp(landing.selected + d, n)
-            case .flow: flow.selected = clamp(flow.selected + d, n); flow.cycle = record?.cycles[safe: flow.selected]?.id
-            case .settings, .changes: break
-            case .proposals, .hints, .intentions, .insights, .sessions, .evidence, .gates, .runs:
-                lists[pane, default: ListState()].selected = clamp((lists[pane]?.selected ?? 0) + d, n)
-            }
-        }
-        switch key {
-        case "j": move(1)
-        case "k": move(-1)
-        case "\r":
-            switch pane {
-            case .ledger: let id = ledgerRows()[safe: ledger.selected]?.id; ledger.expanded = ledger.expanded == id ? nil : id
-            case .patterns: patterns.focus = patternRows()[safe: patterns.selected]?.id
-            case .reader: let id = readerCards()[safe: reader.selected]?.cluster; reader.expanded = reader.expanded == id ? nil : id
-            case .landing: landing.focus = landingEffects()[safe: landing.selected]?.slug
-            case .flow: if let c = record?.cycles[safe: flow.selected] { flow.cycle = c.id; if let d = c.dive { open(d) } }
-            case .settings, .changes: break
-            case .proposals, .hints, .intentions, .insights, .sessions, .evidence, .gates, .runs:
-                let id = listRows(pane)[safe: lists[pane]?.selected ?? 0]?.id
-                lists[pane, default: ListState()].expanded = lists[pane]?.expanded == id ? nil : id
-            }
-        case "esc":
-            switch pane {
-            case .ledger: if ledger.expanded != nil { ledger.expanded = nil } else { ledger = LedgerFilter() }
-            case .patterns: if patterns.focus != nil { patterns.focus = nil } else { patterns = PatternFilter() }
-            case .reader: if reader.expanded != nil { reader.expanded = nil } else { reader = ReaderFilter() }
-            case .landing: if landing.focus != nil { landing.focus = nil } else { landing = LandingFilter() }
-            case .flow: flow = FlowFilter()
-            case .settings, .changes: break
-            case .proposals, .hints, .intentions, .insights, .sessions, .evidence, .gates, .runs:
-                if lists[pane]?.expanded != nil { lists[pane]?.expanded = nil } else { lists[pane] = ListState() }
-            }
-        case "/": if pane == .flow { return false }; searchFocusToken += 1
-        case "f":
-            switch pane {
-            case .ledger: toggle(&ledger.states, .stale)
-            case .patterns: if let c = record?.patternsByCategory.keys.sorted().first { toggle(&patterns.cats, c) }
-            case .reader: toggle(&reader.kinds, "structural-need")
-            case .landing: toggle(&landing.groups, "worsening")
-            case .flow, .settings, .changes: return false
-            case .proposals, .hints, .intentions, .insights, .sessions, .evidence, .gates, .runs:
-                guard let col = ListSpec.of(pane)?.chipColumn,
-                      let first = listRows(pane).first?.fields?[col] else { return false }
-                lists[pane, default: ListState()].chip = lists[pane]?.chip == nil ? first : nil
-            }
-        default: return false
-        }
-        return true
-    }
 }
 
-func clamp(_ v: Int, _ n: Int) -> Int { max(0, min(v, max(0, n - 1))) }
-func toggle<T: Hashable>(_ s: inout Set<T>, _ v: T) { if s.contains(v) { s.remove(v) } else { s.insert(v) } }
 extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }

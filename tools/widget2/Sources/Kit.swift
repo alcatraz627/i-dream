@@ -43,14 +43,6 @@ enum P {
         case .none: fg3
         }
     }
-    static func health(_ h: Health) -> Color {
-        switch h {
-        case .fresh: green
-        case .stale: amber
-        case .dead: red
-        case .idle, .retired: fg3
-        }
-    }
     /// Quiet identity hues for pattern categories, never used for severity.
     static func category(_ c: String) -> Color {
         switch c {
@@ -181,41 +173,6 @@ struct AgeText: View {
     }
 }
 
-/// A filter or highlight chip. `on` shows its state; the count is computed by
-/// the same filter it applies.
-struct Chip: View {
-    var icon: String?
-    var text: String
-    var count: Int?
-    var on: Bool = false
-    /// False for a chip that selects rather than filters, so no clear mark shows.
-    var clearable = true
-    var tint: Color? = nil
-    /// What the chip does; by default it names the filter and what it holds.
-    var help: String? = nil
-    var action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let icon { Icon(name: icon, color: tint ?? (on ? P.fg : P.fg2), size: 10) }
-                Text(text).font(F.meta).foregroundStyle(on ? P.fg : P.fg2)
-                if let count { Text("\(count)").font(F.meta.weight(.semibold)).foregroundStyle(P.fg) }
-                if on && clearable { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(P.fg3) }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 6).fill(on ? P.sel : P.card))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? P.blue : P.hair, lineWidth: 0.5))
-        }
-        .buttonStyle(.plain)
-        .help(help ?? defaultHelp)
-    }
-
-    private var defaultHelp: String {
-        if on { return "Clear the \(text) filter" }
-        return count.map { "Show only \(text) (\($0))" } ?? ""
-    }
-}
-
 /// A row-shaped button whose whole area is the target and lights on hover.
 struct HoverRow<Content: View>: View {
     var action: () -> Void
@@ -316,9 +273,18 @@ struct CopyButton: View {
 }
 
 extension View {
-    func card(_ selected: Bool = false) -> some View {
-        self.padding(10)
-            .background(RoundedRectangle(cornerRadius: 10).fill(selected ? P.sel : P.card))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? P.blue : P.hair, lineWidth: 0.5))
+    /// Shows nothing for the first `seconds`, so a wait that ends sooner never flashes.
+    func afterDelay(_ seconds: Double) -> some View { modifier(AfterDelay(seconds: seconds)) }
+}
+
+/// The headless probe sets the scale to 0 so a picture can show a wait that a person would see after the delay.
+enum WaitDelay { static var scale = 1.0 }
+
+private struct AfterDelay: ViewModifier {
+    var seconds: Double
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content.opacity(shown ? 1 : 0)
+            .task { try? await Task.sleep(nanoseconds: UInt64(seconds * WaitDelay.scale * 1_000_000_000)); shown = true }
     }
 }

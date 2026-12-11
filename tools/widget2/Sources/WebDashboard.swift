@@ -1,10 +1,8 @@
 import AppKit
-import Combine
 import SwiftUI
 import WebKit
 
-/// The dashboard window. It shows the HTML dashboard for the panes the page
-/// draws, and today's native view for every other pane, one at a time.
+/// The dashboard window: the HTML dashboard in a web view, every pane of it.
 ///
 /// The page is served from the bundle's `web/` folder through the
 /// `idream://app/` scheme, under a fixed content security policy, and talks
@@ -12,7 +10,7 @@ import WebKit
 /// may use, through an allow-list of actions. A native cover sits over the
 /// page until it says `ready`, and turns into "did not load, Retry" on a
 /// failed load or a crashed page. Closing the window releases the web view,
-/// its content process, the native view and every pending scheme task; the
+/// its content process and every pending scheme task; the
 /// owner's place on the page survives in memory. Design: SPEC.md §2.1-2.4.
 @MainActor
 final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate,
@@ -31,12 +29,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
 
     private(set) var window: NSWindow?
     private(set) var web: WKWebView?
-    private var container: NSView?
-    private var webBox: NSView?
     private var cover: Cover?
-    private var nativeView: NSView?
     private(set) var doc: WindowDoc?
-    private(set) var showingNative = false
     private(set) var ready = false
     private var manifestSent = false
     /// Files the bundle ships, by path under `web/`, with their content type.
@@ -44,8 +38,6 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     /// The owner's place on the page, as the page last posted it. In memory only.
     private(set) var snapshot: Any?
     private var pending: [Dive] = []
-    private var paneSub: AnyCancellable?
-    private var routing = false
     /// The pane the page last said it shows.
     private(set) var lastPane = "flow"
 
@@ -103,7 +95,6 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     private var showAt: Date?
     weak var weakWeb: WKWebView?
     weak var weakHost: NSView?
-    weak var weakNative: NSView?
 
     init(model: AppModel?, root: URL, offscreen: Bool = false, size: NSSize = NSSize(width: 1240, height: 820)) {
         self.model = model
@@ -125,7 +116,6 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     var coverHidden: Bool { cover?.isHidden ?? true }
     var coverText: String { cover?.label.stringValue ?? "" }
     var retryButton: NSButton? { cover?.retry }
-    var nativeHost: NSView? { nativeView }
 
     // MARK: Window
 
@@ -139,23 +129,11 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Opens the window on a pane the page draws, with the dive's scope applied.
-    /// `viaBack` is a return through Back: the page's own Back stack is already right.
-    func open(_ d: Dive, viaBack: Bool = false) {
-        routing = true
+    /// Opens the window on a pane, with the dive's scope applied.
+    func open(_ d: Dive) {
         model?.pane = d.pane
-        routing = false
-        // Coming forward from a native pane: the page's Back must step out to it first.
-        let fromNative = showingNative && !viaBack
-        showWebContent()
-        if web != nil, ready { send(d, fromNative: fromNative) } else { pending.append(d) }
+        if web != nil, ready { send(d) } else { pending.append(d) }
         show()
-    }
-
-    /// Opens the window on today's native view, which the model has already pointed.
-    func openNative() {
-        show()
-        showNativeContent()
     }
 
     private func makeWindow() {
@@ -171,9 +149,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
                          backing: .buffered, defer: false)
             w.title = "i-dream"
             w.titlebarAppearsTransparent = true
-            // The native panes keep their translucent backdrop until they are ported.
-            w.isOpaque = false
-            w.backgroundColor = .clear
+            // The page paints its own scene edge to edge (Q2: no translucent backdrop).
+            w.isOpaque = true
             DockPresence.decorate(w)
             w.contentMinSize = NSSize(width: 1000, height: 600)
             w.center()
@@ -211,14 +188,11 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         window?.contentView = box
 
         web = wv
-        container = box
-        webBox = page
         cover = c
         weakWeb = wv
         weakHost = box
         ready = false
         manifestSent = false
-        showingNative = false
         showAt = Date()
         if let model {
             // The page searches the index's own bytes; they are kept only while it is open.
@@ -227,14 +201,6 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             d.onChange = { [weak self] changed in self?.push(changed) }
             d.start()
             doc = d
-            paneSub = model.$pane.dropFirst().sink { [weak self] p in
-                MainActor.assumeIsolated {
-                    // A native sidebar click on a pane the page draws hands the window back to the page.
-                    guard let self, !self.routing, self.showingNative, WebPanes.ported.contains(p) else { return }
-                    let viaBack = model.restoring
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self.open(Dive(pane: p), viaBack: viaBack) } }
-                }
-            }
         }
         // While Appearance follows the system, a system change recolours the page and the window.
         appearanceWatch = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
@@ -258,33 +224,6 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         applyWindowAppearance()
         note("appearance \(windowScheme)")
         refreshDoc()
-    }
-
-    private func showNativeContent() {
-        guard let container, let model else { return }
-        if nativeView == nil {
-            let h = NSHostingView(rootView: DashboardView(model: model))
-            h.sizingOptions = [.minSize]
-            h.frame = container.bounds
-            h.autoresizingMask = [.width, .height]
-            container.addSubview(h)
-            nativeView = h
-            weakNative = h
-        }
-        webBox?.isHidden = true
-        showingNative = true
-        note("content: native \(model.pane.rawValue)")
-        window?.makeFirstResponder(nativeView)
-    }
-
-    private func showWebContent() {
-        guard showingNative || nativeView != nil else { return }
-        nativeView?.removeFromSuperview()
-        nativeView = nil
-        webBox?.isHidden = false
-        showingNative = false
-        note("content: web")
-        if let web, ready { window?.makeFirstResponder(web) }
     }
 
     @objc func retryLoad() {
@@ -339,7 +278,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         if !offscreen { DockPresence.windowClosed() }
     }
 
-    /// Releases the page, the native view and everything they hold; the window
+    /// Releases the page and everything it holds; the window
     /// itself is kept for the next open.
     private func teardown() {
         stoppedByClose += liveTasks.count
@@ -353,21 +292,15 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             wv.uiDelegate = nil
             wv.removeFromSuperview()
         }
-        nativeView?.removeFromSuperview()
         window?.contentView = nil
         doc?.stop()
         doc = nil
-        paneSub = nil
         appearanceWatch = nil
         model?.keepIndexBytes = false
         web = nil
-        container = nil
-        webBox = nil
         cover = nil
-        nativeView = nil
         ready = false
         manifestSent = false
-        showingNative = false
         pending = []
         note("closed")
     }
@@ -390,9 +323,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         web?.callAsyncJavaScript("app.command(n)", arguments: ["n": name], in: nil, in: .page) { _ in }
     }
 
-    private func send(_ d: Dive, fromNative: Bool = false) {
-        var dict = WindowDoc.diveDict(d)
-        if fromNative { dict["fromNative"] = true }
+    private func send(_ d: Dive) {
+        let dict = WindowDoc.diveDict(d)
         web?.callAsyncJavaScript("return await app.dive(d)", arguments: ["d": dict], in: nil, in: .page) { [weak self] r in
             if case .success(let v) = r, let o = v as? [String: Any] {
                 self?.diveReplies.append(o)
@@ -473,7 +405,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             pageTimes = ["t0": a["t0"] as? Double ?? -1, "firstData": a["firstData"] as? Double ?? -1]
             note("ready in \(openMs ?? -1) ms")
             cover?.isHidden = true
-            if let wv = web, !showingNative { window?.makeFirstResponder(wv) }
+            if let wv = web { window?.makeFirstResponder(wv) }
             replyHandler(ok, nil)
             let queued = pending
             pending = []
@@ -484,11 +416,9 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         case "nav.pane":
             guard let p = a["pane"] as? String, let pane = Pane(rawValue: p) else { return refuse("nav.pane \(a)", replyHandler) }
             lastPane = p
-            // The model follows the page, so a step to a native pane records the right place for Back.
+            // The model follows the page, so Swift's own Back and the menus know where the owner is.
             if WebPanes.ported.contains(pane), model?.pane != pane {
-                routing = true
                 model?.pane = pane
-                routing = false
             }
             replyHandler(ok, nil)
         case "nav.state":
@@ -498,17 +428,9 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             }
             snapshot = s
             replyHandler(ok, nil)
-        case "nav.native":
-            guard let d = WindowDoc.dive(from: args), !WebPanes.ported.contains(d.pane), let model else {
-                return refuse("nav.native \(a)", replyHandler)
-            }
-            note("native dive \(d.pane.rawValue)")
-            model.open(d)
-            replyHandler(ok, nil)
         case "nav.backOut":
             guard let model else { return refuse("nav.backOut", replyHandler) }
             model.goBack()
-            if !WebPanes.ported.contains(model.pane) { showNativeContent() }
             replyHandler(ok, nil)
         case "index.want":
             // Search wants the index: read it if it is old or its bytes were let go at the last close.
@@ -574,7 +496,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             replyHandler(["command": cmd], nil)
         case "openId":
             // Swift resolves the id with its own index, in today's order (`AppModel.openId`), and routes
-            // it: a home the page draws gets a dive, a native home opens natively, a kind with no home
+            // it: a home gets a dive, a kind with no home
             // comes back as a card for the page's search to show, and an unknown id as a search for it.
             guard let id = a["id"] as? String, !id.isEmpty, id.count <= 200, let model else { return refuse("openId \(a)", replyHandler) }
             guard let doc = model.index, let e = AppModel.resolve(id, in: doc) else {
@@ -614,7 +536,6 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
                 model.defaults.set(value, forKey: key)
             }
             if key == "ui.appearance" { applyAppearance(value); applyWindowAppearance() }
-            if key == "ui.scale" { model.scaleToken += 1 }
             note("ui.set \(key) \(value)")
             refreshDoc()
             replyHandler(ok, nil)

@@ -971,3 +971,10 @@ enum RecordBuilder {
     /// One landing: a cluster id can come back in a later week, so the id alone is not unique.
     static func landedKey(_ l: ReaderDoc.Landed) -> String { "\(l.cluster)@\(l.ts)" }
 }
+
+extension Record {
+    /// Sum a journal field over the cycles a range admits.
+    func flowSum(_ field: KeyPath<StatusCycleFields, Int>, in admit: (Date) -> Bool) -> Int {
+        cycleFields.filter { admit($0.at) }.map { $0[keyPath: field] }.reduce(0, +)
+    }
+}
