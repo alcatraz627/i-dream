@@ -1188,7 +1188,7 @@ enum WebProbe {
                 ("settings.set", ["key": "budget.model", "value": "1"]), ("settings.set", ["key": "limits.warn_pct", "value": "abc"]),
                 ("settings.set", ["key": "modules.dreaming.enabled", "value": "7"]), ("settings.set", ["key": "limits.output_tokens_5h", "value": "-5"]),
                 ("settings.schedule", ["name": "nope", "on": true]), ("settings.usageGuard", ["on": "yes"]),
-                ("ui.set", ["key": "ui.theme", "value": "atlas"]), ("ui.set", ["key": "ui.palette.librarium.dark", "value": "day"]),
+                ("ui.set", ["key": "ui.theme", "value": "no-such-look"]), ("ui.set", ["key": "ui.palette.librarium.dark", "value": "day"]),
                 ("ui.set", ["key": "appSwitcher", "value": "maybe"]), ("ui.set", ["key": "ui.settingsTab", "value": "other"]),
             ]
             let replies = bad.map { post($0.0, $0.1)?["error"] as? String }
@@ -1205,8 +1205,8 @@ enum WebProbe {
             check(Array(rec.docks.dropFirst(dk0)) == [true, false] && dockOn, "the Dock switch turns presence on and off through Swift (recorded), and the switch follows", "\(rec.docks)")
             let lk = post("ui.set", ["key": "ui.theme", "value": "librarium"]), pl = post("ui.set", ["key": "ui.palette.librarium.dark", "value": "night"])
             let looks = page("return app.settings.state().looks.map((l) => [l.id, l.enabled, l.checked])") as? [[Any]] ?? []
-            check(lk?["ok"] as? Bool == true && pl?["ok"] as? Bool == true && looks.count == 4 && looks.filter { ($0[safe: 1] as? Bool) == true }.count == 1
-                  && (looks.first?[safe: 2] as? Bool) == true, "the look and palette Swift accepts are stored; four looks listed, one usable and in use", "\(looks)")
+            check(lk?["ok"] as? Bool == true && pl?["ok"] as? Bool == true && looks.count == 4 && looks.filter { ($0[safe: 1] as? Bool) == true }.count == Looks.built.count
+                  && (looks.first?[safe: 2] as? Bool) == true, "the look and palette Swift accepts are stored; four looks listed, the built ones usable and Librarium in use", "\(looks)")
             _ = page("document.querySelector('.pane-settings [data-act=forget]')?.click(); return true")
             _ = WebProbe.waitUntil(0.6) { false }
             check(rec.forgot == fg0 + 1, "Forget my last look reaches Swift once (recorded)", "\(rec.forgot - fg0)")
