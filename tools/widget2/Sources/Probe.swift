@@ -764,7 +764,7 @@ enum Probe {
         render(DashboardView(model: se, fullHeight: true), ap, shot("dash-settings-failed"), width: 1280)
     }
 
-    private static func describe(_ s: Scope) -> String {
+    static func describe(_ s: Scope) -> String {
         switch s {
         case .none: "unscoped"
         case .source(let n): "scoped to source \(n)"
@@ -778,7 +778,7 @@ enum Probe {
         }
     }
 
-    private static func scopeHolds(_ m: AppModel, _ d: Dive) -> Bool {
+    static func scopeHolds(_ m: AppModel, _ d: Dive) -> Bool {
         switch d.scope {
         case .none: true
         case .source(let n): m.ledger.expanded == n

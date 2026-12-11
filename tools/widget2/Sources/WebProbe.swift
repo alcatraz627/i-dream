@@ -1,0 +1,564 @@
+import AppKit
+import WebKit
+
+/// The HTML dashboard's two probe lanes.
+///
+///   i-dream-bar --probe <out> --export-fixture --fixture <status> <reader> [--verify v] [--index i]
+///   i-dream-bar --probe <out> --web [--perf] --fixture <status> <reader> [--verify v] [--appearance light]
+///
+/// `--export-fixture` writes `<out>/fixture/*.js`: the exact section bytes the
+/// app would serve, Swift's answers for a few Flow ranges, and demo rows, for
+/// the browser lane (`checks/web-frames.sh`, `checks/web-drive.sh`).
+///
+/// `--web` loads the shipped bundle in a real web view in an offscreen,
+/// borderless window that never activates the app, with recorders in place of
+/// every native side effect, and drives it: the bridge and its refusals, every
+/// dive with where it landed, ranges, the snapshot across close and reopen,
+/// teardown. It writes PASS, FAIL, NOTE and INFO lines to `<out>/web-<ap>.log`
+/// and snapshots beside them. Exit status is the number of FAIL lines.
+/// Design: SPEC.md §2.7.
+@MainActor
+enum WebProbe {
+    static func run(args: [String]) -> Int32 {
+        let out = URL(fileURLWithPath: args[0])
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let dark = !(args.firstIndex(of: "--appearance").map { args[safe: $0 + 1] == "light" } ?? false)
+        let tag = dark ? "dark" : "light"
+        var fixture: (status: URL, reader: URL)?
+        if let i = args.firstIndex(of: "--fixture"), let a = args[safe: i + 1], let b = args[safe: i + 2] {
+            fixture = (URL(fileURLWithPath: a), URL(fileURLWithPath: b))
+        }
+        let indexFile = args.firstIndex(of: "--index").flatMap { args[safe: $0 + 1] }.map { URL(fileURLWithPath: $0) }
+        let verify = args.firstIndex(of: "--verify").flatMap { args[safe: $0 + 1] }
+            .flatMap { AppModel.fetchVerify(file: URL(fileURLWithPath: $0)) }
+
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+
+        // The probe's own defaults, so a run never moves the installed app's last look or settings.
+        let suite = UserDefaults(suiteName: "dev.i-dream.bar.probe")!
+        for k in [AppModel.lookKey, AppModel.historyKey, "ui.scale", "ui.appearance"] { suite.removeObject(forKey: k) }
+
+        guard case .ok(let status, let reader, let at) = AppModel.fetch(fixture: fixture) else {
+            FileHandle.standardError.write(Data("probe: status or reader could not be read\n".utf8))
+            return 1
+        }
+        let now = Date()
+        func model() -> AppModel {
+            let m = AppModel()
+            m.defaults = suite
+            m.openLogEnabled = false
+            m.openURL = { _ in }
+            m.record = RecordBuilder.build(status: status, reader: reader, now: now, fetchedAt: at, lastLook: m.lastLook, verify: verify)
+            m.reading = .fresh(at)
+            return m
+        }
+
+        if args.contains("--export-fixture") {
+            return exportFixture(model(), out: out.appendingPathComponent("fixture"), indexFile: indexFile)
+        }
+        var lane = Lane(out: out, tag: tag)
+        if args.contains("--perf-only") { lane.perfOnly(model()) } else { lane.run(model: model, status: status, perf: args.contains("--perf")) }
+        return lane.finish()
+    }
+
+    // MARK: fixture
+
+    static func expected(_ r: Record) -> [String: Any] {
+        let win = WindowDoc.flowWindow(r)
+        let last2 = r.now.addingTimeInterval(-2 * 86400)...min(r.now, win.upperBound.addingTimeInterval(-1))
+        // An hour of the week in which nothing ranged happened.
+        var empty: ClosedRange<Date>?
+        for h in 0..<(7 * 24) {
+            let a = win.lowerBound.addingTimeInterval(Double(h) * 3600), rg = a...a.addingTimeInterval(3599)
+            let ranged = WindowDoc.stages(r, range: rg).filter { $0["ranged"] as? Bool == true }
+            if ranged.allSatisfy({ ($0["n"] as? Int) == 0 }) && !r.cycles.contains(where: { rg.contains($0.at) }) { empty = rg; break }
+        }
+        func entry(_ name: String, _ rg: ClosedRange<Date>?) -> [String: Any] {
+            ["name": name,
+             "range": rg.map { ["from": WindowDoc.ms($0.lowerBound), "to": WindowDoc.ms($0.upperBound)] } ?? NSNull(),
+             "stages": WindowDoc.stages(r, range: rg.map { Date(timeIntervalSince1970: WindowDoc.ms($0.lowerBound) / 1000)...Date(timeIntervalSince1970: WindowDoc.ms($0.upperBound) / 1000) }),
+             "rangeText": rg.map { WindowDoc.rangeText($0) } ?? NSNull()]
+        }
+        var ranges = [entry("no range", nil), entry("the last two days", last2)]
+        if let empty { ranges.append(entry("an empty range", empty)) }
+        let marks = r.cycles.filter { win.contains($0.at) }
+        return [
+            "flowRanges": ranges,
+            "ordinaryCycle": marks.last { $0.kind == "cycle" }?.id ?? marks.last?.id ?? NSNull(),
+            "readerRun": marks.last { $0.kind == "reader" && $0.dive != nil }?.id ?? NSNull(),
+        ]
+    }
+
+    /// Findings copied from the record with one fact changed each, so every
+    /// chain state is drawn whatever today's data holds.
+    static func demoChain(_ r: Record) -> [[String: Any]] {
+        guard let base = r.findings.first else { return [] }
+        let slugs = r.effects.map(\.slug)
+        let url = r.runs.compactMap(\.page_url).first.flatMap(URL.init(string:)) ?? URL(string: "https://example.invalid/page")!
+        func f(_ i: Int, _ change: (inout Finding) -> Void) -> Finding {
+            var x = r.findings[safe: i] ?? base
+            x.cluster = "c-demo-\(i)"
+            change(&x)
+            return x
+        }
+        let rows: [Finding] = [
+            f(0) { $0.outcome = "filed"; $0.proposalStatus = "open"; $0.pageSlug = "2026-W49"; $0.key = slugs[safe: 0] },
+            f(1) { $0.outcome = nil; $0.awaiting = true; $0.pageURL = url; $0.pageSlug = "2026-W50"; $0.key = nil },
+            f(2) { $0.outcome = nil; $0.awaiting = false; $0.pageSlug = "2026-W48"; $0.key = slugs[safe: 1] },
+            f(3) { $0.outcome = nil; $0.awaiting = false; $0.pageSlug = nil; $0.key = nil },
+            f(4) { $0.outcome = "filed"; $0.proposalStatus = "done"; $0.pageSlug = "2026-W47"; $0.key = slugs[safe: 2] },
+            f(5) { $0.outcome = "armed"; $0.proposalStatus = nil; $0.pageSlug = "2026-W47"; $0.key = nil },
+        ]
+        return rows.map { WindowDoc.chainRow(r, $0) }
+    }
+
+    static func exportFixture(_ m: AppModel, out: URL, indexFile: URL?) -> Int32 {
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let doc = WindowDoc(model: m)
+        doc.rebuild()
+        let r = m.record!
+        var lines: [String] = []
+        func write(_ name: String, _ body: Data) {
+            var d = Data("window.__FIXTURE__ = window.__FIXTURE__ || {};\nwindow.__FIXTURE__.\(name) = ".utf8)
+            d.append(body)
+            d.append(Data(";\n".utf8))
+            try? d.write(to: out.appendingPathComponent("\(name).js"))
+            lines.append("wrote \(name).js (\(d.count) bytes)")
+        }
+        var rec = Data(#"{"sections":{"#.utf8)
+        for (i, name) in doc.sections.keys.sorted().enumerated() {
+            rec.append(Data("\(i == 0 ? "" : ",")\"\(name)\":".utf8))
+            rec.append(doc.sections[name]!.bytes)
+        }
+        rec.append(Data("}}".utf8))
+        write("record", rec)
+        let json = { (o: Any) in (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("null".utf8) }
+        write("expected", json(expected(r)))
+        let reading: [String: Any] = [
+            "loading": ["state": "loading"],
+            "failed": ["state": "failed", "why": "i-dream status --json did not finish in 25 s"],
+            "unavailable": ["state": "unavailable", "why": "the i-dream CLI is not installed (looked in ~/.local/bin, ~/.cargo/bin, /opt/homebrew/bin)"],
+        ]
+        write("demo", json(["chain": demoChain(r), "reading": reading]))
+        write("config", Data("{}".utf8))
+        if let indexFile, let bytes = try? Data(contentsOf: indexFile) { write("index", bytes) }
+        print(lines.joined(separator: "\n"))
+        return 0
+    }
+
+    // MARK: the WebKit lane
+
+    @MainActor struct Lane {
+        let out: URL
+        let tag: String
+        var lines: [String] = []
+
+        init(out: URL, tag: String) { self.out = out; self.tag = tag }
+
+        mutating func check(_ ok: Bool, _ name: String, _ detail: String = "") {
+            lines.append("\(ok ? "PASS" : "FAIL") \(name)\(detail.isEmpty ? "" : ": \(detail)")")
+        }
+        mutating func info(_ s: String) { lines.append("INFO \(s)") }
+        mutating func note(_ s: String) { lines.append("NOTE \(s)") }
+
+        func finish() -> Int32 {
+            let fails = lines.filter { $0.hasPrefix("FAIL") }.count
+            let text = lines.joined(separator: "\n") + "\n\(fails == 0 ? "all passed" : "\(fails) failed")\n"
+            try? text.write(to: out.appendingPathComponent("web-\(tag).log"), atomically: true, encoding: .utf8)
+            print(text, terminator: "")
+            return Int32(fails)
+        }
+
+        mutating func run(model makeModel: () -> AppModel, status: StatusDoc, perf: Bool) {
+            guard let res = Bundle.main.resourceURL?.appendingPathComponent("web"),
+                  FileManager.default.fileExists(atPath: res.appendingPathComponent("index.html").path) else {
+                check(false, "bundle ships web/index.html", "run from build/i-dream-bar.app/Contents/MacOS")
+                return
+            }
+            // The source tree's web/test/, for the drive and the sub-frame fixture; never in the bundle.
+            let src = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("web/test")
+            let fm = FileManager.default
+            check(!fm.fileExists(atPath: res.appendingPathComponent("test").path) && fm.fileExists(atPath: res.appendingPathComponent("manifest.json").path)
+                  && fm.fileExists(atPath: res.appendingPathComponent("index.html").path),
+                  "bundle ships index.html and manifest.json and leaves out web/test")
+
+            let m = makeModel()
+            let dash = WebDashboard(model: m, root: res, offscreen: true)
+            dash.testRoot = src
+            var opened: [URL] = []
+            var copied: [String] = []
+            dash.openURL = { opened.append($0) }
+            dash.copyText = { copied.append($0) }
+            m.webOpen = { [weak dash] d in dash?.open(d) }
+            m.openDashboard = { [weak dash] in dash?.openNative() }
+            let r = m.record!
+            var pid: pid_t?
+
+            // 1. Cold open with a forced 500 on the first data fetch: the cover offers Retry, and Retry loads.
+            autoreleasepool {
+                dash.failNextData = true
+                dash.show()
+                let failed = WebProbe.waitUntil(10) { dash.coverShowsRetry }
+                check(failed && dash.coverText.contains("did not load"), "forced 500 on the first data fetch shows the Retry cover", "'\(dash.coverText)'")
+                saveNative(dash.window?.contentView, "native-wait-load-failed-\(tag).png")
+                dash.retryButton?.performClick(nil)
+                let ready = WebProbe.waitUntil(10) { dash.ready }
+                check(ready && dash.coverHidden, "Retry loads the page and the cover goes", "events \(dash.events.suffix(4))")
+            }
+            // A clean cold open, timed.
+            autoreleasepool { dash.requestClose() }
+            _ = WebProbe.waitUntil(1) { false }
+            autoreleasepool {
+                dash.show()
+                let ready = WebProbe.waitUntil(10) { dash.ready }
+                check(ready, "ready in \(dash.openMs ?? -1) ms", "page t0 \(Int(dash.pageTimes["t0"] ?? -1)) ms, first data at \(Int(dash.pageTimes["firstData"] ?? -1)) ms after t0")
+                // The record existed before the page loaded: its numbers are on screen with no refresh.
+                let heads = (WebProbe.js(dash.web, "return app.flow.state().headlines") as? [String]) ?? []
+                let want = (WindowDoc.stages(r, range: nil).map { "\($0["n"] as? Int ?? -1)" })
+                check(heads == want, "a preloaded record renders its data without a refresh", "headlines \(heads), want \(want)")
+                let fonts = WebProbe.js(dash.web, "await document.fonts.ready; return [document.fonts.check(\"16px 'EB Garamond'\"), document.fonts.check(\"12px 'IBM Plex Mono'\")]") as? [Bool]
+                check(fonts == [true, true], "the bundled fonts load under the CSP", "\(fonts ?? [])")
+                let inlineCSP = WebProbe.js(dash.web, "const s = document.createElement('script'); s.textContent = 'window.__inl = 1'; document.head.append(s); return window.__inl === 1") as? Bool
+                check(inlineCSP == false, "the CSP blocks an inline script")
+                pid = WebProbe.contentPid(dash.web)
+                check(pid.map { kill($0, 0) == 0 } ?? false, "content-process pid attributed and alive while open", "pid \(pid.map(String.init) ?? "none")")
+                snapshot(dash, "native-flow-\(tag).png")
+            }
+
+            // 2. Bridge refusals.
+            autoreleasepool {
+                let unk = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'run.job', args: {name: 'x'}})") as? [String: Any]
+                check(unk?["error"] as? String == "refused", "bridge refuses unknown action")
+                let badURL = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openURL', args: {url: 'https://evil.example/'}})") as? [String: Any]
+                check(badURL?["error"] as? String == "refused" && opened.isEmpty, "bridge refuses a link the record does not name")
+                let badRange = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'setFlowRange', args: {from: 0, to: 1000}})") as? [String: Any]
+                check(badRange?["error"] as? String == "refused", "bridge refuses a range outside the journal window")
+                let badUI = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'ui.set', args: {key: 'ui.scale', value: 'XL'}})") as? [String: Any]
+                check(badUI?["error"] as? String == "refused", "bridge refuses a setting value outside its set")
+                let badNative = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'nav.native', args: {pane: 'flow'}})") as? [String: Any]
+                check(badNative?["error"] as? String == "refused", "bridge refuses nav.native to a pane the page draws")
+                if let u = r.findings.compactMap(\.pageURL).first ?? r.runs.compactMap(\.page_url).first.flatMap(URL.init(string:)) {
+                    let okURL = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openURL', args: {url: u}})", ["u": u.absoluteString]) as? [String: Any]
+                    check(okURL?["ok"] as? Bool == true && opened.last == u, "openURL opens a page the record names, through the recorder", u.absoluteString)
+                } else { note("no page URL in the record: an allowed openURL was not exercised") }
+            }
+
+            // 3. setFlowRange equals flowSum and the run filters for the same range.
+            autoreleasepool {
+                let rg = r.now.addingTimeInterval(-2 * 86400)...min(r.now, WindowDoc.flowWindow(r).upperBound.addingTimeInterval(-1))
+                let from = WindowDoc.ms(rg.lowerBound), to = WindowDoc.ms(rg.upperBound)
+                let reply = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'setFlowRange', args: {from: a, to: b}})", ["a": from, "b": to]) as? [String: Any]
+                let got = Dictionary(uniqueKeysWithValues: ((reply?["stages"] as? [[String: Any]]) ?? []).map { ($0["key"] as? String ?? "", $0["n"] as? Int ?? -1) })
+                let exact = Date(timeIntervalSince1970: from / 1000)...Date(timeIntervalSince1970: to / 1000)
+                let inR: (Date) -> Bool = { exact.contains($0) }
+                let runsIn = r.runs.filter { parseDate($0.at).map(inR) ?? false }
+                let want: [String: Int] = [
+                    "patterns": r.flowSum(\.patterns, in: inR), "associations": r.flowSum(\.associations, in: inR),
+                    "findings": r.findings.filter { f in runsIn.contains { $0.week == f.week } }.count,
+                    "filed": runsIn.flatMap(\.items).count, "landed": r.armed.filter { parseDate($0.ts).map(inR) ?? false }.count,
+                ]
+                let same = want.allSatisfy { got[$0.key] == $0.value }
+                check(same, "setFlowRange equals flowSum and the run filters for the same range", "got \(got.filter { want[$0.key] != nil }), want \(want)")
+            }
+
+            // 4. A late, older section answer is dropped.
+            autoreleasepool {
+                let seq0 = dash.doc?.sections["meta"]?.seq ?? 0
+                dash.slowData["meta"] = 1.2
+                m.verifying = true
+                _ = WebProbe.waitUntil(0.4) { false }
+                dash.slowData = [:]
+                m.verifying = false
+                m.verifyError = "probe: a newer answer"
+                _ = WebProbe.waitUntil(0.5) { false }
+                let applied = WebProbe.js(dash.web, "return app.store.seqOf('meta')") as? Int
+                let dropped0 = WebProbe.js(dash.web, "return app.stats.dropped") as? Int ?? 0
+                _ = WebProbe.waitUntil(1.5) { false }
+                let dropped1 = WebProbe.js(dash.web, "return app.stats.dropped") as? Int ?? 0
+                let held = WebProbe.js(dash.web, "return app.store.seqOf('meta')") as? Int
+                check(applied == seq0 + 2 && held == seq0 + 2 && dropped1 == dropped0 + 1, "a late older section response is dropped",
+                      "applied seq \(applied ?? -1) then held \(held ?? -1) (sent \(seq0 + 1) slow, \(seq0 + 2) fast), dropped \(dropped0) -> \(dropped1)")
+                m.verifyError = nil
+                _ = WebProbe.waitUntil(0.3) { false }
+            }
+
+            // 5. A delayed outcome check: the status line says it runs, then says it failed, with the reason.
+            autoreleasepool {
+                m.verifyFetch = { Thread.sleep(forTimeInterval: 0.8); return (nil, "the outcome check did not finish in 25 s") }
+                m.refreshVerifyIfDue(force: true)
+                let busy = WebProbe.waitUntil(2) { (WebProbe.js(dash.web, "return !!document.querySelector('[data-st=verifying]')") as? Bool) == true }
+                let failed = WebProbe.waitUntil(3) { (WebProbe.js(dash.web, "return document.querySelector('[data-st=\"verify-failed\"]')?.title ?? null") as? String) == "the outcome check did not finish in 25 s" }
+                check(busy && failed, "delayed verify completion updates the status line", "busy shown \(busy), failure with its reason \(failed)")
+                m.verifyFetch = nil
+                m.verifyError = nil
+            }
+
+            // 6. The drive, dry: the same lines the browser lane runs.
+            autoreleasepool {
+                if let source = try? String(contentsOf: src.appendingPathComponent("drive.js"), encoding: .utf8),
+                   let exp = try? JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: WebProbe.expected(r))) {
+                    let res = WebProbe.js(dash.web, source + "\nreturn await window.__drive('flow', e, {dry: true});", ["e": exp], wait: 20) as? [String]
+                    for l in res ?? ["FAIL drive.js returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive: ")) }
+                } else { check(false, "drive.js readable from the source tree", src.path) }
+                _ = WebProbe.js(dash.web, "app.flow.clear(); return true")
+            }
+
+            // 7. Every dive the dropdown, its constellation and change rows make, and the Flow entries.
+            autoreleasepool {
+                var dives: [(String, Dive)] = (r.you + r.system + r.quiet).map { ("row \"\($0.title)\"", $0.dive) }
+                dives += r.patterns.prefix(12).map { ("constellation mark \($0.id.prefix(8))", Dive(pane: .patterns, scope: .pattern($0.id))) }
+                var rc = r
+                let look = LastLook(at: r.now.addingTimeInterval(-2 * 86400), clusterIds: Array(rc.reconClusters.map(\.id).dropFirst()), landed: 0,
+                                    awaitingItems: max(0, rc.awaitingItems - 1), week: "an older week",
+                                    slugLast7: Dictionary(rc.effects.map { ($0.slug, $0.last7 + 1) }, uniquingKeysWith: { a, _ in a }),
+                                    liveIds: (status.interventions.live_items ?? []).dropFirst().map(\.id), proposalStatus: [:])
+                rc.since.changes = RecordBuilder.changes(rc, since: look, status: status)
+                dives += rc.since.changes.map { ("change \"\($0.kind)\"", $0.dive) }
+                dives += [("dropdown Dashboard button", Dive(pane: .flow)), ("change list button", Dive(pane: .changes)), ("landing strip button", Dive(pane: .landing))]
+                var nativeShot = false
+                for (entry, d) in dives {
+                    let before = dash.diveReplies.count
+                    m.open(d)
+                    if WebPanes.ported.contains(d.pane) {
+                        let got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                        let rep = got ? dash.diveReplies.last! : [:]
+                        let ok = !dash.showingNative && rep["landed"] as? Bool == true && rep["visible"] as? Bool == true
+                        check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) landed visible", "\(rep)")
+                    } else {
+                        let ok = dash.showingNative && m.pane == d.pane && Probe.scopeHolds(m, d)
+                        check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) native, scopeHolds", ok ? "" : "native \(dash.showingNative) pane \(m.pane.rawValue)")
+                        if ok, d.pane == .ledger, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-ledger-from-web-\(tag).png"); nativeShot = true }
+                    }
+                }
+                if !nativeShot {
+                    m.open(Dive(pane: .ledger))
+                    _ = WebProbe.waitUntil(0.4) { false }
+                    saveNative(dash.nativeHost, "native-ledger-from-web-\(tag).png")
+                }
+                // A native sidebar click back to Flow hands the window back to the page.
+                let n = dash.diveReplies.count
+                m.pane = .flow
+                let back = WebProbe.waitUntil(3) { !dash.showingNative && dash.diveReplies.count > n }
+                check(back && dash.diveReplies.last?["visible"] as? Bool == true, "a native sidebar click on Flow returns to the page, landed visible")
+                // From the page, a stage's dive goes native for real.
+                _ = WebProbe.js(dash.web, "app.flow.focusStages(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true")
+                let went = WebProbe.waitUntil(2) { dash.showingNative && m.pane == .ledger }
+                check(went, "a stage on the page dives to its native pane (Signals -> Ledger)", "pane \(m.pane.rawValue), native \(dash.showingNative)")
+                m.open(Dive(pane: .flow))
+                _ = WebProbe.waitUntil(1) { !dash.showingNative }
+            }
+
+            // 8. The snapshot across close and reopen, by the Dock and by Open Dashboard.
+            autoreleasepool {
+                let marks = r.cycles.filter { WindowDoc.flowWindow(r).contains($0.at) }
+                if let pick = marks.last(where: { $0.kind == "cycle" }) ?? marks.last {
+                    let rg = r.now.addingTimeInterval(-2 * 86400)...min(r.now, WindowDoc.flowWindow(r).upperBound.addingTimeInterval(-1))
+                    let from = WindowDoc.ms(rg.lowerBound), to = WindowDoc.ms(rg.upperBound)
+                    _ = WebProbe.js(dash.web, "await app.flow.setRange(a, b); app.flow.pick(c); return true", ["a": from, "b": to, "c": pick.id])
+                    _ = WebProbe.waitUntil(0.5) { false }
+                    if let w = dash.window {
+                        info("before close: visible \(w.isVisible), delegate is the host \(w.delegate === dash), ready \(dash.ready), "
+                             + "first responder \(w.firstResponder.map { "\(type(of: $0))" } ?? "nil"), sheets \(w.sheets.count)")
+                    }
+                    dash.requestClose()
+                    _ = WebProbe.waitUntil(1) { false }
+                    check(dash.web == nil, "the window closed", dash.web == nil ? "" : "events \(dash.events.suffix(6))")
+                    _ = WebProbe.waitUntil(1) { false }
+                    info("after the first close: web view \(dash.weakWeb == nil ? "released" : "alive"), host \(dash.weakHost == nil ? "released" : "alive")")
+                    dash.show()
+                    _ = WebProbe.waitUntil(10) { dash.ready }
+                    _ = WebProbe.waitUntil(0.4) { false }
+                    let st = WebProbe.js(dash.web, "const s = app.flow.state(); return [s.picked, s.range ? s.range.from : null, s.range ? s.range.to : null]") as? [Any]
+                    check((st?[0] as? String) == pick.id && (st?[1] as? Double) == from && (st?[2] as? Double) == to,
+                          "Dock reopen restores the picked cycle and the range", "\(st ?? [])")
+                    let since = WebProbe.js(dash.web, "return document.querySelector('.pstatus')?.textContent ?? ''") as? String ?? ""
+                    check(since.contains("nothing moved"), "markLooked after close and reopen shows 'nothing moved'", since)
+                    dash.requestClose()
+                    _ = WebProbe.waitUntil(1) { false }
+                    dash.open(Dive(pane: .flow))
+                    _ = WebProbe.waitUntil(10) { dash.ready }
+                    _ = WebProbe.waitUntil(0.6) { false }
+                    let st2 = WebProbe.js(dash.web, "const s = app.flow.state(); return [s.range ? s.range.from : null, s.range ? s.range.to : null]") as? [Any]
+                    let rep = dash.diveReplies.last ?? [:]
+                    check((st2?[0] as? Double) == from && (st2?[1] as? Double) == to && rep["pane"] as? String == "flow" && rep["landed"] as? Bool == true,
+                          "Open Dashboard reopens on Flow with the same range", "\(st2 ?? []), reply \(rep)")
+                    _ = WebProbe.js(dash.web, "app.flow.clear(); return true")
+                } else { note("no cycle in the week: snapshot of a picked cycle not exercised") }
+            }
+
+            // 9. The sub-frame refusal, on the frame-host fixture served from web/test.
+            autoreleasepool {
+                dash.cspOverride["/test/frames/frame-host.html"] = WebDashboard.csp + "; frame-src 'self'"
+                dash.allowSubframes = ["/test/frames/sub.html"]
+                dash.web?.load(URLRequest(url: URL(string: "idream://app/test/frames/frame-host.html")!))
+                _ = WebProbe.waitUntil(5) { (WebProbe.js(dash.web, "return window.__subReply || null") as? [String: Any]) != nil }
+                let sub = WebProbe.js(dash.web, "return window.__subReply || null") as? [String: Any]
+                check((sub?["error"] as? String) == "refused" && dash.events.contains("refused: subframe"), "bridge refuses sub-frame", "\(sub ?? [:])")
+                dash.allowSubframes = []
+                dash.cspOverride = [:]
+                dash.retryLoad()
+                _ = WebProbe.waitUntil(10) { dash.ready }
+            }
+
+            // Every call into the web view runs inside a pool, or what it autoreleases
+            // (the view among it) outlives the close (found in the spike).
+            if perf { autoreleasepool { measure(dash, m) } }
+
+            // 10. Close during an in-flight fetch; everything is released.
+            let wasPid = autoreleasepool { WebProbe.contentPid(dash.web) } ?? pid
+            autoreleasepool {
+                let seq = dash.doc?.sections["meta"]?.seq ?? 1
+                dash.slowData["meta"] = 1.5
+                _ = WebProbe.js(dash.web, "fetch('data/meta.json?seq=' + s).catch(() => 0); return true", ["s": seq])
+                let inFlight = WebProbe.waitUntil(3) { dash.liveTasks.count >= 1 }
+                check(inFlight, "a slow data fetch is in flight before close", "live tasks \(dash.liveTasks.count)")
+                dash.closeWindow()
+            }
+            _ = WebProbe.waitUntil(2.5) { false }
+            check(dash.liveTasks.isEmpty && dash.skippedAfterStop >= 1, "close during an in-flight fetch: no callback after stop",
+                  "live \(dash.liveTasks.count), skipped \(dash.skippedAfterStop), stopped by close \(dash.stoppedByClose), WebKit stops \(dash.stopCalls)")
+            check(dash.weakWeb == nil && dash.weakHost == nil && dash.weakNative == nil && dash.doc == nil,
+                  "web view, host, native view and section cache released after close (weak refs nil)",
+                  "web \(dash.weakWeb == nil ? "nil" : "alive"), host \(dash.weakHost == nil ? "nil" : "alive"), native \(dash.weakNative == nil ? "nil" : "alive")")
+            if let wasPid {
+                let gone = WebProbe.waitUntil(10) { kill(wasPid, 0) != 0 }
+                check(gone, "content process \(wasPid) gone within 10 s of close")
+            }
+            if perf { afterClose(dash) }
+            _ = copied
+        }
+
+        // MARK: perf
+
+        /// The window's cost alone, in a fresh process: idle before, cold open, Flow
+        /// still for 60 s, close, idle after. Nothing else runs first, so the app
+        /// figures compare with today's window.
+        mutating func perfOnly(_ m: AppModel) {
+            guard let res = Bundle.main.resourceURL?.appendingPathComponent("web") else { return }
+            let me = getpid()
+            _ = WebProbe.waitUntil(3) { false }
+            info("perf before open: app \(footprint(me)), cputime \(cpu(me) ?? -1) s")
+            let dash = WebDashboard(model: m, root: res, offscreen: true)
+            m.webOpen = { [weak dash] d in dash?.open(d) }
+            autoreleasepool {
+                dash.show()
+                let ready = WebProbe.waitUntil(10) { dash.ready }
+                check(ready, "cold open: ready in \(dash.openMs ?? -1) ms", "first data \(Int(dash.pageTimes["firstData"] ?? -1)) ms after page t0")
+            }
+            var wc: pid_t?
+            autoreleasepool { measure(dash, m); wc = WebProbe.contentPid(dash.web) }
+            autoreleasepool { dash.closeWindow() }
+            _ = WebProbe.waitUntil(2) { false }
+            check(dash.weakWeb == nil && dash.weakHost == nil, "web view and host released after close")
+            if let wc { check(WebProbe.waitUntil(10) { kill(wc, 0) != 0 }, "content process \(wc) gone within 10 s of close") }
+            afterClose(dash)
+        }
+
+        mutating func measure(_ dash: WebDashboard, _ m: AppModel) {
+            guard let wc = WebProbe.contentPid(dash.web) else { note("perf: no content pid"); return }
+            let me = getpid()
+            _ = WebProbe.js(dash.web, "app.flow.clear(); document.activeElement?.blur(); return true")
+            _ = WebProbe.waitUntil(2) { false }
+            let f0 = WebProbe.js(dash.web, "return [app.stats.frames, JSON.stringify(app.stats.draws)]") as? [Any]
+            let c0 = (cpu(me), cpu(wc)), m0 = (footprint(me), footprint(wc))
+            info("perf open t0: app \(me) \(m0.0), WebContent \(wc) \(m0.1)")
+            _ = WebProbe.waitUntil(60) { false }
+            let c1 = (cpu(me), cpu(wc)), m1 = (footprint(me), footprint(wc))
+            let f1 = WebProbe.js(dash.web, "return [app.stats.frames, JSON.stringify(app.stats.draws)]") as? [Any]
+            let pct = { (a: Double?, b: Double?) in (a != nil && b != nil) ? String(format: "%.2f%%", (b! - a!) / 60 * 100) : "?" }
+            info("perf Flow open still 60 s: app CPU \(pct(c0.0, c1.0)) (\(c0.0 ?? -1) -> \(c1.0 ?? -1) s), WebContent CPU \(pct(c0.1, c1.1)) (\(c0.1 ?? -1) -> \(c1.1 ?? -1) s)")
+            info("perf Flow open after 60 s: app \(m1.0), WebContent \(m1.1)")
+            check("\(f0 ?? [])" == "\(f1 ?? [])", "frames and draws flat over 60 s still", "before \(f0 ?? []), after \(f1 ?? [])")
+            // A reopen, timed.
+            dash.requestClose()
+            _ = WebProbe.waitUntil(1) { false }
+            dash.show()
+            _ = WebProbe.waitUntil(10) { dash.ready }
+            info("perf reopen: ready in \(dash.openMs ?? -1) ms, first data \(Int(dash.pageTimes["firstData"] ?? -1)) ms after page t0")
+        }
+
+        mutating func afterClose(_ dash: WebDashboard) {
+            let me = getpid()
+            info("perf closed t0: app \(footprint(me))")
+            let c0 = cpu(me)
+            _ = WebProbe.waitUntil(30) { false }
+            let c1 = cpu(me)
+            info("perf closed after 30 s: app \(footprint(me)), app CPU \(c0 != nil && c1 != nil ? String(format: "%.2f%%", (c1! - c0!) / 30 * 100) : "?")")
+        }
+
+        func cpu(_ pid: pid_t) -> Double? {
+            let r = Runner.run("/bin/ps", ["-o", "cputime=", "-p", String(pid)], timeout: 5)
+            let s = String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = s.split(separator: ":").compactMap { Double($0) }
+            guard !parts.isEmpty else { return nil }
+            return parts.reduce(0) { $0 * 60 + $1 }
+        }
+
+        func footprint(_ pid: pid_t) -> String {
+            let r = Runner.run("/usr/bin/footprint", ["-p", String(pid)], timeout: 20)
+            let text = String(decoding: r.out, as: UTF8.self)
+            let pick = text.split(separator: "\n").filter { $0.contains("phys_footprint") }.map { $0.trimmingCharacters(in: .whitespaces) }
+            return pick.isEmpty ? "footprint unread" : pick.joined(separator: ", ")
+        }
+
+        // MARK: helpers
+
+        func saveNative(_ view: NSView?, _ name: String) {
+            guard let v = view, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name))
+        }
+
+        mutating func snapshot(_ dash: WebDashboard, _ name: String) {
+            guard let web = dash.web else { return }
+            var image: NSImage?
+            var done = false
+            web.takeSnapshot(with: nil) { i, _ in image = i; done = true }
+            _ = WebProbe.waitUntil(10) { done }
+            guard let img = image, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else {
+                check(false, "takeSnapshot of the page", name)
+                return
+            }
+            try? png.write(to: out.appendingPathComponent(name))
+            info("snapshot \(name) \(rep.pixelsWide)x\(rep.pixelsHigh)")
+        }
+    }
+
+    // MARK: run loop helpers
+
+    /// Spins the run loop until the condition holds or the time is up, draining a pool per turn.
+    static func waitUntil(_ seconds: TimeInterval, _ cond: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if cond() { return true }
+            autoreleasepool { _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        }
+        return cond()
+    }
+
+    /// Runs a function body in the page and waits for its value.
+    static func js(_ web: WKWebView?, _ body: String, _ args: [String: Any] = [:], wait: TimeInterval = 5) -> Any? {
+        guard let web else { return nil }
+        var done = false
+        var value: Any?
+        web.callAsyncJavaScript(body, arguments: args, in: nil, in: .page) { result in
+            switch result {
+            case .success(let v): value = v
+            case .failure(let e): value = ["jsError": "\(e)"]
+            }
+            done = true
+        }
+        _ = WebProbe.waitUntil(wait) { done }
+        return value
+    }
+
+    static func contentPid(_ web: WKWebView?) -> pid_t? {
+        guard let web, web.responds(to: NSSelectorFromString("_webProcessIdentifier")) else { return nil }
+        let n = (web.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
+        return n > 0 ? n : nil
+    }
+}
+
