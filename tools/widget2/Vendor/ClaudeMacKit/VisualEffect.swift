@@ -2,13 +2,17 @@ import AppKit
 import SwiftUI
 
 /// The system's translucent backdrop: whatever is behind the window shows
-/// through, blurred, the way macOS menus and popovers do. Shared with the other
-/// Claude-made Mac apps; see ~/.claude/features/macos-menubar-widget.md §14.
-struct VisualEffect: NSViewRepresentable {
-    var material: NSVisualEffectView.Material
-    var cornerRadius: CGFloat = 0
+/// through, blurred, the way macOS menus and popovers do.
+public struct VisualEffect: NSViewRepresentable {
+    public var material: NSVisualEffectView.Material
+    public var cornerRadius: CGFloat
 
-    func makeNSView(context: Context) -> NSVisualEffectView {
+    public init(material: NSVisualEffectView.Material, cornerRadius: CGFloat = 0) {
+        self.material = material
+        self.cornerRadius = cornerRadius
+    }
+
+    public func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
         v.material = material
         v.blendingMode = .behindWindow
@@ -21,7 +25,7 @@ struct VisualEffect: NSViewRepresentable {
         return v
     }
 
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+    public func updateNSView(_ v: NSVisualEffectView, context: Context) {
         v.material = material
         v.layer?.cornerRadius = cornerRadius
     }

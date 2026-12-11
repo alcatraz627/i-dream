@@ -39,6 +39,8 @@ bash tools/widget2/make-icon.sh   # rebuild AppIcon.icns after editing icon.svg
 - The widget reads the status contract only. A new field goes into the contract
   first.
 - It follows the shared Mac app standard:
-  `~/.claude/features/macos-menubar-widget.md` §15. It already had the full app
-  menu and Dock presence (`Sources/App.swift`) before that standard was written,
-  and keeps `LSUIElement`.
+  `~/.claude/features/macos-menubar-widget.md` §15, and keeps `LSUIElement`.
+- The app menu, Dock presence and `VisualEffect` come from the shared kit,
+  vendored in `Vendor/ClaudeMacKit/` and compiled with `Sources/` by `build.sh`.
+  Do not edit that copy: edit the kit (`~/Code/Claude/claude-mac-kit`) and run
+  its `scripts/kit-sync.sh`. `App.swift` adds only the File > Refresh item.

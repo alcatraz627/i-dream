@@ -18,7 +18,7 @@ BUILD_APP="$HERE/build/$APP_NAME.app"
 INSTALL_APP="$HOME/Applications/$APP_NAME.app"
 
 SOURCES=()
-while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$HERE/Sources" -name '*.swift' | sort)
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$HERE/Sources" "$HERE/Vendor/ClaudeMacKit" -name '*.swift' | sort)
 src_hash() { cat "${SOURCES[@]}" | shasum | cut -c1-10; }
 
 if [[ "${1:-}" == "--status" ]]; then
@@ -37,6 +37,15 @@ if [[ "${1:-}" == "--status" ]]; then
   echo "Running:   $(pgrep -x "$APP_NAME" | tr '\n' ' ' || true)"
   launchctl print "gui/$(id -u)/$BUNDLE_ID" >/dev/null 2>&1 && echo "At login:  yes ($BUNDLE_ID)" || echo "At login:  no"
   exit 0
+fi
+
+# Vendor/ClaudeMacKit is a copy of the shared kit, compiled with the app's own
+# sources. When the kit sits beside the repo, say so if the copy has drifted.
+# A warning only: a fresh clone has no kit.
+KIT_SYNC="$HOME/Code/Claude/claude-mac-kit/scripts/kit-sync.sh"
+if [[ -x "$KIT_SYNC" ]]; then
+  "$KIT_SYNC" --check "$HERE" >/dev/null ||
+    echo "[build] WARN: Vendor/ClaudeMacKit differs from the kit; run $KIT_SYNC"
 fi
 
 echo "Building $APP_NAME $VERSION"

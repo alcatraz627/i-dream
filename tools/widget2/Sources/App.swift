@@ -37,7 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let host = NSHostingController(rootView: DropdownView(model: model, height: DropdownView.height, openLogs: { [weak self] in self?.openLogs() }))
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host
-        NSApp.mainMenu = mainMenu()
+        let refresh = NSMenuItem(title: "Refresh", action: #selector(menuRefresh), keyEquivalent: "r")
+        refresh.target = self
+        AppMenu.install(appName: "i-dream", menus: [("File", [refresh])])
 
         model.openDashboard = { [weak self] in self?.showDashboard() }
 
@@ -111,47 +113,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return m
     }
 
-    /// The menu bar the app shows while the dashboard is open. Cmd+W and
-    /// Cmd+Q only work because these items carry them as key equivalents.
-    private func mainMenu() -> NSMenu {
-        let bar = NSMenu()
-        func top(_ title: String, _ items: [NSMenuItem]) {
-            let host = NSMenuItem()
-            let m = NSMenu(title: title)
-            items.forEach(m.addItem)
-            host.submenu = m
-            bar.addItem(host)
-        }
-        func item(_ t: String, _ a: Selector?, _ k: String, _ target: AnyObject? = nil) -> NSMenuItem {
-            let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
-            i.target = target
-            return i
-        }
-        top("i-dream", [
-            item("About i-dream", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
-            .separator(),
-            item("Hide i-dream", #selector(NSApplication.hide(_:)), "h"),
-            .separator(),
-            item("Quit i-dream", #selector(NSApplication.terminate(_:)), "q"),
-        ])
-        top("File", [
-            item("Refresh", #selector(menuRefresh), "r", self),
-            .separator(),
-            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
-        ])
-        top("Edit", [
-            item("Copy", #selector(NSText.copy(_:)), "c"),
-            item("Select All", #selector(NSText.selectAll(_:)), "a"),
-        ])
-        let win = [
-            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
-            item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
-        ]
-        top("Window", win)
-        NSApp.windowsMenu = bar.items.last?.submenu
-        return bar
-    }
-
     @objc private func menuDashboard() { model.pane = .flow; showDashboard() }
     @objc private func menuRefresh() { model.refresh() }
     @objc private func menuLogs() { openLogs() }
@@ -176,8 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             // icon sits beside the title the way document windows show theirs.
             w.isOpaque = false
             w.backgroundColor = .clear
-            w.representedURL = Bundle.main.bundleURL
-            w.standardWindowButton(.documentIconButton)?.image = NSApp.applicationIconImage
+            MainActor.assumeIsolated { DockPresence.decorate(w) }
             w.isReleasedWhenClosed = false
             w.contentMinSize = NSSize(width: 1000, height: 600)
             let host = NSHostingView(rootView: DashboardView(model: model))
@@ -193,8 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.logOpen("dashboard")
         // While the window is open the app is a regular app: Dock icon,
         // app-switcher entry, and its own menu bar, unless Settings turns that off.
-        if Self.showsInSwitcher { NSApp.setActivationPolicy(.regular) }
-        NSApp.activate(ignoringOtherApps: true)
+        MainActor.assumeIsolated { DockPresence.windowOpened() }
         window?.makeKeyAndOrderFront(nil)
     }
 
@@ -207,18 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.markLooked()
         model.visible = popover.isShown
         // Back to a menu bar item only once the window has gone.
-        DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
-    }
-
-    /// The Settings switch "Show in Dock and app switcher", the same key every
-    /// Claude-made Mac app uses. Off unless the owner switches it on.
-    static let switcherKey = "appSwitcher"
-    static var showsInSwitcher: Bool { UserDefaults.standard.object(forKey: switcherKey) as? Bool ?? false }
-
-    /// Apply the switch now, while the dashboard that holds it is open.
-    static func applySwitcher(windowOpen: Bool) {
-        NSApp.setActivationPolicy(windowOpen && showsInSwitcher ? .regular : .accessory)
-        if windowOpen { NSApp.activate(ignoringOtherApps: true) }
+        DockPresence.windowClosed()
     }
 
     /// Clicking the Dock icon with the window closed reopens it.
