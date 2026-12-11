@@ -28,6 +28,8 @@ export function create(root, theme, api) {
   const trackFoot = h("div", { class: "track-foot" });
   const cardEl = h("div", { class: "cycle-card-host" });
   const chainEl = h("div", { class: "chain" });
+  /** What the look drew in the chain while the "no findings" line stands in its place. */
+  let chainKept = null;
   const chainHead = h("h2", { class: "card-title" });
   const body = h("div", { class: "flow-body" },
     hero,
@@ -101,8 +103,10 @@ export function create(root, theme, api) {
     fill(chainHead, "Landing", h("span", { class: "n" }, flow.chainNote),
       flow.chainTotal > flow.chain.length ? h("button", { class: "linkish all", data: { act: "all-landing" },
         on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "none" } } }) } }, `All ${flow.chainTotal} in Landing`) : null);
+    // The look's own rows come back before it draws: it may not know they were taken out for the "no findings" line.
+    if (rows.length && chainKept) { chainEl.replaceChildren(...chainKept); chainKept = null; }
     ch.update(rows);
-    if (!rows.length) chainEl.replaceChildren(h("div", { class: "muted" }, "no named findings yet"));
+    if (!rows.length) { chainKept ??= [...chainEl.childNodes]; chainEl.replaceChildren(h("div", { class: "muted" }, "no named findings yet")); }
     const chips = [];
     if (flow.latest) chips.push({ text: flow.latest.text, title: "The latest cycle", tone: flow.latest.produced ? "ok" : null });
     if (meta?.verify) chips.push({ text: meta.verify.text, tone: meta.verify.sev === "ok" ? "ok" : "bad" });
