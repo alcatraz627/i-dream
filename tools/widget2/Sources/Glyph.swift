@@ -83,7 +83,10 @@ enum StatusFace {
         if r.awaitingItems > 0 { parts.append("\(plural(r.awaitingItems, "item")) waiting on you") }
         // The source's id and its raw reason belong in the Ledger pane, not a tooltip.
         if !r.dead.isEmpty { parts.append("\(plural(r.dead.count, "source")) stopped sending") }
-        if !r.daemonRunning { parts.append("daemon \(r.daemonWord), last cycle \(ageText(r.lastCycle.map { r.now.timeIntervalSince($0) })) ago") }
+        if !r.daemonRunning {
+            parts.append("daemon \(r.daemonWord)")
+            parts.append("last cycle \(ageText(r.lastCycle.map { r.now.timeIntervalSince($0) })) ago")
+        }
         // One idea per line: a tooltip that runs on is read as noise.
         return parts.joined(separator: "\n")
     }

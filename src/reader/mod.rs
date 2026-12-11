@@ -452,7 +452,7 @@ fn page_ready(script: &Path, addr: std::net::SocketAddr, retry_wait: std::time::
             return Ok(());
         }
     }
-    anyhow::bail!("the decision-page server on :5106 is not answering, so the page could not be published; start it and rerun")
+    anyhow::bail!("the decision-page server is not answering\nstart it on :5106 and rerun")
 }
 
 /// The answer's shape and the voice rules for the owner-facing fields. Code

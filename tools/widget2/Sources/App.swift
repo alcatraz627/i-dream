@@ -211,9 +211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     /// The Settings switch "Show in Dock and app switcher", the same key every
-    /// Claude-made Mac app uses. On unless switched off.
+    /// Claude-made Mac app uses. Off unless the owner switches it on.
     static let switcherKey = "appSwitcher"
-    static var showsInSwitcher: Bool { UserDefaults.standard.object(forKey: switcherKey) as? Bool ?? true }
+    static var showsInSwitcher: Bool { UserDefaults.standard.object(forKey: switcherKey) as? Bool ?? false }
 
     /// Apply the switch now, while the dashboard that holds it is open.
     static func applySwitcher(windowOpen: Bool) {

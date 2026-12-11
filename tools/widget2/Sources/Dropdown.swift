@@ -136,7 +136,8 @@ struct DropdownView: View {
                         .hint(r.idleNow ? "Idle now, a cycle may start" : "Active now", help)
                     Text("i-dream").font(F.title).foregroundStyle(P.fg)
                     Text(metaLine(r)).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
-                        .hint(r.lastProductive.map { "Last productive cycle \(absoluteTime($0))" } ?? "No productive cycle yet", help)
+                        .hint((r.lastProductive.map { "Last productive cycle \(absoluteTime($0))" } ?? "No productive cycle yet")
+                              + (r.lastCycle.map { "\nLast cycle \(ageText(r.now.timeIntervalSince($0))) ago" } ?? ""), help)
                     Spacer(minLength: 4)
                     HStack(spacing: 5) {
                         Dot(color: P.sev(mood.sev))
@@ -166,8 +167,8 @@ struct DropdownView: View {
 
     private func metaLine(_ r: Record) -> String {
         let prod = r.lastProductive.map { "productive \(ageText(r.now.timeIntervalSince($0))) ago" } ?? "never productive"
-        let cyc = r.lastCycle.map { "cycle \(ageText(r.now.timeIntervalSince($0))) ago" + (r.idleNow ? ", idle" : "") } ?? ""
-        return "\(r.version) · \(prod)" + (cyc.isEmpty ? "" : " · \(cyc)")
+        // The last cycle's age is in the hover; idle is the moon icon beside it.
+        return "\(r.version) · \(prod)"
     }
 
     private func stripLink(_ icon: String, _ n: String, _ noun: String, _ d: Dive, _ phrase: String, alert: Bool = false) -> some View {
@@ -384,13 +385,14 @@ struct DropdownView: View {
         if s.newAwaiting > 0 { parts.append("\(plural(s.newAwaiting, "more item")) waiting on you") }
         if s.movedEffects > 0 { parts.append(plural(s.movedEffects, "effect") + " moved") }
         let lead = s.first ? "FIRST LOOK" : "SINCE YOU LAST LOOKED, \(ageText(s.ago).uppercased()) AGO"
-        let body = s.first ? "nothing to compare yet; the next open compares against this one" : (parts.isEmpty ? "nothing moved" : parts.joined(separator: " · "))
+        let body = s.first ? "nothing to compare yet" : (parts.isEmpty ? "nothing moved" : parts.joined(separator: " · "))
         let shown = s.changes.prefix(4)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(lead).font(F.label).tracking(0.6).foregroundStyle(P.fg3)
                 if s.changes.isEmpty {
                     Text(body).font(F.meta).foregroundStyle(s.anything ? P.fg : P.fg2).fixedSize(horizontal: false, vertical: true)
+                        .hint(s.first ? "The next open compares against this one" : "Changes since you last looked", help)
                 }
             }
             ForEach(Array(shown)) { c in

@@ -281,7 +281,7 @@ struct ControlsTab: View {
     private var jobs: [JobRow] { model.record?.jobs ?? [] }
     @AppStorage("ui.scale") private var scale = "S"
     @AppStorage("ui.appearance") private var appearance = "system"
-    @AppStorage(AppDelegate.switcherKey) private var inSwitcher = true
+    @AppStorage(AppDelegate.switcherKey) private var inSwitcher = false
 
     private static let modules: [(key: String, name: String, what: String)] = [
         ("dreaming", "Dreaming", "Finds patterns and links across your sessions"),

@@ -550,7 +550,7 @@ enum Probe {
         // A stopped source is added so its line is always checked, whatever today's data holds.
         var tipRecord = model(status, reader).record
         tipRecord?.sources.append(Source(id: "ingest-queue", icon: "tray", health: .dead,
-                                         reason: "oldest unconsumed 4d (SLA 48h)", consumer: "", writtenAge: nil,
+                                         reason: "oldest item waiting 4d", consumer: "", writtenAge: nil,
                                          readAge: nil, cadence: nil, events: nil, path: nil, fix: nil,
                                          isLane: true, isDomain: false))
         let tip = StatusFace.tooltip(tipRecord)

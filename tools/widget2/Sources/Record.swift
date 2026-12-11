@@ -829,8 +829,8 @@ enum RecordBuilder {
         }
         for e in r.effects where e.gateCandidate {
             rows.append(Row(
-                id: "gate-" + e.slug, icon: "lock.shield", title: "Gate candidate: \(e.slug)",
-                detail: "\(e.total) events in all, \(e.last7) this week against \(e.prior7) the week before; past 20 events a slug needs a hook, not more text",
+                id: "gate-" + e.slug, icon: "lock.shield", title: "Needs a hook",
+                detail: "\(e.slug) · \(e.total) events, \(e.last7) this week",
                 sev: .wait, age: e.last.map { r.now.timeIntervalSince($0) }, ageNote: "last event",
                 dive: Dive(pane: .landing, scope: .slug(e.slug))))
         }
@@ -879,8 +879,8 @@ enum RecordBuilder {
         // The installed build is newer than the running daemon: a real fault.
         // Source newer than the build is a change in progress, and goes under Quiet.
         if s.build?.daemon_stale == true {
-            rows.append(Row(id: "build", icon: "hammer", title: "The daemon is still running the previous build",
-                            detail: "it moves to the installed build when restarted: scripts/install.sh restarts it", sev: .warn, dive: Dive(pane: .flow)))
+            rows.append(Row(id: "build", icon: "hammer", title: "Daemon is on the previous build",
+                            detail: "Restart it to load the new build", sev: .warn, dive: Dive(pane: .flow)))
         }
         // The weekly job's failure already has its own row above.
         for j in s.jobs where !j.label.hasSuffix("reader-weekly") {

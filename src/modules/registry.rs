@@ -642,7 +642,7 @@ impl Lane {
                 None => (LaneStatus::Green, "queue empty".to_string()),
                 Some(age) => (
                     classify_backlog(age, cadence),
-                    format!("oldest unconsumed {} (SLA {}h)", fmt_age(age), self.cadence_hours),
+                    format!("oldest item waiting {}", fmt_age(age)),
                 ),
             },
             LaneCheck::Existence => {
