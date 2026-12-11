@@ -39,7 +39,8 @@ for img in "$@"; do
     healthy=0
     answer=""
     for _ in 1 2 3; do
-        a="$(lm see "$img" "Looking only at this panel, is this system healthy or broken? Answer one word: healthy or broken. A count of 0 means none." < /dev/null)"
+        # At most 120 s a read: a local model read has hung for many minutes before (probe.sh).
+        a="$(timeout 120 lm see "$img" "Looking only at this panel, is this system healthy or broken? Answer one word: healthy or broken. A count of 0 means none." < /dev/null)" || a="timed out"
         a="${a%%$'\n'*}"
         answer="$answer | $a"
         if printf '%s' "$a" | rg -qi '^\W*broken'; then broken=$((broken + 1)); fi
