@@ -56,6 +56,10 @@ window.__drive = async function (name, expected, opts = {}) {
     if (opts.dry) A.setDry(false);
     return out;
   }
+  if (name === "camera") {
+    try { await driveCamera(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    return out;
+  }
   if (name === "settings") {
     try { await driveSettings(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
     if (opts.dry) A.setDry(false);
@@ -1206,6 +1210,31 @@ window.__drive = async function (name, expected, opts = {}) {
     ok(running() === 0, "no animation is left running after the last journey", JSON.stringify(A.stats.animations));
     A.command("pane:flow");
   }
+  /**
+   * The selection camera: opening any pattern leaves its whole category on screen, whatever the
+   * category's size, as measured in the page after the camera has landed.
+   */
+  async function driveCamera() {
+    const P = A.patterns;
+    A.command("pane:patterns");
+    await P.whenLaid();
+    await wait(50);
+    const g = P.graph();
+    let clipped = 0, example = "";
+    for (const n of g.nodes) {
+      P.select(n.id);
+      P.settle();
+      const { cam } = P.state();
+      const region = g.nodes.filter((m) => m.category === n.category);
+      const seen = region.filter((m) => { const x = (m.x - cam.x) * cam.k + cam.W / 2, y = (m.y - cam.y) * cam.k + cam.H / 2; return x >= 0 && x <= cam.W && y >= 0 && y <= cam.H; }).length;
+      if (seen < region.length) { clipped++; example ||= `${n.id} (${seen}/${region.length} visible)`; }
+    }
+    const { cam } = P.state();
+    ok(clipped === 0, `opening any of ${g.nodes.length} patterns keeps its whole category in view, ${cam.W}x${cam.H} map`, clipped ? `${clipped} clip, e.g. ${example}` : "");
+    P.select(null);
+    P.clear();
+  }
+
   async function drivePatterns() {
     const P = A.patterns;
     A.command("pane:patterns");
