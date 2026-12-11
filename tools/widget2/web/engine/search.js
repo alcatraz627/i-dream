@@ -248,8 +248,8 @@ export function create(root, api) {
     } else if (failed || s?.state === "failed") {
       note.classList.add("warn");
       note.title = s?.error ?? String(failed?.message ?? "");
-      note.append(h("button", { class: "linkish", data: { act: "index-retry" }, on: { click: () => { failed = null; bridge.post("indexReload"); render(); } } }, "Try again"),
-        h("span", {}, "index unavailable"));
+      note.append(h("span", {}, "index unavailable ·"),
+        h("button", { class: "linkish", data: { act: "index-retry" }, on: { click: () => { failed = null; bridge.post("indexReload"); render(); } } }, "Try again"));
     } else {
       note.title = "";
     }
