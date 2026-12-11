@@ -1,0 +1,10 @@
+web-survey-flow-dark|theme=survey&t=dark&p=flow|1240x820
+web-survey-flow-light|theme=survey&t=light&p=flow|1240x820
+web-survey-patterns-dark|theme=survey&t=dark&p=patterns|1240x820
+web-survey-patterns-light|theme=survey&t=light&p=patterns|1240x820
+web-survey-patterns-selected-dark|theme=survey&t=dark&p=patterns&sel=@group3|1240x820
+web-survey-patterns-selected-light|theme=survey&t=light&p=patterns&sel=@group3|1240x820
+web-survey-ledger-dark|theme=survey&t=dark&p=ledger|1240x820
+web-survey-reduced-motion-flow-dark|theme=survey&t=dark&p=flow&motion=reduce|1240x820
+web-survey-after-switch-patterns-dark|switch=survey&t=dark&p=patterns&sel=@group3|1240x820
+web-survey-e9-small-regions-light|theme=survey&t=light&p=patterns&size=L|1000x600
