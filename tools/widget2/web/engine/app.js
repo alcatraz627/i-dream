@@ -15,6 +15,7 @@ import { stats, animate, reducedMotion } from "./scheduler.js";
 import { watchCount, observeResize } from "./observe.js";
 import * as flowPane from "./flow.js";
 import * as patternsPane from "./patterns.js";
+import * as ledgerPane from "./ledger.js";
 
 const t0 = performance.now();
 const H = new URLSearchParams(location.hash.slice(1));
@@ -23,6 +24,7 @@ const SCALE = { S: 1, M: 1.12, L: 1.26 };
 let theme = null;
 let flow = null;
 let patterns = null;
+let ledger = null;
 
 window.app = {
   ready: false,
@@ -32,6 +34,7 @@ window.app = {
   command,
   dive: (d) => nav.dive(d),
   snapshot: () => snapshot.capture(),
+  restore: (s) => snapshot.restore(s),
   watches: watchCount,
   actions: bridge.actions,
   setDry: bridge.setDry,
@@ -101,12 +104,17 @@ async function boot() {
   patterns.hide();
   nav.register("patterns", patterns);
   window.app.patterns = patterns.api;
+  ledger = ledgerPane.create(document.getElementById("panes"), theme, apiFor("ledger"));
+  ledger.hide();
+  nav.register("ledger", ledger);
+  window.app.ledger = ledger.api;
   nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? HINTS.work); snapshot.changed(); });
 
   store.on("prefs", (p) => { applyPrefs(p); side.update({ prefs: p }); });
-  store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); flow.setData({ meta: m }); });
-  store.on("copy", (c) => { flow.setData({ copy: c }); patterns.setData({ copy: c }); });
+  store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); flow.setData({ meta: m }); ledger.setData({ meta: m }); });
+  store.on("copy", (c) => { flow.setData({ copy: c }); patterns.setData({ copy: c }); ledger.setData({ copy: c }); });
   store.on("patterns", (p) => patterns.setData({ patterns: p }));
+  store.on("ledger", (l) => ledger.setData({ ledger: l }));
   store.on("flow", (f) => { side.update({ flow: f }); flow.setData({ flow: f }); });
 
   const man = await bridge.post("manifest");
@@ -130,6 +138,7 @@ async function boot() {
 /** Browser lane only: hash parameters put the page in the state a frame names. */
 async function fixtureState() {
   if (H.get("p") === "patterns") return patternsState();
+  if (H.get("p") === "ledger") return ledgerState();
   const f = window.app.flow;
   const X = window.__FIXTURE__?.expected ?? {};
   // "@1" names the fixture's second Flow range; "@ordinary" and "@reader" name its cycles.
@@ -168,6 +177,22 @@ async function patternsState() {
   if (H.get("cam")) { const [x, y, k] = H.get("cam").split(",").map(Number); P.camera(x, y, k); }
   if (H.get("hover")) { const id = named[H.get("hover")] ?? H.get("hover"); const at = P.nodeAt(id); if (at) P.hoverAt(at[0], at[1]); }
   if (H.get("terms")) P.openTerms(true);
+}
+
+/** Browser lane: the Ledger states a frame names. "@first" is the first row, "@fix" the first with a fix line. */
+async function ledgerState() {
+  const L = window.app.ledger;
+  nav.go("ledger");
+  const list = (k) => (H.get(k) ? H.get(k).split(",") : []);
+  if (H.get("q") || H.get("states") || H.get("kinds")) L.setFilter({ search: H.get("q") ?? "", states: list("states"), kinds: list("kinds") });
+  if (H.get("j")) for (let i = 0; i < +H.get("j"); i++) document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+  const rows = L.state().rows;
+  const sec = store.get("ledger");
+  const named = { "@first": rows[0], "@fix": [...(sec?.sources ?? []), ...(sec?.retired ?? [])].find((s) => s.fix && rows.includes(s.id))?.id ?? rows[0] };
+  const open = named[H.get("open")] ?? H.get("open");
+  if (open) L.expand(open);
+  if (H.get("terms")) L.openTerms(true);
+  if (H.get("scroll") === "bottom") { const s = document.querySelector(".pane-ledger .pane-scroll"); s.scrollTop = s.scrollHeight; }
 }
 
 async function runDrive(name) {

@@ -174,3 +174,57 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .pt-high { margin-top: 6px; }
   .pt-tools { margin: 6px 0; }
 }
+
+/* Shared components: an id that opens where it lives, an item's facts, the
+   open-in-claude row, a register table's head. */
+.idchip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.idchip-label { color: var(--text-3); }
+.idchip-open { font: 11px var(--mono); padding: 1px 6px; border-radius: 4px; color: var(--text-2); }
+.idchip-copy, .fields .copy { font-size: 11.5px; color: var(--accent); }
+.idchip-copy:hover, .idchip-open:hover { text-decoration: underline; }
+.fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 0; font-size: 12.5px; }
+.fields dt { color: var(--text-3); }
+.fields dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.fields dd.mono .sel { font: 11px var(--mono); user-select: text; }
+.fields .copy { margin-left: 8px; }
+.fields .tone-warn { color: var(--warn); }
+.oic { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; }
+.oic-label { color: var(--text-3); }
+.oic-cmd { flex-basis: 100%; font: 10.5px var(--mono); color: var(--text-3); overflow-wrap: anywhere; user-select: text; }
+
+/* Ledger: the highlights and filters over the register of sources. Each row
+   sits on the register's grid (--cols); a narrow window drops the columns the
+   open row repeats (read, consumer). */
+.ldg-body { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; container-type: inline-size; }
+.ldg-high { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ldg-high .chip-btn b { font-variant-numeric: tabular-nums; }
+.ldg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ldg-search { display: flex; align-items: center; gap: 7px; height: 28px; width: 270px; padding: 0 9px; border-radius: 7px; }
+.ldg-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+.ldg-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
+.ldg-chips { display: contents; }
+.ldg-mark { width: 8px; height: 8px; border-radius: 2px; border: 1.5px solid currentColor; }
+.ldg-book { --cols: minmax(140px, 1.1fr) 84px 176px 56px 64px minmax(150px, 1.5fr); --barw: 90px; position: relative; padding-bottom: 6px; }
+.ldg-cap { display: flex; align-items: baseline; gap: 10px; padding: 12px 14px 6px 44px; }
+.tbl-head, .ldg-row { display: grid; grid-template-columns: var(--cols); column-gap: 14px; align-items: center; }
+.tbl-head { padding: 4px 14px 5px 44px; }
+.ldg-row { width: 100%; padding: 7px 14px 7px 44px; text-align: left; position: relative; }
+.tbl-c { min-width: 0; }
+.col-events { text-align: right; }
+.tbl-c.col-written { display: flex; align-items: center; gap: 8px; }
+.ldg-name, .ldg-kind { display: block; overflow-wrap: anywhere; }
+.ldg-bar { flex: none; height: 5px; border-radius: 2px; width: calc(var(--f) * var(--barw)); }
+.ldg-row.dim { opacity: .55; }
+.ldg-detail { margin: 4px 14px 10px 44px; }
+.ldg-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin-top: 10px; }
+.ldg-empty { padding: 14px 44px; }
+.ldg-retired { display: block; margin: 8px 0 4px 44px; font-size: 12px; color: var(--text-3); text-align: left; }
+@container (max-width: 700px) {
+  .ldg-book { --cols: minmax(0, 1fr) 76px 118px 52px; --barw: 46px; }
+  .col-read, .col-consumer { display: none; }
+  .ldg-high, .ldg-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .ldg-high > *, .ldg-tools > *, .ldg-chips .fgroup { flex: none; }
+  .ldg-chips { display: flex; gap: 6px 10px; }
+  .ldg-chips .fgroup { flex-wrap: nowrap; }
+  .ldg-search { width: 250px; }
+}

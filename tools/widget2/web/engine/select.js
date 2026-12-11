@@ -24,6 +24,38 @@ export function patternRows(nodes, f) {
       && (!q || p.text.toLowerCase().includes(q) || p.id.includes(q)));
 }
 
+const HEALTH_RANK = { dead: 0, stale: 1, idle: 2, fresh: 3, retired: 4 };
+
+/**
+ * The sources a Ledger filter keeps, as `AppModel.ledgerRows` picks them:
+ * retired ones only once the retired chip is on; any chosen health; lane or
+ * domain; the search in the name, reason, consumer or path (any case). Dead
+ * first, then stale, idle, fresh, retired; within each, the longest since a
+ * write first, with no write at all before any.
+ */
+export function ledgerRows(sec, f) {
+  const states = f?.states ?? new Set(), kinds = f?.kinds ?? new Set();
+  const q = (f?.search ?? "").toLowerCase();
+  const all = [...(sec?.sources ?? []), ...(states.has("retired") ? sec?.retired ?? [] : [])];
+  const age = (s) => (s.age == null ? Infinity : s.age);
+  return all
+    .filter((s) => (!states.size || states.has(s.health))
+      && (!kinds.size || (kinds.has("lane") && s.isLane) || (kinds.has("domain") && s.isDomain))
+      && (!q || [s.id, s.reason, s.consumer, s.path ?? ""].some((t) => t.toLowerCase().includes(q))))
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => (HEALTH_RANK[a.s.health] - HEALTH_RANK[b.s.health]) || (age(b.s) - age(a.s)) || (a.i - b.i))
+    .map((x) => x.s);
+}
+
+/** Each Ledger chip's count: the rows the filters would keep with that chip added (the same union rule). */
+export function ledgerChipCounts(sec, f, healths) {
+  const add = (set, v) => new Set([...set, v]);
+  return {
+    states: Object.fromEntries(healths.map((h) => [h, ledgerRows(sec, { ...f, states: add(f.states, h) }).length])),
+    kinds: Object.fromEntries(["lane", "domain"].map((k) => [k, ledgerRows(sec, { ...f, kinds: add(f.kinds, k) }).length])),
+  };
+}
+
 /** A chip's count: the rows the current filters would keep with that chip added, as today's chips count. */
 export function patternChipCounts(nodes, f, categories, trends) {
   const add = (set, v) => new Set([...set, v]);
