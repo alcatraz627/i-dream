@@ -52,7 +52,14 @@ enum WebProbe {
             m.openURL = { _ in }
             m.record = RecordBuilder.build(status: status, reader: reader, now: now, fetchedAt: at, lastLook: m.lastLook, verify: verify)
             m.reading = .fresh(at)
-            // Swift resolves an id chip's openId with its own index, as the app does.
+            // A first look has nothing to compare, so Changes would be empty: the changes since an
+            // older look stand in, unseen, and are kept in the probe's own history.
+            let older = olderLookChanges(m.record!, status: status)
+            m.record?.since.changes = older
+            m.recordChanges(older)
+            // Swift resolves an id chip's openId with its own index, as the app does; the page
+            // searches the same bytes.
+            m.keepIndexBytes = true
             if let indexFile { m.indexFixture = indexFile; m.loadIndex(sync: true) }
             return m
         }
@@ -219,6 +226,53 @@ enum WebProbe {
         }
     }
 
+    /// The changes since a look two days back that saw all but one recon cluster,
+    /// one awaiting item and one live hint fewer, and every slug one lower: a row
+    /// of most change kinds, whatever today's record holds.
+    static func olderLookChanges(_ r: Record, status: StatusDoc) -> [Change] {
+        let look = LastLook(at: r.now.addingTimeInterval(-2 * 86400), clusterIds: Array(r.reconClusters.map(\.id).dropFirst()), landed: 0,
+                            awaitingItems: max(0, r.awaitingItems - 1), week: "an older week",
+                            slugLast7: Dictionary(r.effects.map { ($0.slug, $0.last7 + 1) }, uniquingKeysWith: { a, _ in a }),
+                            liveIds: (status.interventions.live_items ?? []).dropFirst().map(\.id), proposalStatus: [:])
+        return RecordBuilder.changes(r, since: look, status: status)
+    }
+
+    /// Swift's own search results for twelve queries: each group's kind, total,
+    /// shown items in order, and where each shown item lives. What the page's
+    /// select.js must equal. Words come from today's index and record.
+    static func searchStates(_ m: AppModel) -> [[String: Any]] {
+        guard let doc = m.index, let r = m.record else { return [] }
+        let pattern = String(r.patterns.first?.id.prefix(8) ?? "")
+        let finding = r.findings.first?.cluster ?? "c-"
+        let slug = r.effects.first?.slug ?? "atone"
+        let drawn = Set(r.patterns.map(\.id))
+        let deep = doc.entries.first { $0.kind == "pattern" && !drawn.contains($0.id) }
+        let deepWords = deep.map { $0.title.split(separator: " ").filter { $0.count > 4 }.prefix(2).joined(separator: " ") } ?? "agent"
+        let queries = ["", "claim", "CLAIM reading", "hook", pattern.uppercased(), finding, slug, deepWords,
+                       "nudge", "  verify   the ", "zzzz-nothing", "e"]
+        return queries.map { q in
+            let groups = SearchIndex.results(doc, q)
+            return ["query": q, "flat": SearchIndex.flat(groups).count,
+                    "groups": groups.map { g in
+                        ["kind": g.kind, "total": g.total, "uids": g.shown.map(\.uid),
+                         "homes": g.shown.map { e in m.home(e).map { WindowDoc.diveDict($0) as Any } ?? NSNull() }] as [String: Any]
+                    }]
+        }
+    }
+
+    /// How an id with several kinds resolves, and how the card names a link: Swift's `resolve` and first-by-id.
+    static func resolveStates(_ m: AppModel) -> [[String: Any]] {
+        guard let doc = m.index else { return [] }
+        let shared = doc.byId.filter { $0.value.count > 1 }.keys.sorted().prefix(20)
+        // Linked ids from every kind that links, spread across the index rather than its first rows.
+        let all = Array(Set(doc.entries.flatMap { $0.related ?? [] })).sorted()
+        let linked = stride(from: 0, to: all.count, by: max(1, all.count / 40)).map { all[$0] }
+        return (Array(shared) + linked + ["zzzz-no-such-id"]).map { id in
+            ["id": id, "resolves": AppModel.resolve(id, in: doc)?.uid ?? NSNull(),
+             "first": doc.entries.first { $0.id == id }?.uid ?? NSNull()]
+        }
+    }
+
     /// Findings copied from the record with one fact changed each, so every
     /// chain state is drawn whatever today's data holds.
     static func demoChain(_ r: Record) -> [[String: Any]] {
@@ -268,6 +322,8 @@ enum WebProbe {
         exp["ledgerStates"] = ledgerStates(m)
         exp["readerStates"] = readerStates(m)
         exp["landingStates"] = landingStates(m)
+        exp["searchStates"] = searchStates(m)
+        exp["resolveStates"] = resolveStates(m)
         write("expected", json(exp))
         let reading: [String: Any] = [
             "loading": ["state": "loading"],
@@ -454,6 +510,13 @@ enum WebProbe {
                         let res = WebProbe.js(dash.web, source + "\nreturn await window.__drive(p, e, {dry: true});", ["e": rexp, "p": pane], wait: 30) as? [String]
                         for l in res ?? ["FAIL drive.js (\(pane)) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive \(pane): ").replacingOccurrences(of: "FAIL ", with: "FAIL drive \(pane): ")) }
                     }
+                    var sexp = (exp as? [String: Any]) ?? [:]
+                    sexp["searchStates"] = WebProbe.searchStates(m)
+                    sexp["resolveStates"] = WebProbe.resolveStates(m)
+                    for pane in ["search", "changes"] {
+                        let res = WebProbe.js(dash.web, source + "\nreturn await window.__drive(p, e, {dry: true});", ["e": sexp, "p": pane], wait: 60) as? [String]
+                        for l in res ?? ["FAIL drive.js (\(pane)) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive \(pane): ").replacingOccurrences(of: "FAIL ", with: "FAIL drive \(pane): ")) }
+                    }
                     m.open(Dive(pane: .flow))
                     _ = WebProbe.waitUntil(0.5) { false }
                 } else { check(false, "drive.js readable from the source tree", src.path) }
@@ -464,13 +527,7 @@ enum WebProbe {
             autoreleasepool {
                 var dives: [(String, Dive)] = (r.you + r.system + r.quiet).map { ("row \"\($0.title)\"", $0.dive) }
                 dives += r.patterns.prefix(12).map { ("constellation mark \($0.id.prefix(8))", Dive(pane: .patterns, scope: .pattern($0.id))) }
-                var rc = r
-                let look = LastLook(at: r.now.addingTimeInterval(-2 * 86400), clusterIds: Array(rc.reconClusters.map(\.id).dropFirst()), landed: 0,
-                                    awaitingItems: max(0, rc.awaitingItems - 1), week: "an older week",
-                                    slugLast7: Dictionary(rc.effects.map { ($0.slug, $0.last7 + 1) }, uniquingKeysWith: { a, _ in a }),
-                                    liveIds: (status.interventions.live_items ?? []).dropFirst().map(\.id), proposalStatus: [:])
-                rc.since.changes = RecordBuilder.changes(rc, since: look, status: status)
-                dives += rc.since.changes.map { ("change \"\($0.kind)\"", $0.dive) }
+                dives += WebProbe.olderLookChanges(r, status: status).map { ("change \"\($0.kind)\"", $0.dive) }
                 // Every Ledger scope, whatever today's rows hold: the last source (often past the fold) and each health.
                 if let s = r.sources.last { dives.append(("ledger source \(s.id)", Dive(pane: .ledger, scope: .source(s.id)))) }
                 dives += Health.allCases.map { ("ledger health \($0.rawValue)", Dive(pane: .ledger, scope: .sourceState($0))) }
@@ -492,16 +549,16 @@ enum WebProbe {
                     } else {
                         let ok = dash.showingNative && m.pane == d.pane && Probe.scopeHolds(m, d)
                         check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) native, scopeHolds", ok ? "" : "native \(dash.showingNative) pane \(m.pane.rawValue)")
-                        if ok, d.pane == .changes, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-changes-from-web-\(tag).png"); nativeShot = true }
+                        if ok, d.pane == .proposals, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-proposals-from-web-\(tag).png"); nativeShot = true }
                     }
                 }
                 if !nativeShot {
-                    m.open(Dive(pane: .changes))
+                    m.open(Dive(pane: .proposals))
                     _ = WebProbe.waitUntil(0.4) { false }
-                    saveNative(dash.nativeHost, "native-changes-from-web-\(tag).png")
+                    saveNative(dash.nativeHost, "native-proposals-from-web-\(tag).png")
                 }
                 // A native sidebar click back to Flow hands the window back to the page.
-                m.open(Dive(pane: .changes))
+                m.open(Dive(pane: .proposals))
                 _ = WebProbe.waitUntil(1) { dash.showingNative }
                 let n = dash.diveReplies.count
                 m.pane = .flow
@@ -567,6 +624,9 @@ enum WebProbe {
                 m.open(Dive(pane: .flow))
                 _ = WebProbe.waitUntil(0.5) { false }
             }
+
+            // 7d. Search on the page: the index's cost, two identical reads, cards, unknown ids, and Back.
+            autoreleasepool { searchAndBack(dash, m) }
 
             // 8. The snapshot across close and reopen, by the Dock and by Open Dashboard.
             autoreleasepool {
@@ -722,6 +782,126 @@ enum WebProbe {
             }
             let refused = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: ''}})") as? [String: Any]
             check(refused?["error"] as? String == "refused", "bridge refuses an empty id")
+        }
+
+        /// Search everything on the page, through the real scheme handler and bridge: what the
+        /// index costs the content process, that a second read of the same entries moves
+        /// nothing, that an id with no pane opens the page's card, and that Back walks the
+        /// page's panes, into a native list and out, and steps out of a card first.
+        mutating func searchAndBack(_ dash: WebDashboard, _ m: AppModel) {
+            guard let doc = m.index, let r = m.record, let indexFile = m.indexFixture else { note("no index (pass --index): search in WebKit not exercised"); return }
+            // a. A fresh page holds no index: its cost, measured from that page.
+            dash.requestClose()
+            _ = WebProbe.waitUntil(1) { false }
+            dash.show()
+            _ = WebProbe.waitUntil(10) { dash.ready }
+            _ = WebProbe.waitUntil(2) { false }
+            let wc = WebProbe.contentPid(dash.web)
+            let held0 = (WebProbe.js(dash.web, "return !!app.search.index()") as? Bool) ?? true
+            let f0 = wc.map { footprint($0) } ?? "no pid"
+            let served0 = dash.indexServed
+            let t0 = Date()
+            let res = WebProbe.js(dash.web, "app.searchOverlay.open({keepQuery: false}); app.search.setQuery('claim'); const i = await app.search.ready(20000); "
+                                  + "return [!!i, JSON.stringify(app.stats.index), app.search.state().groups.length]", wait: 30) as? [Any] ?? []
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            _ = WebProbe.waitUntil(3) { false }
+            let f1 = wc.map { footprint($0) } ?? "no pid"
+            check(!held0 && (res[safe: 0] as? Bool) == true && ((res[safe: 2] as? Int) ?? 0) > 0 && dash.indexServed == served0 + 1,
+                  "a fresh page fetches the index once, through the scheme handler, and searches it", "held before \(held0), groups \(res[safe: 2] ?? "?"), served \(served0) -> \(dash.indexServed)")
+            info("index: search open to results in \(ms) ms, including Swift's re-read of the index (its bytes are let go at each close); page stats \(res[safe: 1] ?? "?")")
+            info("index memory, WebContent \(wc.map(String.init) ?? "?"): before the index \(f0); with it loaded and searched \(f1)")
+            snapshot(dash, "native-search-\(tag).png")
+
+            // b. The same entries read again (a new `generated` stamp only): announced, and nothing moves.
+            let fetches = { (WebProbe.js(dash.web, "return app.stats.index.fetches") as? Int) ?? -1 }
+            let raw = (try? Data(contentsOf: indexFile)) ?? Data()
+            let text = String(decoding: raw, as: UTF8.self)
+            func variant(_ name: String, _ change: (String) -> String) -> URL {
+                let u = out.appendingPathComponent("index-\(name)-\(tag).json")
+                try? Data(change(text).utf8).write(to: u)
+                return u
+            }
+            let restamped = variant("restamped") { $0.replacingOccurrences(of: #""generated":"[^"]*""#, with: #""generated":"2099-01-01T00:00:00Z""#, options: .regularExpression) }
+            let v0 = m.indexVersion, seq0 = dash.doc?.sections["index.state"]?.seq ?? 0, n0 = fetches(), s0 = dash.indexServed
+            m.indexFixture = restamped
+            m.loadIndex(sync: true, force: true)
+            _ = WebProbe.waitUntil(1.5) { false }
+            let seq1 = dash.doc?.sections["index.state"]?.seq ?? 0, page1 = (WebProbe.js(dash.web, "return app.store.seqOf('index.state')") as? Int) ?? -1
+            check(m.indexVersion == v0 && seq1 > seq0 && page1 == seq1 && fetches() == n0 && dash.indexServed == s0,
+                  "a second read of the same index is announced and transfers nothing",
+                  "version \(v0 ?? "nil") -> \(m.indexVersion ?? "nil"), index.state seq \(seq0) -> \(seq1) (page holds \(page1)), page fetches \(n0) -> \(fetches()), served \(s0) -> \(dash.indexServed)")
+            // c. One title changed: a new version, fetched once while search is open.
+            let edited = variant("edited") { $0.replacingOccurrences(of: #""title":""#, with: #""title":"probe-edited "#, options: [], range: $0.range(of: #""title":""#)) }
+            m.indexFixture = edited
+            m.loadIndex(sync: true, force: true)
+            let moved = WebProbe.waitUntil(5) { fetches() == n0 + 1 }
+            check(m.indexVersion != v0 && moved && dash.indexServed == s0 + 1, "a read with one entry changed is a new version, fetched once",
+                  "version \(v0 ?? "nil") -> \(m.indexVersion ?? "nil"), page fetches \(n0) -> \(fetches()), served \(s0) -> \(dash.indexServed)")
+            m.indexFixture = indexFile
+            m.loadIndex(sync: true, force: true)
+            _ = WebProbe.waitUntil(5) { fetches() == n0 + 2 }
+            _ = WebProbe.js(dash.web, "app.searchOverlay.close(); return true")
+
+            // d. An id with no pane opens the page's card; Back steps out of it first.
+            if let assoc = doc.entries.first(where: { $0.kind == "association" }) {
+                let pane0 = WebProbe.js(dash.web, "return app.pane()") as? String
+                let rep = WebProbe.js(dash.web, "return await app.openId(i)", ["i": assoc.id]) as? [String: Any]
+                _ = WebProbe.waitUntil(1.5) { (WebProbe.js(dash.web, "return app.search.state().detail") as? String) != nil }
+                let st = WebProbe.js(dash.web, "const s = app.search.state(); const c = document.querySelector('.dcard'); const b = c?.getBoundingClientRect(); "
+                                     + "return [s.open, s.detail, !!b && b.height > 0 && b.top < innerHeight && b.bottom > 0]") as? [Any] ?? []
+                check((rep?["card"] as? [String: Any])?["kind"] as? String == "association" && (st[safe: 0] as? Bool) == true
+                      && (st[safe: 1] as? String) == assoc.uid && (st[safe: 2] as? Bool) == true && !dash.showingNative,
+                      "openId on an association, which no pane carries, opens the page's search card, visible", "reply \(rep ?? [:]), state \(st)")
+                snapshot(dash, "native-search-detail-\(tag).png")
+                dash.command("back")
+                _ = WebProbe.waitUntil(0.6) { false }
+                let after = WebProbe.js(dash.web, "return [app.search.state().open, app.pane()]") as? [Any] ?? []
+                check((after[safe: 0] as? Bool) == false && (after[safe: 1] as? String) == pane0 && !dash.showingNative,
+                      "⌘[ steps out of the card first: the search closes and the pane stays", "\(after), pane before \(pane0 ?? "nil")")
+            } else { note("no association in the index: the card from an id chip not exercised") }
+            // e. An id the index does not know becomes a search for it.
+            _ = WebProbe.js(dash.web, "return await app.openId('zzzz-no-such-id')")
+            _ = WebProbe.waitUntil(0.6) { false }
+            let unk = WebProbe.js(dash.web, "const s = app.search.state(); return [s.open, s.query]") as? [Any] ?? []
+            check((unk[safe: 0] as? Bool) == true && (unk[safe: 1] as? String) == "zzzz-no-such-id" && !dash.showingNative,
+                  "an id the index does not know opens the search on it", "\(unk)")
+            _ = WebProbe.js(dash.web, "app.searchOverlay.close(); return true")
+
+            // f. Back across the page's panes, into a native list from the page's sidebar and out.
+            _ = WebProbe.js(dash.web, "app.command('pane:flow'); app.command('pane:ledger'); app.command('pane:reader'); return true")
+            _ = WebProbe.waitUntil(0.5) { false }
+            _ = WebProbe.js(dash.web, "document.querySelector('.nav-item[data-pane=\"proposals\"]').click(); return true")
+            let wentNative = WebProbe.waitUntil(3) { dash.showingNative && m.pane == .proposals }
+            _ = m.commandKey("[")
+            let backIn = WebProbe.waitUntil(3) { !dash.showingNative && dash.lastPane == "reader" }
+            check(wentNative && backIn, "⌘[ on a native list opened from the page returns to the page's Reader",
+                  "native \(wentNative), back on the page \(backIn), last pane \(dash.lastPane)")
+            dash.command("back")
+            _ = WebProbe.waitUntil(0.5) { false }
+            let p1 = WebProbe.js(dash.web, "return app.pane()") as? String
+            dash.command("back")
+            _ = WebProbe.waitUntil(0.5) { false }
+            let p2 = WebProbe.js(dash.web, "return app.pane()") as? String
+            check(p1 == "ledger" && p2 == "flow" && !dash.showingNative, "⌘[ steps back across the page's panes: Reader, Ledger, Flow", "\(p1 ?? "nil"), \(p2 ?? "nil")")
+            // g. From a native list into the page by an id, Back out to the list, and Back again to the page.
+            if let f = r.findings.first {
+                m.open(Dive(pane: .proposals))
+                _ = WebProbe.waitUntil(2) { dash.showingNative }
+                _ = m.openId(f.cluster)
+                let inPage = WebProbe.waitUntil(3) { !dash.showingNative && dash.lastPane == "reader" }
+                dash.command("back")
+                let out = WebProbe.waitUntil(3) { dash.showingNative && m.pane == .proposals }
+                _ = m.commandKey("[")
+                let again = WebProbe.waitUntil(3) { !dash.showingNative }
+                check(inPage && out && again, "an id on a native list opens the page's Reader; ⌘[ returns to the list, and ⌘[ again to the page",
+                      "in page \(inPage), back on the list \(out), back on the page \(again) (\(dash.lastPane))")
+            }
+            // h. Changes on the page, for the frame list.
+            m.open(Dive(pane: .changes))
+            _ = WebProbe.waitUntil(0.6) { false }
+            snapshot(dash, "native-changes-\(tag).png")
+            m.open(Dive(pane: .flow))
+            _ = WebProbe.waitUntil(0.5) { false }
         }
 
         // MARK: perf

@@ -16,7 +16,7 @@ PAGE="$(cd "$HERE/../web" && pwd)/index.html"
 PROFILE="$(mktemp -d)"
 fails=0
 for pane in "$@"; do
-  dom="$("$CHROME" --headless=new --disable-gpu --allow-file-access-from-files --user-data-dir="$PROFILE" \
+  dom="$("$CHROME" --headless=new --disable-gpu --allow-file-access-from-files --user-data-dir="$PROFILE" --enable-precise-memory-info --js-flags=--expose-gc \
     --window-size=1240,820 --virtual-time-budget=30000 --dump-dom \
     "file://$PAGE#fixture=$OUT/fixture&t=dark&demo=chain&drive=$pane" 2>/dev/null || true)"
   lines="$(printf '%s\n' "$dom" | sed -n '/<pre id="drive-log">/,/<\/pre>/p' | sed -e 's/<pre id="drive-log">//' -e 's/<\/pre>.*//' \

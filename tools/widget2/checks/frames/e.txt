@@ -1,0 +1,22 @@
+# Slice (e): search everything, Changes, id chips and Back. One frame per line: name|hash state|WxH.
+# web-* frames are drawn by checks/web-frames.sh in headless Chrome from the
+# fixture; native-* frames come from the WebKit lane (--probe <out> --web).
+# search=<q> opens the search on that query; card=@nohome opens the card of an
+# association, the kind no pane carries; indexState=reading|failed holds the
+# index back as Swift would while it reads it, or after the read broke.
+web-search-dark|t=dark&search=claim|1240x820
+web-search-light|t=light&search=claim|1240x820
+web-search-detail-dark|t=dark&card=@nohome|1240x820
+web-search-detail-light|t=light&card=@nohome|1240x820
+web-search-min-L-dark|t=dark&size=L&search=claim+reading&ssel=2|1000x600
+web-search-empty-dark|t=dark&search=zzzz-nothing|1240x820
+web-changes-dark|t=dark&p=changes|1240x820
+web-changes-light|t=light&p=changes|1240x820
+web-changes-min-L-dark|t=dark&p=changes&size=L|1000x600
+web-wait-index-waiting-dark|t=dark&search=claim&indexState=reading|1240x820
+web-wait-index-failed-dark|t=dark&search=claim&indexState=failed|1240x820
+web-terms-changes-dark|t=dark&p=changes&terms=1|1240x820
+web-terms-changes-light|t=light&p=changes&terms=1|1240x820
+native-search-dark|native|1240x820
+native-search-detail-dark|native|1240x820
+native-changes-dark|native|1240x820

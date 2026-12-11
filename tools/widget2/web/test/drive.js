@@ -39,6 +39,12 @@ window.__drive = async function (name, expected, opts = {}) {
     if (opts.dry) A.setDry(false);
     return out;
   }
+  if (name === "search" || name === "changes") {
+    try { await (name === "search" ? driveSearch() : driveChanges()); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    A.searchOverlay?.close();
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
   if (name !== "flow") return [`FAIL unknown drive ${name}`];
 
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -59,6 +65,195 @@ window.__drive = async function (name, expected, opts = {}) {
       ok(changed || atEnd, `key ${k === "Enter" ? "return" : k === "Escape" ? "esc" : k} on ${paneName}`, changed ? "" : "nothing changed");
       if (k === "/") { ok(document.activeElement?.id === fieldId, `/ focuses the ${paneName} search`); document.activeElement.blur(); }
     }
+  }
+
+  /** Deep-sorted JSON, so two objects compare equal whatever order their keys came in (the WebKit lane hands Swift dictionaries over). */
+  function canon(o) {
+    const sort = (v) => (Array.isArray(v) ? v.map(sort) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v);
+    return JSON.stringify(sort(o));
+  }
+  function mb(b) { return b == null ? "n/a" : `${(b / 1048576).toFixed(1)} MB`; }
+
+  async function driveSearch() {
+    const S = A.searchOverlay, Q = A.search;
+    A.command("pane:flow");
+    await wait(20);
+    // The index's cost, read in this page: transfer, parse, first search, and the JS heap where the browser says it.
+    const heap = () => (performance.memory ? performance.memory.usedJSHeapSize : null);
+    if (window.gc) window.gc();
+    const h0 = heap();
+    ok(!Q.index(), "the page holds no index before search opens");
+    S.open({ keepQuery: false });
+    const t0 = performance.now();
+    const idx = await Q.ready(20000);
+    const tReady = Math.round(performance.now() - t0);
+    ok(!!idx, "the index loads when search opens", `${tReady} ms to a searchable index`);
+    if (!idx) return;
+    const hLoaded = heap();
+    if (window.gc) window.gc();
+    const h1 = heap();
+    Q.setQuery("claim");
+    out.push(`NOTE index: ${JSON.stringify(A.stats.index)}; JS heap before ${mb(h0)}, just after load ${mb(hLoaded)}, after GC ${mb(h1)}`);
+
+    // Groups, totals, shown items and where each lives equal Swift's for twelve queries, read from the drawn panel.
+    for (const x of expected.searchStates || []) {
+      Q.setQuery(x.query);
+      const got = [...document.querySelectorAll(".so-group")].map((g) => ({ kind: g.dataset.kind, total: +g.dataset.total, uids: [...g.querySelectorAll(".so-row")].map((r) => r.dataset.uid) }));
+      const want = x.groups.map((g) => ({ kind: g.kind, total: g.total, uids: g.uids }));
+      const badHome = x.groups.flatMap((g) => g.uids.filter((u, i) => canon(Q.home(u)) !== canon(g.homes[i])));
+      const note = document.querySelector(".so-note")?.textContent ?? "";
+      const noteOk = x.flat > 0 ? note.startsWith(`1 of ${x.flat} · `) : note.endsWith(" items");
+      ok(canon(got) === canon(want) && !badHome.length && noteOk, `groups, totals and homes equal Swift's for "${x.query}"`,
+        `${got.map((g) => `${g.kind} ${g.total}`).join(", ") || "none"}; want ${want.map((g) => `${g.kind} ${g.total}`).join(", ") || "none"}${badHome.length ? `; homes differ for ${badHome.slice(0, 3)}` : ""}; note "${note}"`);
+    }
+    if (!(expected.searchStates || []).length) out.push("FAIL no searchStates in the fixture");
+    const rs = expected.resolveStates || [];
+    const badResolve = rs.filter((x) => Q.resolve(x.id) !== x.resolves || Q.first(x.id) !== x.first);
+    ok(rs.length > 0 && !badResolve.length, `ids resolve as Swift resolves them (${rs.length} ids, shared across kinds and linked)`, badResolve.slice(0, 3).map((x) => `${x.id}: ${Q.resolve(x.id)} want ${x.resolves}`).join("; "));
+
+    // With the field focused, ↑ ↓ move the selection and pane keys stay still underneath.
+    Q.setQuery("claim");
+    const inp = document.getElementById("so-q");
+    inp.focus();
+    key("ArrowDown", inp); key("ArrowDown", inp); const s1 = Q.state().selected;
+    key("ArrowUp", inp); const s2 = Q.state().selected;
+    ok(document.activeElement === inp && s1 === 2 && s2 === 1 && document.querySelector(".so-row.sel")?.dataset.i === "1", "↓ ↓ ↑ move the selection with the field focused", `${s1}, ${s2}`);
+    const fb = JSON.stringify(F.state());
+    key("j", inp); key("k", inp); key("f", document.body);
+    ok(JSON.stringify(F.state()) === fb && Q.state().open, "j, k and f with search open leave the pane underneath alone");
+
+    // Return on a result a page pane carries: the search closes and the pane opens on it.
+    const drawn = A.store.get("patterns")?.nodes?.[0]?.id;
+    if (drawn) {
+      Q.setQuery(drawn); Q.select(0);
+      key("Enter", inp);
+      await wait(20);
+      ok(!Q.state().open && A.pane() === "patterns" && A.lastDive?.selected === drawn && A.lastDive?.visible, "return on a drawn pattern closes the search and opens it in Patterns", JSON.stringify(A.lastDive));
+    }
+    // Return on an item no pane carries: the card; a link in it follows on; esc steps back along them, then closes.
+    // The item: one no pane carries whose links name another such item, so the trail can be walked; else any association.
+    const byUid = new Map(idx.entries.map((e) => [e.uid, e]));
+    const cardOnly = (e) => !!e && !Q.homeOf(e);
+    const assoc = idx.entries.find((e) => cardOnly(e) && (e.related ?? []).some((id) => cardOnly(byUid.get(Q.resolve(id)))))
+      ?? idx.entries.find((e) => e.kind === "association");
+    out.push(`NOTE card item: ${assoc?.uid ?? "none"}`);
+    if (assoc) {
+      A.command("pane:flow"); await wait(10);
+      S.open({ keepQuery: false }); Q.setQuery(assoc.id);
+      const row = document.querySelector(`.so-row[data-uid="${CSS.escape(assoc.uid)}"]`);
+      Q.select(+row?.dataset.i);
+      key("Enter", document.getElementById("so-q"));
+      const card = document.querySelector(".dcard");
+      ok(Q.state().detail === assoc.uid && Q.state().open && card?.querySelector(".dc-title")?.textContent === assoc.title.replace(/\s*—\s*/g, ", ") && A.pane() === "flow",
+        "return on an item no pane carries opens its card over the pane", assoc.uid);
+      const links = [...(card?.querySelectorAll(".dc-link") ?? [])];
+      ok(links.length === Math.min(24, (assoc.related ?? []).length) && (assoc.related.length <= 24 || !!card.querySelector(".dc-more")), "the card lists what it points at, 24 at most, with the rest counted", `${links.length} of ${(assoc.related ?? []).length}`);
+      let n = mark();
+      card?.querySelector('[data-act="oic-copy"]')?.click();
+      await wait(20);
+      ok(since(n).some((a) => a.action === "openInClaude" && a.args.kind === assoc.kind && a.args.id === assoc.id), "the card's Open in Claude asks Swift for the item's command");
+      n = mark();
+      card?.querySelector(".idchip-open")?.click();
+      ok(since(n).some((a) => a.action === "openId" && a.args.id === assoc.id), "the card's id chip sends openId");
+      const nohome = links.find((l) => cardOnly(byUid.get(Q.resolve(l.dataset.ref))));
+      // Today's index may hold no such link: then a second card-only item stands in, followed through the call a link's click makes.
+      const other = nohome ? null : idx.entries.find((e) => cardOnly(e) && e.uid !== assoc.uid && Q.resolve(e.id) === e.uid);
+      if (nohome || other) {
+        if (nohome) nohome.click(); else { Q.followId(other.id); out.push(`NOTE card trail: stand-in link to ${other.uid}`); }
+        const t1 = Q.state();
+        key("Escape", document.getElementById("so-q")); const t2 = Q.state();
+        key("Escape", document.getElementById("so-q")); const t3 = Q.state();
+        key("Escape", document.getElementById("so-q")); const t4 = Q.state();
+        ok(t1.trail.length === 1 && t1.detail !== assoc.uid && t2.detail === assoc.uid && t3.detail === null && t3.open && !t4.open,
+          "a link to another card follows on; esc steps back to the first card, then to the results, then closes", `${t1.detail} -> ${t2.detail} -> ${t3.detail} -> open ${t4.open}`);
+      } else out.push("NOTE no link in the card names another item without a pane: the card trail not exercised");
+      // ⌘[ steps out of a card first: with a query behind it, to the results; a card opened from a chip, closed.
+      S.open({ keepQuery: false }); Q.setQuery(assoc.id); Q.select(+document.querySelector(`.so-row[data-uid="${CSS.escape(assoc.uid)}"]`)?.dataset.i);
+      key("Enter", document.getElementById("so-q"));
+      A.command("back"); const b1 = Q.state();
+      S.showCard(assoc.kind, assoc.id);
+      A.command("back"); const b2 = Q.state();
+      ok(b1.open && b1.detail === null && b1.query === assoc.id && !b2.open && A.pane() === "flow",
+        "⌘[ steps out of a card first: back to the results, or closed when the card came from a chip; the pane stays", JSON.stringify([b1.open, b1.detail, b2.open, A.pane()]));
+    } else out.push("NOTE no association in the index: the card not exercised");
+
+    // Clicking the dimmed area closes the search; clicking the panel does not.
+    S.open({ keepQuery: false });
+    document.querySelector(".so-head").click();
+    const stays = Q.state().open;
+    document.querySelector(".so-scrim").click();
+    ok(stays && !Q.state().open, "clicking the dimmed area closes the search; clicking the panel does not");
+    // The sidebar's search button and ⌘K open it; ⌘K again closes it.
+    document.querySelector(".side-search")?.click();
+    const bySide = Q.state().open;
+    A.command("toggleSearch"); const k1 = Q.state().open;
+    A.command("toggleSearch"); const k2 = Q.state().open;
+    ok(bySide && !k1 && k2, "the sidebar's search button opens it; ⌘K toggles it");
+
+    // Typing is kept as the last search; clearing forgets it.
+    let n = mark();
+    const field = document.getElementById("so-q");
+    field.value = "hook"; field.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(350);
+    ok(since(n).some((a) => a.action === "ui.set" && a.args.key === "ui.search" && a.args.value === "hook"), "typing keeps the query as the last search (ui.search)");
+    n = mark();
+    document.querySelector(".so-clear").click();
+    await wait(350);
+    ok(Q.state().query === "" && since(n).some((a) => a.action === "ui.set" && a.args.key === "ui.search" && a.args.value === ""), "the clear button empties the field and forgets the last search");
+
+    // ⌘G and ⇧⌘G step through the last search's results without the panel.
+    Q.setQuery("claim"); S.close();
+    A.command("next"); await wait(30); const g1 = Q.state().selected;
+    A.command("next"); await wait(30); const g2 = Q.state().selected;
+    A.command("previous"); await wait(30); const g3 = Q.state().selected;
+    const nClaim = (expected.searchStates || []).find((x) => x.query === "claim")?.flat ?? 0;
+    ok(nClaim >= 3 && g1 === 1 && g2 === 2 && g3 === 1, `⌘G steps 1, 2, then ⇧⌘G back to 1 of ${nClaim}`, `${g1}, ${g2}, ${g3}`);
+    S.close();
+
+    // ⌘[ walks back across the page's panes.
+    A.command("pane:flow"); A.command("pane:ledger"); A.command("pane:reader");
+    A.command("back"); const p1 = A.pane();
+    A.command("back"); const p2 = A.pane();
+    ok(p1 === "ledger" && p2 === "flow", "⌘[ steps back across the page's panes: Reader, Ledger, Flow", `${p1}, ${p2}`);
+  }
+
+  /** Changes: every kept change is a row with its seen state and clock time, and each row opens where it happened. */
+  async function driveChanges() {
+    const sec = A.store.get("changes");
+    const ported = A.store.get("meta")?.ported ?? [];
+    A.command("pane:changes");
+    await wait(30);
+    const rows = [...document.querySelectorAll(".pane-changes .ch-row")];
+    ok(!!sec && rows.length > 0 && rows.length === sec.rows.length, "every kept change is a row", `${rows.length} of ${sec?.rows.length}`);
+    ok(document.querySelector(".pane-changes .ch-line")?.textContent === sec.line, "the count line is Swift's", sec.line);
+    // How many are unseen depends on the last look (a close marks everything seen), so the count is reported, not required.
+    ok(sec.rows.every((c, i) => rows[i].querySelector(".ch-dot").title === (c.unseen ? "Not seen yet" : "Seen") && rows[i].classList.contains("unseen") === c.unseen),
+      "each row's dot says seen or not seen yet", `${sec.rows.filter((c) => c.unseen).length} unseen of ${sec.rows.length}`);
+    ok(sec.rows.every((c, i) => rows[i].querySelector(".ch-age").title === c.ageTip && rows[i].title === "Open where it happened"), "each age has its clock time as a tooltip, each row says it opens where it happened");
+    // Each row dives where it happened: a page pane lands with its target in view; a native pane is asked of Swift, scoped.
+    const seen = new Map();
+    const bad = [];
+    for (const [i, c] of sec.rows.entries()) {
+      A.command("pane:changes");
+      await wait(5);
+      const n = mark();
+      document.querySelectorAll(".pane-changes .ch-row")[i].click();
+      await wait(15);
+      const d = c.dive;
+      const k = `${d.pane} ${d.scope.kind}`;
+      let good;
+      if (ported.includes(d.pane)) { const r = A.lastDive; good = !!r && r.pane === d.pane && r.landed && r.visible; }
+      else { const nn = since(n).find((a) => a.action === "nav.native"); good = !!nn && nn.args.pane === d.pane && canon(nn.args.scope) === canon(d.scope); }
+      if (!good) bad.push(`${c.kind} -> ${k}`);
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+    }
+    for (const [k, n] of seen) ok(!bad.some((b) => b.endsWith(`-> ${k}`)), `change rows dive to ${k} and land${ported.includes(k.split(" ")[0]) ? " visible" : " (native, scoped)"}`, `${n} rows`);
+    if (bad.length) out.push(`FAIL change rows that did not land: ${bad.slice(0, 5).join("; ")}`);
+    // Changes has no keys of its own: j does nothing.
+    A.command("pane:changes");
+    const before = A.pane();
+    key("j", document.body);
+    ok(A.pane() === before && before === "changes", "Changes takes no pane keys");
   }
 
   async function driveReader() {

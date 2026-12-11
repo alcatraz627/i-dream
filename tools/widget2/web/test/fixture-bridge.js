@@ -4,7 +4,9 @@
 // --export-fixture` wrote: the exact section bytes the app would serve, and
 // Swift's own answers for a few Flow ranges. Hash parameters put the page in
 // a named state: t, size, state (loading|failed|unavailable), demo=chain|retired|fix,
-// verifying, verifyError, fail=1 (the first data fetch answers 500).
+// verifying, verifyError, fail=1 (the first data fetch answers 500), and for
+// search indexState=reading|failed (the index never comes, or its read broke).
+// The index itself loads only for a page that searches (search, card, drive=search).
 
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -22,6 +24,20 @@ export async function create(H) {
   for (const f of ["record", "expected", "demo"]) await loadScript(`${base}/${f}.js`).catch(() => {});
   const F = window.__FIXTURE__ || {};
   const sec = structuredClone(F.record?.sections || {});
+  // The index (about 6 MB) loads only for a page that searches, as its bytes would come from Swift.
+  const wantsIndex = !!(H.get("search") || H.get("card") || H.get("drive") === "search");
+  let indexBytes = null;
+  if (wantsIndex) {
+    await loadScript(`${base}/index.js`).catch(() => {});
+    if (F.index) { indexBytes = new TextEncoder().encode(JSON.stringify(F.index)); delete F.index; }
+  }
+  // indexState=reading: Swift is still reading it, and never answers; failed: the read broke.
+  const indexState = H.get("indexState");
+  if (indexState && sec["index.state"]) {
+    sec["index.state"] = indexState === "failed"
+      ? { ...sec["index.state"], state: "failed", version: null, error: "index --json did not finish", items: null, itemsText: null }
+      : { ...sec["index.state"], state: "reading", version: null, loading: true };
+  }
 
   const state = H.get("state");
   if (state && sec.meta) {
@@ -78,6 +94,10 @@ export async function create(H) {
       if (failFirst) { failFirst = false; return { ok: false, status: 500 }; }
       const has = name in sec;
       return { ok: has, status: has ? 200 : 404, json: async () => sec[name] };
+    },
+    async index(version) {
+      const ok = !!indexBytes && version === sec["index.state"]?.version;
+      return { ok, status: ok ? 200 : 404, arrayBuffer: async () => indexBytes.buffer };
     },
   };
 }
