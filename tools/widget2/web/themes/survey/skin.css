@@ -127,3 +127,18 @@
 .survey-ticks { fill: none; stroke: var(--text-3); }
 .survey-needle-tip { fill: var(--accent); }
 .survey-needle-tail { fill: var(--text-3); }
+.pt-search:focus-within, .fchip.on { border-color: var(--accent); }
+.fchip { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 12px; }
+.fchip:hover, .fchip.on { background: var(--surface-hover); }
+.fchip i, .icard .top i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.icard .top { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: var(--text-3); font-size: 11px; }
+.icard .top .id { margin-left: auto; overflow-wrap: anywhere; }
+.icard .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; border-top: 1px solid var(--hair); }
+.icard .stats > div { display: grid; gap: 2px; padding-top: 4px; }
+.icard .stats b { font-variant-numeric: tabular-nums; }
+.icard .stats span, .icard .iline { color: var(--text-3); font-size: 10.5px; }
+.icard .iline { margin-top: 6px; }
+.xref { border-left: 2px solid var(--accent); padding: 2px 7px; margin-bottom: 7px; }
+.xref :is(.hy, .rule) { display: block; }
+.xref .rule { margin-top: 4px; color: var(--text-2); }
+.xref .meta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 5px; color: var(--text-3); font-size: 11px; }
