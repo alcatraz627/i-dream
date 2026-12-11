@@ -24,7 +24,7 @@ for ap in dark light; do
 done
 # The panes the page draws are read on the page: their term screens are drawn
 # from the same capture in headless Chrome (checks/frames/terms.txt).
-PORTED="flow ledger patterns reader landing changes"
+PORTED="flow ledger patterns reader landing changes proposals hints intentions insights sessions evidence gates runs"
 "$APP" --probe "$OUT" --export-fixture --fixture "$OUT/status.json" "$OUT/reader.json" --verify "$OUT/verify.json" --index "$OUT/index.json" > /dev/null || fails=$((fails + 1))
 bash "$HERE/checks/web-frames.sh" "$OUT" terms > "$OUT/terms-frames.txt" || fails=$((fails + $?))
 # One OCR read, at most 90 s. mac-ocr has hung for 45 minutes on a frame; once
@@ -90,7 +90,10 @@ if command -v lm >/dev/null; then
     [ -z "$pane" ] && continue
     for ap in dark light; do
       img="$OUT/terms-$pane-$ap.png"
-      case " $PORTED " in *" $pane "*) img="$OUT/web-terms-$pane-$ap.png" ;; esac
+      # On the page each term is read from its own frame, scrolled to the top of the
+      # term card (checks/frames/terms.txt), since a card can hold more than fits.
+      slug="$(printf '%s' "$term" | tr '[:upper:] ' '[:lower:]-')"
+      case " $PORTED " in *" $pane "*) img="$OUT/web-terms-$pane-$slug-$ap.png" ;; esac
       if ! ocr "$img"; then
         echo "UNCONFIRMED meaning-$pane-$ap: OCR did not answer in 90 s ($(basename "$img"))" | tee -a "$OUT/first-look.txt"
         unconfirmed=$((unconfirmed + 1))
@@ -125,7 +128,8 @@ fi
 # Folded: an opened item offers the Open in Claude prompt behind "show
 # command" and never prints it until asked.
 if command -v lm >/dev/null; then
-  for shot in detail-patterns detail-ledger dash-hints search-detail; do
+  # The hint list is on the page: its opened hint is web-detail-hint (checks/frames/terms.txt).
+  for shot in detail-patterns detail-ledger web-detail-hint search-detail; do
     for ap in dark light; do
       if ! ocr "$OUT/$shot-$ap.png"; then
         echo "UNCONFIRMED folded-$shot-$ap: OCR did not answer in 90 s" | tee -a "$OUT/first-look.txt"

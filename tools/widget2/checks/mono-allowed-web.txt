@@ -1,0 +1,33 @@
+# The page's monospace uses, reviewed 2026-12-12 (slice f). checks/web-mono.sh
+# fails any CSS line under web/ that sets a monospace face and is not listed here
+# word for word. Each is an id, path, command, log line, number column, key, or
+# one of the look's inked stamps (a stamp is a short label, never prose).
+themes/librarium/skin.css: .stage .age { margin-top: 4px; font: 10.5px var(--mono); color: var(--text-3); min-height: 14px; }
+themes/librarium/skin.css: .stamp .st-arc { font: 9.5px var(--mono); letter-spacing: 2px; fill: currentColor; }
+themes/librarium/skin.css: .slip-head .hours i { position: absolute; top: 3px; transform: translateX(-50%); font: normal 9.5px var(--mono); letter-spacing: 0; font-variant: normal; }
+themes/librarium/skin.css: .slip-row .dlabel { padding: 5px 8px 0; border-right: 1px solid var(--hair-2); font: 10.5px var(--mono); color: var(--text-3); letter-spacing: .4px; white-space: nowrap; }
+themes/librarium/skin.css: .ds { position: absolute; transform: translateX(-50%) rotate(var(--r, -3deg)); font: 10px var(--mono); letter-spacing: .3px; padding: 0 4px; border-radius: 3px; line-height: 14px;
+themes/librarium/skin.css: .icard .top .id { margin-left: auto; font: 10.5px var(--mono); color: var(--text-3); }
+themes/librarium/skin.css: .xref .pro { color: var(--stamp); border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; font: 500 9.5px var(--mono); letter-spacing: .6px; transform: rotate(-2deg); display: inline-block; }
+themes/librarium/skin.css: .ldg-stamp { display: inline-block; font: 500 10px var(--mono); letter-spacing: .7px; text-transform: uppercase; padding: 0 5px; line-height: 15px;
+themes/librarium/skin.css: .ldg-age, .ldg-events { font: 11px var(--mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+themes/librarium/skin.css: .rd-run { border: 1px solid var(--hair); font-family: var(--mono); font-size: 10.5px; letter-spacing: .3px; }
+themes/librarium/skin.css: .rd-stamp { font: 500 9.5px var(--mono); letter-spacing: .6px; text-transform: uppercase; padding: 0 5px; line-height: 15px; border: 1.5px solid currentColor;
+themes/librarium/skin.css: .rd-ev-domain { font: 10.5px var(--mono); color: var(--text-3); padding-top: 2px; overflow-wrap: anywhere; }
+themes/librarium/skin.css: .ln-n, .ln-move, .ln-age { font: 11px var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); }
+themes/librarium/skin.css: .ch-kind { font: 500 9.5px var(--mono); letter-spacing: .6px; text-transform: uppercase; color: var(--text-3); justify-self: start; padding: 0 5px; line-height: 15px;
+themes/librarium/skin.css: .ch-age { font: 11px var(--mono); color: var(--text-3); cursor: help; }
+themes/librarium/skin.css: .ls-entry.pinned .ls-row::after { content: "opened"; position: absolute; left: 4px; top: 3px; font: 8.5px var(--mono); letter-spacing: .4px; color: var(--accent); text-transform: uppercase; }
+themes/librarium/skin.css: .ls-stamp { font: 500 9.5px var(--mono); letter-spacing: .6px; text-transform: uppercase; padding: 0 5px; line-height: 15px;
+themes/librarium/skin.css: .ls-age { font: 11px var(--mono); color: var(--text-3); font-variant-numeric: tabular-nums; cursor: help; }
+engine/base.css: .nav-kbd { margin-left: auto; font: 10.5px var(--mono); color: var(--text-3); opacity: 0; }
+engine/base.css: .pt-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
+engine/base.css: .iacts .cmd { font: 10.5px var(--mono); color: var(--text-3); overflow-wrap: anywhere; }
+engine/base.css: .idchip-open { font: 11px var(--mono); padding: 1px 6px; border-radius: 4px; color: var(--text-2); }
+engine/base.css: .fields dd.mono .sel { font: 11px var(--mono); user-select: text; }
+engine/base.css: .oic-cmd { flex-basis: 100%; font: 10.5px var(--mono); color: var(--text-3); overflow-wrap: anywhere; user-select: text; }
+engine/base.css: .ldg-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
+engine/base.css: .rd-search kbd, .ln-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
+engine/base.css: .so-note { font: 10.5px var(--mono); color: var(--text-3); white-space: nowrap; display: inline-flex; gap: 8px; align-items: baseline; flex: none; }
+engine/base.css: .ls-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
+engine/base.css: .lb-text { margin: 0; padding: 8px 10px; border-radius: 4px; font: 11px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

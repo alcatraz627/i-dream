@@ -1,5 +1,11 @@
 # The term screens of the panes the page draws, for probe.sh's meaning check.
 # One frame per line: name|hash state|WxH. Drawn from the fixture by web-frames.sh.
+# The first block is each pane's term card as opened. The second has one frame
+# per term probe.sh checks, with that term scrolled to the top of the card
+# (term=<name>), because a card can hold more terms than fit (Patterns caps
+# its card to keep the map in view). Keep the second block in step with the
+# TERMS list in probe.sh: a term missing here is a missing frame there.
+# The last block is an opened hint, for probe.sh's folded Open in Claude check.
 web-terms-flow-dark|t=dark&terms=1|1240x820
 web-terms-flow-light|t=light&terms=1|1240x820
 web-terms-ledger-dark|t=dark&p=ledger&terms=1|1240x820
@@ -12,3 +18,39 @@ web-terms-landing-dark|t=dark&p=landing&terms=1|1240x820
 web-terms-landing-light|t=light&p=landing&terms=1|1240x820
 web-terms-changes-dark|t=dark&p=changes&terms=1|1240x820
 web-terms-changes-light|t=light&p=changes&terms=1|1240x820
+web-terms-hints-dark|t=dark&p=hints&terms=1|1240x820
+web-terms-hints-light|t=light&p=hints&terms=1|1240x820
+web-terms-gates-dark|t=dark&p=gates&terms=1|1240x820
+web-terms-gates-light|t=light&p=gates&terms=1|1240x820
+web-terms-flow-productive-dark|t=dark&terms=1&term=productive|1240x820
+web-terms-flow-productive-light|t=light&terms=1&term=productive|1240x820
+web-terms-flow-recon-dark|t=dark&terms=1&term=recon|1240x820
+web-terms-flow-recon-light|t=light&terms=1&term=recon|1240x820
+web-terms-ledger-stale-dark|t=dark&p=ledger&terms=1&term=stale|1240x820
+web-terms-ledger-stale-light|t=light&p=ledger&terms=1&term=stale|1240x820
+web-terms-ledger-events-dark|t=dark&p=ledger&terms=1&term=events|1240x820
+web-terms-ledger-events-light|t=light&p=ledger&terms=1&term=events|1240x820
+web-terms-ledger-dead-dark|t=dark&p=ledger&terms=1&term=dead|1240x820
+web-terms-ledger-dead-light|t=light&p=ledger&terms=1&term=dead|1240x820
+web-terms-patterns-valence-dark|t=dark&p=patterns&terms=1&term=valence|1240x820
+web-terms-patterns-valence-light|t=light&p=patterns&terms=1&term=valence|1240x820
+web-terms-patterns-drawn-dark|t=dark&p=patterns&terms=1&term=drawn|1240x820
+web-terms-patterns-drawn-light|t=light&p=patterns&terms=1&term=drawn|1240x820
+web-terms-reader-join-key-dark|t=dark&p=reader&terms=1&term=join+key|1240x820
+web-terms-reader-join-key-light|t=light&p=reader&terms=1&term=join+key|1240x820
+web-terms-reader-noise-dark|t=dark&p=reader&terms=1&term=noise|1240x820
+web-terms-reader-noise-light|t=light&p=reader&terms=1&term=noise|1240x820
+web-terms-landing-slug-dark|t=dark&p=landing&terms=1&term=slug|1240x820
+web-terms-landing-slug-light|t=light&p=landing&terms=1&term=slug|1240x820
+web-terms-landing-gate-candidate-dark|t=dark&p=landing&terms=1&term=gate+candidate|1240x820
+web-terms-landing-gate-candidate-light|t=light&p=landing&terms=1&term=gate+candidate|1240x820
+web-terms-landing-shadow-dark|t=dark&p=landing&terms=1&term=shadow|1240x820
+web-terms-landing-shadow-light|t=light&p=landing&terms=1&term=shadow|1240x820
+web-terms-changes-went-live-dark|t=dark&p=changes&terms=1&term=went+live|1240x820
+web-terms-changes-went-live-light|t=light&p=changes&terms=1&term=went+live|1240x820
+web-terms-hints-cited-dark|t=dark&p=hints&terms=1&term=cited|1240x820
+web-terms-hints-cited-light|t=light&p=hints&terms=1&term=cited|1240x820
+web-terms-gates-armed-gate-dark|t=dark&p=gates&terms=1&term=armed+gate|1240x820
+web-terms-gates-armed-gate-light|t=light&p=gates&terms=1&term=armed+gate|1240x820
+web-detail-hint-dark|t=dark&p=hints&open=@hint|1240x820
+web-detail-hint-light|t=light&p=hints&open=@hint|1240x820
