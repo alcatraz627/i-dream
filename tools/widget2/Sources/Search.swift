@@ -139,12 +139,14 @@ extension AppModel {
     }
 
     func setSearchQuery(_ q: String) {
+        // Kept even when the in-memory query already matches: after a relaunch it starts empty
+        // while the saved one is still stored, and clearing must reach the stored one.
+        if q.isEmpty { defaults.removeObject(forKey: Self.savedQueryKey) } else { defaults.set(q, forKey: Self.savedQueryKey) }
         guard q != globalSearch.query else { return }
         globalSearch.query = q
         globalSearch.selected = 0
         globalSearch.detail = nil
         globalSearch.trail = []
-        if q.isEmpty { defaults.removeObject(forKey: Self.savedQueryKey) } else { defaults.set(q, forKey: Self.savedQueryKey) }
     }
 
     /// Return on a result: its home pane when it has one, the detail card otherwise.

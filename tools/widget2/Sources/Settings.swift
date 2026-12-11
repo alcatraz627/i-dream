@@ -182,7 +182,16 @@ final class SettingsModel: ObservableObject {
             set(k, v) { ok in
                 if !ok { failed.append(k) }
                 left -= 1
-                if left == 0 { done(failed) }
+                if left == 0 {
+                    // Each write left its own error or notice; the owner sees one result for the whole switch.
+                    if !failed.isEmpty {
+                        let names = failed.map { SettingsText.names[String($0.split(separator: ".").last ?? "")] ?? $0 }
+                        self.error = "Not done: \(names.joined(separator: " and ")) did not save. Try again, or run the same command in a terminal"
+                        self.notice = nil
+                        self.commandFailed = true
+                    }
+                    done(failed)
+                }
             }
         }
     }
@@ -225,6 +234,8 @@ final class SettingsModel: ObservableObject {
 enum SettingsExport {
     static let idleChoices: [Double] = [1, 2, 3, 4, 6, 8, 12]
     static let warnChoices: [Double] = [0.6, 0.7, 0.8, 0.9, 0.95]
+    /// The usage guard's own settings: the page shows them off while the account-wide gate is in charge, and a write waits too.
+    static let guardKeys: Set<String> = ["limits.output_tokens_5h", "limits.output_tokens_7d", "limits.warn_pct"]
     static let modules: [(key: String, name: String, what: String)] = [
         ("dreaming", "Dreaming", "Finds patterns and links across your sessions"),
         ("metacog", "Metacognition", "Samples tool chains to see how work went"),

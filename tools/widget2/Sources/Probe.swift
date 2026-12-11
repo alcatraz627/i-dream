@@ -241,6 +241,12 @@ enum Probe {
                     b.setSearchQuery("")
                     log.append(store.string(forKey: AppModel.savedQueryKey) == nil ? "PASS search clear: the saved query is forgotten"
                                                                                     : "FAIL search clear: the saved query is still kept")
+                    // After a relaunch the in-memory query starts empty while the saved one is stored: clearing must still reach it.
+                    store.set("claim", forKey: AppModel.savedQueryKey)
+                    let c = model(status, reader); c.defaults = store
+                    c.setSearchQuery("")
+                    log.append(store.string(forKey: AppModel.savedQueryKey) == nil ? "PASS search clear after a relaunch: the saved query is forgotten even though memory was empty"
+                                                                                    : "FAIL search clear after a relaunch: the saved query came back")
                     store.removePersistentDomain(forName: suite)
                 }
                 // Every list home renders its rows, first one open.
