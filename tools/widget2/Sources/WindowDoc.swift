@@ -59,7 +59,9 @@ final class WindowDoc {
         rebuilds += 1
         var changed: [String: Int] = [:]
         for (name, value) in Self.build(model) {
-            guard let bytes = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) else { continue }
+            // With no record a section is a bare null; without `.fragmentsAllowed` Foundation raises an
+            // Objective-C exception for it, which `try?` cannot catch and which ends the app.
+            guard let bytes = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed]) else { continue }
             let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined().prefix(12)
             if sections[name]?.hash == String(hash) { continue }
             let seq = (sections[name]?.seq ?? 0) + 1
@@ -134,7 +136,8 @@ final class WindowDoc {
     /// it holds, or why it could not be read. The bytes themselves are served at
     /// `data/index.json?v=<version>`, only while the window keeps them.
     static func indexState(_ m: AppModel) -> [String: Any] {
-        let state = m.indexBytes != nil ? "ready" : (m.index == nil && m.indexError != nil && !m.indexLoading) ? "failed" : "reading"
+        // A finished read that left nothing to serve is a failure, even when an older decoded index is still held.
+        let state = m.indexBytes != nil ? "ready" : (m.indexError != nil && !m.indexLoading) ? "failed" : "reading"
         return [
             "state": state,
             "version": (m.indexBytes != nil ? m.indexVersion : nil) ?? NSNull(),
