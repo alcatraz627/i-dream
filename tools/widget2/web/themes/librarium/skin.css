@@ -431,3 +431,45 @@
 .ch-cause { font-size: 12px; color: var(--text-3); }
 .ch-age { font: 11px var(--mono); color: var(--text-3); cursor: help; }
 .ch-empty { font-family: var(--serif); font-style: italic; font-size: 15px; }
+
+/* ---------- Lists: the card catalogue's registers ----------
+   Each list is a bound register like the Ledger's: ruled paper under the
+   lamp, a red double margin, small-capital heads. The item reads in
+   Garamond; where an item stands (a hint's state, a run's outcome, a
+   proposal's status) is inked as a stamp, and only a live hint and a failed
+   run carry colour. An opened row is an index card laid on the page. */
+.ls-search { background: var(--surface); border: 1px solid var(--hair-2); color: var(--text-3); }
+.ls-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ls-search kbd { border: 1px solid var(--hair-2); border-radius: 4px; padding: 0 5px; }
+.ls-book { border-radius: 10px; border: 1px solid var(--hair-2); box-shadow: var(--shadow);
+  background: radial-gradient(120% 60% at 50% 0%, var(--lamp), transparent 70%), var(--surface); }
+.ls-book::before { content: ""; position: absolute; left: 26px; top: 0; bottom: 0; width: 4px; border-left: 1px solid var(--margin); border-right: 1px solid var(--margin); pointer-events: none; }
+.ls-title { font-family: var(--serif); font-size: 20px; font-weight: 500; color: var(--text); }
+.ls-cap .n { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ls-row { border-bottom: 1px solid var(--rule); color: var(--text-2); font-size: 12px; transition: background .15s; }
+.ls-row:hover { background: var(--surface-hover); }
+.ls-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+.ls-row.cursor { background: var(--surface-hover); }
+.ls-row.cursor::before { content: ""; position: absolute; left: 10px; top: 50%; width: 10px; height: 2px; margin-top: -1px; background: var(--accent); border-radius: 1px; }
+.ls-row.open { background: var(--side-active); }
+.ls-entry.pinned .ls-row::after { content: "opened"; position: absolute; left: 4px; top: 3px; font: 8.5px var(--mono); letter-spacing: .4px; color: var(--accent); text-transform: uppercase; }
+.ls-item { font-family: var(--serif); font-size: 15px; color: var(--text); --lh: 1.3; }
+.ls-stamp { font: 500 9.5px var(--mono); letter-spacing: .6px; text-transform: uppercase; padding: 0 5px; line-height: 15px;
+  border: 1.5px solid var(--hair-2); border-radius: 3px; transform: rotate(-2deg); color: var(--text-3); }
+.ls-stamp.v-live { color: var(--ok); border-color: currentColor; }
+.ls-stamp.v-failed { color: var(--err); border-color: currentColor; border-width: 2px; background: color-mix(in srgb, var(--err) 10%, transparent); }
+.ls-stamp.v-shadow { border-style: dashed; border-width: 1px; }
+.ls-age { font: 11px var(--mono); color: var(--text-3); font-variant-numeric: tabular-nums; cursor: help; }
+.ls-detail { position: relative; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--hair-2); padding: 18px 16px 12px; box-shadow: var(--shadow);
+  background-image: linear-gradient(180deg, transparent 0 10px, var(--margin) 10px 11px, transparent 11px); animation: lay .35s cubic-bezier(.2,.8,.3,1) both; }
+.ls-part { color: var(--card-ink); }
+.ls-detail .fields dt { font-family: var(--serif); font-variant: small-caps; letter-spacing: 1px; font-size: 14px; }
+.ls-detail .fields dd { color: var(--card-ink); }
+.ls-foot { border-top: 1px solid var(--hair); padding-top: 8px; }
+.ls-flip.busy { font-style: italic; font-family: var(--serif); font-size: 14px; }
+.lb-label, .bl-h { font-family: var(--serif); font-variant: small-caps; letter-spacing: 1.1px; font-size: 14px; font-weight: 500; color: var(--text-3); }
+.lb-text { background: var(--surface); border: 1px solid var(--hair); }
+.bl-link { border-left: 2px solid var(--thread-soft); padding-left: 10px; color: var(--text-2); }
+.bl-link:hover, .bl-link:focus-visible { border-left-color: var(--thread); color: var(--text); background: var(--surface-hover); text-decoration: none; outline: none; }
+.ls-more, .ls-empty { font-family: var(--serif); font-style: italic; font-size: 15px; }
+.ls-failed b { font-family: var(--serif); font-size: 17px; }

@@ -19,6 +19,7 @@ import * as ledgerPane from "./ledger.js";
 import * as readerPane from "./reader.js";
 import * as landingPane from "./landing.js";
 import * as changesPane from "./changes.js";
+import * as listPane from "./list.js";
 import * as searchOverlay from "./search.js";
 
 const t0 = performance.now();
@@ -33,6 +34,9 @@ let reader = null;
 let landing = null;
 let changes = null;
 let search = null;
+/** The eight list homes, by pane id, in sidebar order. */
+const LISTS = ["proposals", "hints", "intentions", "insights", "sessions", "evidence", "gates", "runs"];
+const lists = {};
 
 window.app = {
   ready: false,
@@ -143,15 +147,23 @@ async function boot() {
   changes.hide();
   nav.register("changes", changes);
   window.app.changes = changes.api;
+  window.app.lists = {};
+  for (const id of LISTS) {
+    lists[id] = listPane.create(document.getElementById("panes"), theme, apiFor(id), id);
+    lists[id].hide();
+    nav.register(id, lists[id]);
+    window.app.lists[id] = lists[id].api;
+  }
   search = searchOverlay.create(document.getElementById("app"), { follow: nav.follow });
   nav.onOpenIdReply((r) => search.idReply(r));
   window.app.search = search.api;
   window.app.searchOverlay = search;
-  nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? HINTS.work); snapshot.changed(); });
+  nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? (lists[id] ? HINTS.list : HINTS.work)); snapshot.changed(); });
 
   store.on("prefs", (p) => { applyPrefs(p); side.update({ prefs: p }); });
   store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); for (const p of [flow, ledger, reader, landing, changes]) p.setData({ meta: m }); });
-  store.on("copy", (c) => { for (const p of [flow, patterns, ledger, reader, landing, changes]) p.setData({ copy: c }); });
+  store.on("copy", (c) => { for (const p of [flow, patterns, ledger, reader, landing, changes, ...Object.values(lists)]) p.setData({ copy: c }); });
+  store.on("lists", (l) => { for (const p of Object.values(lists)) p.setData({ lists: l }); });
   store.on("changes", (c) => changes.setData({ changes: c }));
   store.on("patterns", (p) => patterns.setData({ patterns: p }));
   store.on("ledger", (l) => ledger.setData({ ledger: l }));
@@ -183,7 +195,20 @@ async function boot() {
 /** Browser lane only: hash parameters put the page in the state a frame names. */
 async function fixtureState() {
   await paneState();
+  if (H.get("term")) await termInView(H.get("term"));
   if (H.get("search") || H.get("card")) await searchState();
+}
+
+/**
+ * Browser lane: term=<name> scrolls the open term card until that term is at its top, so a
+ * term below the card's fold (Patterns caps the card's height to keep the map in view) is read
+ * on screen. The probe's meaning check draws one frame per term this way.
+ */
+async function termInView(term) {
+  await document.fonts.ready;
+  const want = term.trim().toLowerCase();
+  const dt = [...document.querySelectorAll(".pane:not([hidden]) .pglossary dt")].find((d) => d.textContent.trim().toLowerCase() === want);
+  dt?.scrollIntoView({ block: "start" });
 }
 
 async function paneState() {
@@ -192,6 +217,7 @@ async function paneState() {
   if (H.get("p") === "reader") return readerState();
   if (H.get("p") === "landing") return landingState();
   if (H.get("p") === "changes") { nav.go("changes"); if (H.get("terms")) window.app.changes.openTerms(true); return; }
+  if (LISTS.includes(H.get("p"))) return listState(H.get("p"));
   const f = window.app.flow;
   const X = window.__FIXTURE__?.expected ?? {};
   // "@1" names the fixture's second Flow range; "@ordinary" and "@reader" name its cycles.
@@ -304,6 +330,42 @@ async function landingState() {
   if (H.get("focus") === "chain") L.focusChain();
   if (H.get("terms")) L.openTerms(true);
   if (H.get("scroll") === "book") L.scrollTo("book");
+}
+
+/**
+ * Browser lane: a list's states. q and chip filter it; open=@first opens the first row, @hint the
+ * first hint, @deep the first row past the 200 drawn (by a dive, as a link would open it); j moves
+ * the cursor; flip=busy|note|failed shows the opened hint's promotion running, answered, or failed.
+ */
+async function listState(id) {
+  const L = window.app.lists[id];
+  nav.go(id);
+  // The index arrives as Swift would send it; a wait state is the frame itself.
+  if (!H.get("indexState")) await window.app.search.ready();
+  void document.body.offsetHeight;
+  await document.fonts.ready;
+  if (H.get("q") || H.get("chip")) L.setFilter({ search: H.get("q") ?? "", chip: H.get("chip") });
+  if (H.get("j")) press("j", +H.get("j"));
+  const rows = () => window.app.search.index()?.entries ?? [];
+  const named = {
+    "@first": () => L.state().drawn[0],
+    "@hint": () => L.state().drawn.find((x) => rows().some((e) => e.id === x && e.kind === "hint")),
+  };
+  if (H.get("open") === "@deep") {
+    const deep = L.firstPastCap();
+    if (deep) await nav.dive({ pane: id, scope: { kind: "item", value: deep } });
+  } else {
+    const open = named[H.get("open")]?.() ?? H.get("open");
+    if (open) L.expand(open);
+  }
+  const f = H.get("flip");
+  if (f && L.state().expanded) {
+    const exp = L.state().expanded;
+    const note = { note: { id: exp, text: "✓ promoted to live (stand-in answer)", failed: false },
+      failed: { id: exp, text: "could not flip: i-dream promotions exited 1 (stand-in answer)", failed: true } }[f] ?? null;
+    L.showFlip({ busy: f === "busy" ? [exp] : [], note });
+  }
+  if (H.get("terms")) L.openTerms(true);
 }
 
 async function runDrive(name) {

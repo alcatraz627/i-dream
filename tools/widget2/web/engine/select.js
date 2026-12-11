@@ -220,3 +220,59 @@ export function resolveId(idx, id) {
 
 /** The first item with an id, as the detail card names a link. */
 export const firstWithId = (idx, id) => { const i = idx?.byId.get(id)?.[0]; return i === undefined ? null : idx.entries[i]; };
+
+// ---- The list homes, over the index (`AppModel.listRows`, `visibleRows`, `ListPane.chips`) ----
+
+/** A list's value for its chip column: "?" when the item has no such field, as Swift writes it. */
+const chipValue = (e, col) => e.fields?.[col] ?? "?";
+
+/**
+ * The rows a list shows: its kinds, the chosen chip, every word of the
+ * search in the item (any case), newest first. Items with the same time keep
+ * the index's order.
+ */
+export function listRows(idx, spec, f) {
+  const words = String(f?.search ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const kinds = new Set(spec?.kinds ?? []);
+  const col = spec?.chipColumn;
+  return (idx?.entries ?? [])
+    .filter((e) => kinds.has(e.kind)
+      && (f?.chip == null || (col != null && chipValue(e, col) === f.chip))
+      && words.every((w) => e.hay.includes(w)))
+    .sort((a, b) => ((b.at ?? "") > (a.at ?? "") ? 1 : (b.at ?? "") < (a.at ?? "") ? -1 : a.n - b.n));
+}
+
+/** The rows a list draws: the opened row first when the cap would hide it, then the first `cap` rows. */
+export function visibleListRows(rows, cap, expanded) {
+  const head = rows.slice(0, cap);
+  if (!expanded || head.some((e) => e.id === expanded)) return head;
+  const opened = rows.find((e) => e.id === expanded);
+  return opened ? [opened, ...head] : head;
+}
+
+/**
+ * A list's chips: every value its chip column takes across all of the list's
+ * items (not only the filtered ones, as today), with how many items carry it;
+ * the `shown` most common, ties by name.
+ */
+export function listChips(idx, spec, shown = 10) {
+  const col = spec?.chipColumn;
+  if (col == null) return [];
+  const kinds = new Set(spec.kinds);
+  const counts = new Map();
+  for (const e of idx?.entries ?? []) if (kinds.has(e.kind)) counts.set(chipValue(e, col), (counts.get(chipValue(e, col)) ?? 0) + 1);
+  return [...counts].map(([value, count]) => ({ value, count }))
+    .sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0))
+    .slice(0, shown);
+}
+
+/** How many items a list holds before any filter: the "of N" its caption names. */
+export const listTotal = (idx, spec) => { const k = new Set(spec?.kinds ?? []); return (idx?.entries ?? []).filter((e) => k.has(e.kind)).length; };
+
+/** Items whose links name this one: the way back along a link. */
+export const backlinks = (idx, e) => (idx?.entries ?? []).filter((b) => b.uid !== e.uid && b.related?.includes(e.id));
+
+/** A piece of an item's detail sentence that only restates a field ("exit 0" beside exit = 0). */
+export function restates(part, fields) {
+  return Object.entries(fields ?? {}).some(([k, v]) => v && (part === v || part === `${k} ${v}` || (v.length >= 3 && part.endsWith(` ${v}`))));
+}

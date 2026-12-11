@@ -350,3 +350,55 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ch-text, .ch-cause { overflow-wrap: anywhere; }
 .ch-age { text-align: right; }
 .ch-empty { padding: 14px 44px; }
+
+/* Lists: a search and the chip row over one register of items, newest first.
+   Rows sit on the register's grid (--cols, set from the list's columns); an
+   opened row shows its whole title and its detail under it. */
+.ls-body { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; container-type: inline-size; }
+.ls-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ls-search { display: flex; align-items: center; gap: 7px; height: 28px; width: 270px; padding: 0 9px; border-radius: 7px; }
+.ls-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+.ls-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
+.ls-chips { display: contents; }
+.ls-failed { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ls-failed b { color: var(--err); font-weight: 500; }
+.ls-book { position: relative; padding-bottom: 6px; }
+.ls-cap { display: flex; align-items: baseline; gap: 10px; padding: 12px 14px 6px 44px; }
+.ls-book .tbl-head, .ls-row { display: grid; grid-template-columns: var(--cols); column-gap: 12px; align-items: baseline; }
+.ls-book .tbl-head { padding: 4px 14px 5px 44px; }
+.ls-book .tbl-h { white-space: nowrap; overflow: hidden; }
+.ls-row { width: 100%; padding: 6px 14px 6px 44px; text-align: left; position: relative; }
+/* One line per cell: the text wraps between words and only its first line shows, so nothing stops mid-letter. */
+.ls-item, .ls-cell { display: block; overflow: hidden; height: calc(1em * var(--lh, 1.4) * var(--lines, 1)); line-height: var(--lh, 1.4); overflow-wrap: normal; }
+.ls-row.open .ls-item { height: auto; overflow-wrap: anywhere; }
+.ls-cell { font-size: 12px; }
+.ls-stamp { justify-self: start; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.col-when { text-align: right; }
+.ls-age { white-space: nowrap; }
+.ls-detail { margin: 4px 14px 10px 44px; display: flex; flex-direction: column; gap: 8px; }
+.ls-part { margin: 0; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; user-select: text; }
+.ls-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; }
+.ls-flip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; }
+.ls-flip button { display: inline-flex; align-items: center; gap: 5px; }
+.ls-flip.busy { color: var(--text-3); }
+.ls-note { color: var(--text-2); }
+.ls-note.failed { color: var(--err); }
+.ls-more, .ls-empty { padding: 10px 44px; font-size: 12px; color: var(--text-3); }
+.logblock { display: flex; flex-direction: column; gap: 4px; }
+.lb-head { display: flex; align-items: baseline; gap: 10px; font-size: 12px; }
+.lb-label { color: var(--text-3); }
+.lb-text { margin: 0; padding: 8px 10px; border-radius: 4px; font: 11px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.bl { display: flex; flex-direction: column; gap: 3px; }
+.bl-h { margin: 0; font-size: 11px; font-weight: 500; color: var(--text-3); }
+.bl-links { display: flex; flex-direction: column; gap: 1px; }
+.bl-link { display: block; width: 100%; text-align: left; font-size: 12px; color: var(--accent); overflow: hidden; height: calc(1em * 1.5 + 4px); line-height: 1.5; padding: 2px 0; overflow-wrap: normal; }
+.bl-link:hover { text-decoration: underline; }
+.bl-more { font-size: 12px; color: var(--text-3); }
+@container (max-width: 700px) {
+  /* Narrow: every cell gets two lines, so a column's words wrap rather than stop after one. */
+  .ls-book { --item-min: 190px; --lines: 2; }
+  .ls-book .tbl-h { white-space: normal; }
+  .ls-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .ls-tools > * { flex: none; }
+  .ls-chips { display: flex; gap: 6px; }
+}

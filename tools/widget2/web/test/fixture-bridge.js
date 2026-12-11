@@ -6,7 +6,7 @@
 // a named state: t, size, state (loading|failed|unavailable), demo=chain|retired|fix,
 // verifying, verifyError, fail=1 (the first data fetch answers 500), and for
 // search indexState=reading|failed (the index never comes, or its read broke).
-// The index itself loads only for a page that searches (search, card, drive=search).
+// The index itself loads only for a page that searches or shows a list (search, card, a list pane, drive=search|lists).
 
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -25,7 +25,8 @@ export async function create(H) {
   const F = window.__FIXTURE__ || {};
   const sec = structuredClone(F.record?.sections || {});
   // The index (about 6 MB) loads only for a page that searches, as its bytes would come from Swift.
-  const wantsIndex = !!(H.get("search") || H.get("card") || H.get("drive") === "search");
+  const LISTS = ["proposals", "hints", "intentions", "insights", "sessions", "evidence", "gates", "runs"];
+  const wantsIndex = !!(H.get("search") || H.get("card") || ["search", "lists"].includes(H.get("drive")) || LISTS.includes(H.get("p")));
   let indexBytes = null;
   if (wantsIndex) {
     await loadScript(`${base}/index.js`).catch(() => {});
@@ -83,6 +84,7 @@ export async function create(H) {
       }
       if (action === "layout.save") { layouts.delete(args.key); layouts.set(args.key, args.positions); return { ok: true }; }
       if (action === "openURL") return { ok: true };
+      if (action === "flip") return { ok: true, started: true };
       if (action === "openInClaude") return { command: `claude "Look at ${args.kind} ${args.id}. It is in the output of i-dream index --json under that id."` };
       return { ok: true };
     },
