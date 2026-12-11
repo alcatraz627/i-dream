@@ -5,7 +5,8 @@
 
 window.__drive = async function (name, expected, opts = {}) {
   const out = [];
-  const ok = (c, n, d = "") => out.push(`${c ? "PASS" : "FAIL"} ${n}${d ? `: ${d}` : ""}`);
+  // opts.names collects each check's verdict and name without its detail, so two runs of a drive can be compared.
+  const ok = (c, n, d = "") => { out.push(`${c ? "PASS" : "FAIL"} ${n}${d ? `: ${d}` : ""}`); opts.names?.push(`${c ? "PASS" : "FAIL"} ${n}`); };
   const A = window.app;
   const F = A.flow;
   if (opts.dry) A.setDry(true);
@@ -47,6 +48,11 @@ window.__drive = async function (name, expected, opts = {}) {
   if (name === "search" || name === "changes") {
     try { await (name === "search" ? driveSearch() : driveChanges()); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
     A.searchOverlay?.close();
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
+  if (name === "switch") {
+    try { await driveSwitch(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
     if (opts.dry) A.setDry(false);
     return out;
   }
@@ -506,74 +512,86 @@ window.__drive = async function (name, expected, opts = {}) {
     ok(token("--k") === "1", "Size S puts it back", token("--k"));
 
     // Appearance, applied live: scheme, palette and tokens change together, from whichever scheme the lane starts in.
+    const look0 = A.looks.theme();
+    const pals = A.looks.palettes();
+    const darkP = pals.find((p) => p.scheme === "dark"), lightP = pals.find((p) => p.scheme === "light");
+    const ids = (list) => ["system", ...list.filter((p) => p.scheme === "dark").map((p) => p.id), ...list.filter((p) => p.scheme === "light").map((p) => p.id)];
+    const bgDark = token("--bg");
     n = mark();
     click('.st-seg-opt[data-pref="ui.appearance"][data-value="light"]');
     await settle();
     const bgLight = token("--bg");
-    ok(same(sets(n), ["ui.appearance=light"]) && root.dataset.scheme === "light" && root.dataset.palette === "day" && bgLight === "#f3ecdd" && window.__noReload === 1,
-      "Appearance Light applies live: light scheme, Day palette and its tokens, no reload", `${root.dataset.scheme} ${root.dataset.palette} ${bgLight}`);
+    ok(same(sets(n), ["ui.appearance=light"]) && root.dataset.scheme === "light" && root.dataset.palette === lightP.id && bgLight !== bgDark && window.__noReload === 1,
+      "Appearance Light applies live: light scheme, the look's light palette and its tokens, no reload", `${root.dataset.scheme} ${root.dataset.palette} ${bgLight}`);
     n = mark();
     click('.st-seg-opt[data-pref="ui.appearance"][data-value="dark"]');
     await settle();
-    ok(same(sets(n), ["ui.appearance=dark"]) && root.dataset.scheme === "dark" && root.dataset.palette === "night" && token("--bg") === "#15110d" && window.__noReload === 1,
-      "Appearance Dark applies live: dark scheme, Night palette and its tokens, no reload", `${root.dataset.palette} ${token("--bg")}`);
+    ok(same(sets(n), ["ui.appearance=dark"]) && root.dataset.scheme === "dark" && root.dataset.palette === darkP.id && token("--bg") === bgDark && window.__noReload === 1,
+      "Appearance Dark applies live: dark scheme, the look's dark palette and its tokens, no reload", `${root.dataset.palette} ${token("--bg")}`);
 
-    // The look: one built and in use, three coming and named, not hidden.
+    // The look: every built one can be picked and the worn one is picked; the rest are named, not hidden.
     const looks = st().looks;
-    ok(looks.length === 4 && looks[0].id === "librarium" && looks[0].checked && looks[0].enabled && looks.slice(1).every((l) => !l.enabled && !l.checked && l.text.includes("not yet available")),
-      "Look lists Librarium in use, and Star atlas, Survey and Culture as not yet available", JSON.stringify(looks.map((l) => [l.id, l.enabled, l.checked])));
+    const worn = looks.filter((l) => l.checked);
+    ok(looks.length === 4 && worn.length === 1 && worn[0].id === look0 && worn[0].enabled && looks.filter((l) => !l.enabled).every((l) => !l.checked && l.text.includes("not yet available")),
+      "Look lists every built look, the worn one in use, and the rest as not yet available", JSON.stringify(looks.map((l) => [l.id, l.enabled, l.checked])));
+    const coming = looks.find((l) => !l.enabled);
     n = mark();
-    click('[data-theme="atlas"]');
+    if (coming) click(`[data-theme="${coming.id}"]`);
     await wait(20);
     ok(!sets(n).length, "a coming look cannot be picked: nothing is sent");
 
     // The palette: following the system, or one of the look's palettes, which also picks its scheme.
-    ok(same(st().palettes.map((p) => p.id), ["system", "night", "day"]), "Palette lists Follow the system, Night and Day", JSON.stringify(st().palettes));
+    ok(same(st().palettes.map((p) => p.id), ids(pals)), "Palette lists Follow the system and the look's palettes, dark first", JSON.stringify(st().palettes));
     n = mark();
-    click('[data-palette="day"]');
+    click(`[data-palette="${lightP.id}"]`);
     await settle();
-    ok(same(sets(n), ["ui.palette.librarium.light=day", "ui.appearance=light"]) && root.dataset.palette === "day" && st().palettes.find((p) => p.checked)?.id === "day",
-      "picking Day stores the light palette and sets Appearance light, live", `${sets(n)} ${root.dataset.palette}`);
+    ok(same(sets(n), [`ui.palette.${look0}.light=${lightP.id}`, "ui.appearance=light"]) && root.dataset.palette === lightP.id && st().palettes.find((p) => p.checked)?.id === lightP.id,
+      "picking the light palette stores it and sets Appearance light, live", `${sets(n)} ${root.dataset.palette}`);
     n = mark();
     click('[data-palette="system"]');
     await settle();
     ok(same(sets(n), ["ui.appearance=system"]) && st().palettes.find((p) => p.checked)?.id === "system", "Follow the system sets Appearance to system", `${sets(n)}`);
-    click('[data-palette="night"]');
+    click(`[data-palette="${darkP.id}"]`);
     await settle();
-    ok(root.dataset.palette === "night" && root.dataset.scheme === "dark", "picking Night is dark and Night", `${root.dataset.scheme} ${root.dataset.palette}`);
+    ok(root.dataset.palette === darkP.id && root.dataset.scheme === "dark", "picking the dark palette is dark and that palette", `${root.dataset.scheme} ${root.dataset.palette}`);
 
     // A second dark palette (test only): Palette lists it, a switch recolours, and Patterns keeps its selection and camera.
-    A.command("pane:patterns");
-    const P = A.patterns;
-    await P.whenLaid();
-    const rank1 = A.store.get("patterns")?.nodes?.[0]?.id;
-    P.select(rank1);
-    P.settle?.();
-    P.camera?.(40, -30, 1.4);
-    const before = P.state();
-    A.addPalette({ id: "night-alt", name: "Night, slate", scheme: "dark", href: "test/palettes/night-alt.css" });
-    A.command("pane:settings");
-    await settle();
-    ok(same(st().palettes.map((p) => p.id), ["system", "night", "night-alt", "day"]), "with a second dark palette, Palette lists it beside Night", JSON.stringify(st().palettes.map((p) => p.id)));
-    const night = token("--bg");
-    n = mark();
-    click('[data-palette="night-alt"]');
-    await settle(200);
-    const sent = since(n).find((a) => a.action === "ui.set" && a.args.key === "ui.palette.librarium.dark");
-    if (A.store.get("prefs")?.palettes?.dark === "night-alt") {
-      ok(root.dataset.palette === "night-alt" && token("--bg") !== night && token("--bg") === "#0f1418", "the switch changes data-palette and the sampled --bg, live", `${root.dataset.palette} ${night} -> ${token("--bg")}`);
+    // The test palette carries Librarium's tokens only, so it is a palette of that look alone.
+    if (look0 !== "librarium") out.push(`NOTE the test palette is Librarium's: its switch is not run under ${look0}`);
+    else {
       A.command("pane:patterns");
-      await wait(30);
-      const after = P.state();
-      ok(after.sel === before.sel && after.sel === rank1 && Math.abs(after.cam.x - before.cam.x) < 0.01 && Math.abs(after.cam.k - before.cam.k) < 0.001,
-        "Patterns keeps its selection and camera across the palette switch", JSON.stringify([before.sel, after.sel, before.cam, after.cam]));
+      const P = A.patterns;
+      await P.whenLaid();
+      const rank1 = A.store.get("patterns")?.nodes?.[0]?.id;
+      P.select(rank1);
+      P.settle?.();
+      P.camera?.(40, -30, 1.4);
+      const before = P.state();
+      A.addPalette({ id: "night-alt", name: "Night, slate", scheme: "dark", href: "test/palettes/night-alt.css" });
       A.command("pane:settings");
-      click('[data-palette="night"]');
       await settle();
-    } else {
-      out.push(`NOTE the test palette is not in Swift's catalog, so Swift refuses it here (${sent ? "sent, refused" : "not sent"}); its switch is checked in the browser lane`);
+      ok(same(st().palettes.map((p) => p.id), ids(A.looks.palettes())) && st().palettes.some((p) => p.id === "night-alt"), "with a second dark palette, Palette lists it beside the first", JSON.stringify(st().palettes.map((p) => p.id)));
+      const night = token("--bg");
+      n = mark();
+      click('[data-palette="night-alt"]');
+      await settle(200);
+      const sent = since(n).find((a) => a.action === "ui.set" && a.args.key === `ui.palette.${look0}.dark`);
+      if (A.store.get("prefs")?.palettes?.dark === "night-alt") {
+        ok(root.dataset.palette === "night-alt" && token("--bg") !== night && token("--bg") === "#0f1418", "the switch changes data-palette and the sampled --bg, live", `${root.dataset.palette} ${night} -> ${token("--bg")}`);
+        A.command("pane:patterns");
+        await wait(30);
+        const after = P.state();
+        ok(after.sel === before.sel && after.sel === rank1 && Math.abs(after.cam.x - before.cam.x) < 0.01 && Math.abs(after.cam.k - before.cam.k) < 0.001,
+          "Patterns keeps its selection and camera across the palette switch", JSON.stringify([before.sel, after.sel, before.cam, after.cam]));
+        A.command("pane:settings");
+        click(`[data-palette="${darkP.id}"]`);
+        await settle();
+      } else {
+        out.push(`NOTE the test palette is not in Swift's catalog, so Swift refuses it here (${sent ? "sent, refused" : "not sent"}); its switch is checked in the browser lane`);
+      }
+      A.command("pane:patterns"); P.select?.(null); P.clear?.(); A.command("pane:settings");
+
     }
-    A.command("pane:patterns"); P.select?.(null); P.clear?.(); A.command("pane:settings");
 
     // The Dock switch: ui.set appSwitcher, and the switch follows Swift's answer.
     n = mark();
@@ -1101,6 +1119,92 @@ window.__drive = async function (name, expected, opts = {}) {
     const got = L.state();
     ok(restored && got.expanded === want.expanded && same(got.kinds, want.kinds), "capture and restore keep the open row and the filters", `${want.expanded} ${JSON.stringify(want.kinds)} -> ${got.expanded} ${JSON.stringify(got.kinds)}`);
     L.clear();
+  }
+  /**
+   * A live look change. The Flow and Patterns journeys run under the look the page starts in, again
+   * after Settings switches to another built look, and again after it switches back: each run must
+   * pass the same checks, the owner's place must survive each switch, the old look's parts must be
+   * gone (one pane of each kind, the same number of size watches as before, no animation running).
+   * The other look is `#to=<id>`, else the first other look Settings offers.
+   */
+  async function driveSwitch() {
+    const H = new URLSearchParams(location.hash.slice(1));
+    const start = A.looks.theme();
+    A.command("pane:settings");
+    await wait(60);
+    const offered = () => A.settings.state().looks.filter((l) => l.enabled).map((l) => l.id);
+    const to = H.get("to") || offered().find((id) => id !== start);
+    if (!to) { out.push("FAIL no second built look to switch to"); return; }
+    const running = () => Object.values(A.stats.animations).reduce((a, b) => a + b, 0);
+    const kinds = () => ["flow", "patterns", "landing"].map((id) => document.querySelectorAll(`.pane-${id}`).length);
+
+    /** The journeys, from Flow, with the verdict and name of every check. */
+    const journey = async () => {
+      A.command("pane:flow");
+      const names = [];
+      const lines = [...await window.__drive("flow", expected, { names }), ...await window.__drive("patterns", expected, { names })];
+      return { names, fails: lines.filter((l) => l.startsWith("FAIL")), lines };
+    };
+    /** Settings' look tile, the way the owner switches; resolves once the new look is mounted. */
+    const pick = async (id) => {
+      A.command("pane:settings");
+      await wait(30);
+      document.querySelector(`.st-picks [data-theme="${id}"]`)?.click();
+      for (let i = 0; i < 100 && A.looks.theme() !== id; i++) await wait(25);
+      await A.looks.settled();
+      await A.looks.ready();
+      await wait(120);
+    };
+    /** Puts a card open on a pattern under a category filter and a cycle picked, to see them survive. */
+    const place = async () => {
+      const sec = A.store.get("patterns");
+      const cat = sec.categories[0];
+      const id = sec.nodes.find((x) => x.category === cat).id;
+      A.command("pane:patterns");
+      await A.patterns.whenLaid();
+      A.patterns.setFilter({ cats: [cat] });
+      A.patterns.select(id);
+      A.patterns.settle();
+      A.command("pane:flow");
+      A.flow.pick(expected.ordinaryCycle);
+      A.command("pane:settings");
+      return { id, cat, picked: expected.ordinaryCycle };
+    };
+
+    const runs = [];
+    const steps = [{ look: start }, { look: to }, { look: start }];
+    for (const [i, step] of steps.entries()) {
+      if (i > 0) {
+        const kept = await place();
+        await pick(step.look);
+        const P = A.patterns.state();
+        ok(A.looks.theme() === step.look && document.documentElement.dataset.theme === step.look && document.getElementById("skin").getAttribute("href").includes(`themes/${step.look}/`),
+          `Settings switches to ${step.look}: look, data-theme and skin follow`, `${A.looks.theme()} ${document.getElementById("skin").getAttribute("href")}`);
+        ok(P.sel === kept.id && same(P.cats, [kept.cat]) && A.flow.state().picked === kept.picked,
+          `after the switch to ${step.look} the open pattern, its filter and the picked cycle are kept`, JSON.stringify([P.sel, P.cats, A.flow.state().picked]));
+        ok(same(kinds(), [1, 1, 1]), "one Flow, one Patterns and one Landing pane stand: the old look's panes are gone", JSON.stringify(kinds()));
+        ok(running() === 0, "no animation is running after the switch", JSON.stringify(A.stats.animations));
+        steps[i].watches = A.watches();
+      } else {
+        A.command("pane:settings");
+        await wait(60);
+        steps[0].watches = A.watches();
+      }
+      const r = await journey();
+      A.command("pane:settings");
+      await wait(60);
+      runs.push({ look: step.look, ...r });
+      ok(!r.fails.length, `the Flow and Patterns journeys pass under ${step.look}: ${r.names.length} checks`, r.fails.slice(0, 3).join(" | "));
+    }
+    const pass = (r) => r.names.filter((x) => x.startsWith("PASS"));
+    ok(same(pass(runs[0]), pass(runs[1])) && same(pass(runs[0]), pass(runs[2])),
+      `the journeys print the same ${pass(runs[0]).length} PASS lines under ${start}, ${to} and ${start} again`,
+      `${pass(runs[0]).length} / ${pass(runs[1]).length} / ${pass(runs[2]).length}`);
+    ok(steps[2].watches === steps[0].watches, `the same number of size watches before and after the round trip (${start} ${steps[0].watches}, ${to} ${steps[1].watches}, ${start} ${steps[2].watches})`,
+      `${steps.map((x) => x.watches)}`);
+    await wait(3200);
+    ok(running() === 0, "no animation is left running after the last journey", JSON.stringify(A.stats.animations));
+    A.command("pane:flow");
   }
   async function drivePatterns() {
     const P = A.patterns;

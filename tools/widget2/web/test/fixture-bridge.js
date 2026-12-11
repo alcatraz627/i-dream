@@ -8,8 +8,10 @@
 // search indexState=reading|failed (the index never comes, or its read broke), and for Settings
 // settingsState=busy|failed|pending|inactive|noTool|loading|loadFailed (Swift's own section for that
 // state, from demo.js) and sys=light|dark (the scheme the system is in while Appearance follows it).
-// ui.set is applied as Swift would apply it, and the new prefs pushed, so a switch is seen live.
+// theme=<id> starts the page in that built look. ui.set is applied as Swift would apply it, and the new prefs pushed, so a switch is seen live.
 // The index itself loads only for a page that searches or shows a list (search, card, a list pane, drive=search|lists).
+
+import { THEMES } from "../engine/looks.js";
 
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -73,7 +75,10 @@ export async function create(H) {
   if (sec.prefs) {
     if (H.get("t")) sec.prefs.scheme = H.get("t");
     if (H.get("size")) sec.prefs.scale = H.get("size");
+    if (H.get("theme")) sec.prefs.theme = H.get("theme");
   }
+  // The palette picked per look, as Swift keeps ui.palette.<look>.<scheme>: a look change shows that look's own picks.
+  const picks = {};
   const versions = Object.fromEntries(Object.keys(sec).map((k) => [k, 1]));
   /** Swift's answer to a section that changed: a newer seq, announced. */
   const push = (name) => { versions[name] = (versions[name] ?? 1) + 1; setTimeout(() => window.app?.changed({ [name]: versions[name] }), 0); };
@@ -83,10 +88,14 @@ export async function create(H) {
     if (!p) return { error: "refused" };
     if (key === "ui.scale") p.scale = value;
     else if (key === "ui.appearance") { p.appearance = value; p.scheme = value === "system" ? (H.get("sys") || H.get("t") || "dark") : value; }
-    else if (key === "ui.theme") { if (value !== "librarium") return { error: "refused" }; p.theme = value; }
+    else if (key === "ui.theme") { if (!THEMES.some((t) => t.id === value && t.built)) return { error: "refused" }; p.theme = value; p.palettes = { ...(picks[value] || {}) }; }
     else if (key === "ui.settingsTab") p.settingsTab = value;
     else if (key === "appSwitcher") p.dock = value === "true";
-    else if (key.startsWith("ui.palette.")) { const sch = key.split(".")[3]; p.palettes = { ...(p.palettes || {}), [sch]: value }; }
+    else if (key.startsWith("ui.palette.")) {
+      const [, , look, sch] = key.split(".");
+      picks[look] = { ...(picks[look] || {}), [sch]: value };
+      if (look === (p.theme || "librarium")) p.palettes = { ...picks[look] };
+    }
     else if (key !== "ui.search") return { error: "refused" };
     push("prefs");
     return { ok: true };
