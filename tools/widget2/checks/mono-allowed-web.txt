@@ -31,3 +31,6 @@ engine/base.css: .rd-search kbd, .ln-search kbd { font: 10.5px var(--mono); colo
 engine/base.css: .so-note { font: 10.5px var(--mono); color: var(--text-3); white-space: nowrap; display: inline-flex; gap: 8px; align-items: baseline; flex: none; }
 engine/base.css: .ls-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
 engine/base.css: .lb-text { margin: 0; padding: 8px 10px; border-radius: 4px; font: 11px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+# Settings: the CLI and open-log paths, and All settings values with no space (ids, paths, model names), as today's tab sets them.
+engine/base.css: .st-path { margin: 0; font: 11px var(--mono); color: var(--text-3); overflow-wrap: anywhere; user-select: text; }
+engine/base.css: .st-dl dd.mono { font: 11px var(--mono); }
