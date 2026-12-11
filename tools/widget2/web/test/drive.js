@@ -29,7 +29,146 @@ window.__drive = async function (name, expected, opts = {}) {
     if (opts.dry) A.setDry(false);
     return out;
   }
+  if (name === "ledger") {
+    try { await driveLedger(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
   if (name !== "flow") return [`FAIL unknown drive ${name}`];
+
+  async function driveLedger() {
+    const L = A.ledger;
+    A.command("pane:ledger");
+    await wait(30);
+    const sec = A.store.get("ledger");
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const sortObj = (o) => Object.fromEntries(Object.entries(o).sort());
+    const body = () => document.body;
+    const entry = (id) => document.querySelector(`.ldg-entry[data-id="${CSS.escape(id)}"]`);
+
+    // Rows and chip counts equal Swift's for twelve filter states.
+    for (const x of expected.ledgerStates || []) {
+      L.setFilter(x.filter);
+      const s = L.state(), cc = L.chipCounts();
+      ok(same(s.rows, x.ids) && same(sortObj(cc.states), sortObj(x.states)) && same(sortObj(cc.kinds), sortObj(x.kinds)),
+        `rows and chip counts equal Swift's for "${x.name}"`, `${s.rows.length} rows, want ${x.ids.length}; states ${JSON.stringify(sortObj(cc.states))} want ${JSON.stringify(sortObj(x.states))}`);
+    }
+    if (!(expected.ledgerStates || []).length) out.push("FAIL no ledgerStates in the fixture");
+    L.clear();
+
+    // Today's key map (Probe.swift's): j j k return esc / f, each one moves something.
+    body().focus();
+    let moved = false;
+    for (const k of ["j", "j", "k", "Enter", "Escape", "/", "f"]) {
+      const before = JSON.stringify({ ...L.state(), focus: document.activeElement?.id ?? "" });
+      key(k, k === "f" ? body() : document.activeElement || body());
+      const after = JSON.stringify({ ...L.state(), focus: document.activeElement?.id ?? "" });
+      const changed = before !== after;
+      const atEnd = k === "j" && moved && !changed;
+      if (k === "j" && changed) moved = true;
+      ok(changed || atEnd, `key ${k === "Enter" ? "return" : k === "Escape" ? "esc" : k} on Ledger`, `${before} -> ${after}`);
+      if (k === "/") document.activeElement.blur();
+    }
+    L.clear(); body().focus();
+
+    // Return opens the cursor row and esc closes it; a second esc clears the filters and stays on Ledger (E15).
+    key("j", body()); key("Enter", body());
+    const opened = L.state().expanded;
+    ok(opened === L.state().rows[1] && !!document.querySelector(`.ldg-entry[data-id="${CSS.escape(opened)}"] .ldg-detail`), "return opens the cursor row's detail", opened);
+    L.setFilter({ states: ["fresh"] }); L.expand(L.state().rows[0]);
+    key("Escape", body()); const e1 = L.state();
+    key("Escape", body()); const e2 = L.state();
+    ok(e1.expanded === null && e1.states.length === 1 && e2.states.length === 0 && !document.querySelector(".pane-ledger").hidden,
+      "esc closes the open row, then clears the filters, and never leaves the pane", JSON.stringify([e1.expanded, e1.states, e2.states]));
+
+    // Typing in search keeps focus; esc in the field leaves it with the text kept.
+    key("/", body());
+    const q = document.activeElement;
+    ok(q?.id === "ldg-q", "/ focuses the Ledger search");
+    q.value = "re"; q.dispatchEvent(new Event("input", { bubbles: true }));
+    ok(document.activeElement === q && L.state().search === "re", "typing in search keeps the field focused", `${L.state().rows.length} rows for "re"`);
+    key("Escape", q);
+    ok(document.activeElement !== q && L.state().search === "re", "esc in the field leaves it and keeps the text");
+    L.clear();
+
+    // Column, state, age-bar and age tooltips, as today's table carries them.
+    const tips = Object.fromEntries([...document.querySelectorAll(".ldg-book .tbl-h")].map((c) => [c.dataset.col, c.title]));
+    ok(tips.state === "Fresh, stale, dead, idle or retired" && tips.written === "When the source last wrote" && tips.read === "When its consumer last read it"
+      && tips.events === "Events in the 28-day window" && tips.consumer === "What reads the source", "column tooltips match today's", JSON.stringify(tips));
+    const firstRow = document.querySelector(".ldg-row");
+    const stamp = firstRow?.querySelector(".ldg-stamp"), bar = firstRow?.querySelector(".ldg-bar"), age = firstRow?.querySelector(".col-written .ldg-age");
+    ok(/^(fresh|stale|dead|idle|retired): ./.test(stamp?.title ?? "") && bar?.title === "Age of the last write, log scale" && /^Written \w{3} \d{1,2} \w{3} \d\d:\d\d$/.test(age?.title ?? ""),
+      "state, age-bar and written-time tooltips present", `${stamp?.title} | ${bar?.title} | ${age?.title}`);
+
+    // The open row's detail: its facts, the stream path with copy, the id chip, Open in Claude.
+    const withPath = sec.sources.find((s) => s.path) ?? sec.sources[0];
+    L.expand(withPath.id);
+    const det = entry(withPath.id)?.querySelector(".ldg-detail");
+    const labels = [...(det?.querySelectorAll(".fields dt") ?? [])].map((d) => d.textContent);
+    ok(["reason", "consumer", "cadence", "written"].every((l) => labels.includes(l)) && (!withPath.path || labels.includes("stream")),
+      "the open row shows reason, consumer, cadence, written and stream", labels.join(", "));
+    let n = mark();
+    det?.querySelector('[data-act="copy-stream"]')?.click();
+    if (withPath.path) ok(since(n).some((a) => a.action === "copy" && a.args.text === withPath.path), "the stream path copies", withPath.path);
+    n = mark();
+    det?.querySelector(".idchip-open")?.click();
+    ok(since(n).some((a) => a.action === "openId" && a.args.id === withPath.id), "the id chip sends openId with the source id", JSON.stringify(since(n)[0] ?? null));
+    n = mark();
+    det?.querySelector('[data-act="oic-copy"]')?.click();
+    await wait(20);
+    const asked = since(n).find((a) => a.action === "openInClaude"), copied = since(n).find((a) => a.action === "copy");
+    ok(asked?.args.kind === "source" && asked?.args.id === withPath.id && !!copied?.args.text, "Open in Claude asks Swift for the source's command and copies it", JSON.stringify(asked?.args ?? null));
+    L.clear();
+
+    // Highlights open a row; a .source dive to a row a filter hides clears the filters and lands visible; .sourceState sets one chip.
+    if (sec.busiest) {
+      document.querySelector('.ldg-high [data-act="busiest"]').click();
+      ok(L.state().expanded === sec.busiest.id, "the busiest highlight opens its row", sec.busiest.id);
+    }
+    const last = sec.sources[sec.sources.length - 1];
+    L.setFilter({ states: [last.health === "fresh" ? "dead" : "fresh"], search: "zzz" });
+    const rep = await A.dive({ pane: "ledger", scope: { kind: "source", value: last.id } });
+    ok(rep.landed && rep.visible && rep.selected === last.id && L.state().states.length === 0 && L.state().search === "",
+      "a .source dive clears the filters, opens the row and lands visible", JSON.stringify(rep));
+    for (const hh of sec.healths) {
+      const r2 = await A.dive({ pane: "ledger", scope: { kind: "sourceState", value: hh } });
+      ok(r2.landed && r2.visible && same(L.state().states, [hh]) && L.state().expanded === null, `a .sourceState ${hh} dive shows only ${hh} and lands visible`, JSON.stringify(r2));
+    }
+    if (sec.retired.length) {
+      const rr = await A.dive({ pane: "ledger", scope: { kind: "source", value: sec.retired[0].id } });
+      ok(rr.visible && L.state().states.includes("retired"), "a .source dive to a retired source shows the retired rows", JSON.stringify(rr));
+    }
+    L.clear();
+
+    // The retired line shows them, dimmed. Today's record may retire nothing, so a stand-in
+    // section retires its last source for this check, and the real one goes back after.
+    if (!sec.retired.length) ok(!document.querySelector('[data-act="show-retired"]'), "no retired line when nothing is retired");
+    const seq = A.store.seqOf("ledger");
+    const gone = sec.sources[sec.sources.length - 1];
+    const stand = sec.retired.length ? sec : { ...sec, sources: sec.sources.slice(0, -1), retired: [{ ...gone, health: "retired", dim: true }],
+      retiredNote: `1 retired source collapsed: ${gone.id}` };
+    if (stand !== sec) A.store.apply("ledger", seq + 1, stand);
+    L.clear();
+    const ret = document.querySelector('[data-act="show-retired"]');
+    const hiddenBefore = stand.retired.every((s) => !entry(s.id));
+    ret?.click();
+    const dimmed = stand.retired.every((s) => entry(s.id)?.querySelector(".ldg-row.dim"));
+    ok(!!ret && hiddenBefore && L.state().states.includes("retired") && dimmed, "retired sources stay collapsed until the retired line shows them, dimmed",
+      `${stand.retired.map((s) => s.id).join(", ")}${stand === sec ? "" : " (stand-in)"}`);
+    if (stand !== sec) A.store.apply("ledger", seq + 2, sec);
+    L.clear();
+
+    // The owner's place survives a capture and restore (close and reopen, without the window).
+    L.setFilter({ kinds: ["lane"] }); L.expand(L.state().rows[0]);
+    const want = L.state();
+    const snap = A.snapshot();
+    L.clear();
+    // Restored through the same path a reopen takes.
+    const restored = A.restore(snap);
+    const got = L.state();
+    ok(restored && got.expanded === want.expanded && same(got.kinds, want.kinds), "capture and restore keep the open row and the filters", `${want.expanded} ${JSON.stringify(want.kinds)} -> ${got.expanded} ${JSON.stringify(got.kinds)}`);
+    L.clear();
+  }
   async function drivePatterns() {
     const P = A.patterns;
     A.command("pane:patterns");
@@ -223,11 +362,13 @@ window.__drive = async function (name, expected, opts = {}) {
     ok(stageStops.length === 1 && chainStops.length === 1, "tab reaches the stages and the chain, one stop each", `${stageStops.length} stage stop, ${chainStops.length} chain stop`);
 
     F.focusStages();
-    const st = document.activeElement;
+    let st = document.activeElement;
     n = mark();
     key("Enter", st);
-    const sa = native(n);
-    ok(st?.dataset.stage === "signals" && sa?.args.pane === "ledger", "a focused stage dives on return", `${st?.dataset.stage} -> ${JSON.stringify(sa?.args ?? null)}`);
+    // Signals opens Ledger: on the page once Ledger is drawn here, natively before.
+    const sa = since(n).find((a) => (a.action === "nav.native" || a.action === "nav.pane") && a.args.pane === "ledger");
+    ok(st?.dataset.stage === "signals" && !!sa, "a focused stage dives on return", `${st?.dataset.stage} -> ${sa ? `${sa.action} ${sa.args.pane}` : "nothing"}`);
+    if (sa?.action === "nav.pane") { A.command("pane:flow"); F.focusStages(); st = document.activeElement; }
     key("ArrowRight", st);
     ok(document.activeElement?.dataset.stage === "patterns", "arrows move between stages", document.activeElement?.dataset.stage);
 

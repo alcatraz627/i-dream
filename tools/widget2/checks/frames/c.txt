@@ -1,0 +1,20 @@
+# Slice (c), the Ledger journey. One frame per line: name|hash state|WxH.
+# web-* frames are drawn by checks/web-frames.sh in headless Chrome from the
+# fixture; native-* frames come from the WebKit lane (--probe <out> --web).
+# "@first" is the first row; "@fix" the first row with a fix line.
+# demo=retired moves the last two sources to retired, a state today's record
+# does not hold, so the collapsed line and the dimmed rows are drawn; demo=fix
+# gives the first dead or stale row a fix line, which today's rows lack.
+web-ledger-dark|t=dark&p=ledger|1240x820
+web-ledger-light|t=light&p=ledger|1240x820
+web-detail-ledger-dark|t=dark&p=ledger&open=@first|1240x820
+web-detail-ledger-light|t=light&p=ledger&open=@first|1240x820
+web-ledger-retired-dark|t=dark&p=ledger&demo=retired&scroll=bottom|1240x820
+web-ledger-retired-shown-dark|t=dark&p=ledger&demo=retired&states=retired|1240x820
+web-ledger-min-L-dark|t=dark&p=ledger&size=L&open=@first|1000x600
+web-terms-ledger-dark|t=dark&p=ledger&terms=1|1240x820
+web-terms-ledger-light|t=light&p=ledger&terms=1|1240x820
+web-ledger-dead-fix-light|t=light&p=ledger&demo=fix&open=@fix&j=1|1240x820
+web-ledger-dead-fix-dark|t=dark&p=ledger&demo=fix&open=@fix|1240x820
+web-ledger-filtered-empty-dark|t=dark&p=ledger&q=zzzz&states=dead|1240x820
+native-ledger-dark|native|1240x820

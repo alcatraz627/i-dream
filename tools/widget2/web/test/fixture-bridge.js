@@ -3,7 +3,7 @@
 // Answers the page's bridge from a fixture that `i-dream-bar --probe <out>
 // --export-fixture` wrote: the exact section bytes the app would serve, and
 // Swift's own answers for a few Flow ranges. Hash parameters put the page in
-// a named state: t, size, state (loading|failed|unavailable), demo=chain,
+// a named state: t, size, state (loading|failed|unavailable), demo=chain|retired|fix,
 // verifying, verifyError, fail=1 (the first data fetch answers 500).
 
 function loadScript(src) {
@@ -30,7 +30,20 @@ export async function create(H) {
     sec.meta.attention = [];
     sec.flow = null;
   }
-  if (H.get("demo") === "chain" && sec.flow && F.demo?.chain) sec.flow.chain = F.demo.chain;
+  const demo = (H.get("demo") ?? "").split(",");
+  if (demo.includes("chain") && sec.flow && F.demo?.chain) sec.flow.chain = F.demo.chain;
+  // A retired source, for a record that retires none: the last two sources leave the list for the collapsed line.
+  if (demo.includes("retired") && sec.ledger && !sec.ledger.retired.length && sec.ledger.sources.length > 2) {
+    const gone = sec.ledger.sources.splice(-2).map((s) => ({ ...s, health: "retired", dim: true }));
+    sec.ledger.retired = gone;
+    sec.ledger.counts.retired = gone.length;
+    sec.ledger.retiredNote = `${gone.length} retired sources collapsed: ${gone.map((s) => s.id).join(", ")}`;
+  }
+  // A fix line, for a record whose dead and stale rows carry none: the amber line on the first such row.
+  if (demo.includes("fix") && sec.ledger) {
+    const bad = sec.ledger.sources.find((s) => (s.health === "dead" || s.health === "stale") && !s.fix);
+    if (bad) bad.fix = "stand-in fix line: restart the drain, then check the queue empties";
+  }
   if (H.get("verifying") && sec.meta) sec.meta.verifying = true;
   if (H.get("verifyError") && sec.meta) sec.meta.verifyError = H.get("verifyError");
   if (sec.prefs) {
@@ -51,7 +64,7 @@ export async function create(H) {
         return hit ? { stages: hit.stages, rangeText: hit.rangeText } : { error: "range not in fixture" };
       }
       if (action === "layout.save") { layouts.delete(args.key); layouts.set(args.key, args.positions); return { ok: true }; }
-      if (action === "openInClaude") return { command: `claude "Look at pattern ${args.id}. It is in the output of i-dream index --json under that id."` };
+      if (action === "openInClaude") return { command: `claude "Look at ${args.kind} ${args.id}. It is in the output of i-dream index --json under that id."` };
       return { ok: true };
     },
     async layout(key) {

@@ -21,9 +21,10 @@ while IFS='|' read -r name state size; do
   if [[ "$state" != native ]]; then
     # A frame left from an earlier run must not pass for this one.
     [[ -e "$file" ]] && trash "$file"
+    # 12 s of virtual time: at 6 s a long scrolling pane could be captured with one raster tile unpainted.
     "$CHROME" --headless=new --hide-scrollbars --disable-gpu --allow-file-access-from-files \
       --user-data-dir="$PROFILE" --window-size="${size/x/,}" \
-      --virtual-time-budget=6000 --screenshot="$file" "file://$PAGE#fixture=$OUT/fixture&still=1&$state" >/dev/null 2>&1 || true
+      --virtual-time-budget=12000 --screenshot="$file" "file://$PAGE#fixture=$OUT/fixture&still=1&$state" >/dev/null 2>&1 || true
   fi
   if [[ -s "$file" ]]; then echo "PASS frame $name"; else echo "FAIL frame $name: missing or empty"; missing=$((missing + 1)); fi
 done < "$HERE/frames/$SLICE.txt"

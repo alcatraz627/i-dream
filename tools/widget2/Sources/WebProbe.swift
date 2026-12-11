@@ -52,6 +52,8 @@ enum WebProbe {
             m.openURL = { _ in }
             m.record = RecordBuilder.build(status: status, reader: reader, now: now, fetchedAt: at, lastLook: m.lastLook, verify: verify)
             m.reading = .fresh(at)
+            // Swift resolves an id chip's openId with its own index, as the app does.
+            if let indexFile { m.indexFixture = indexFile; m.loadIndex(sync: true) }
             return m
         }
 
@@ -121,6 +123,39 @@ enum WebProbe {
         }
     }
 
+    /// Swift's own rows and chip counts for twelve Ledger filter states: one
+    /// health, two healths, retired (which brings the collapsed rows in), lane,
+    /// domain, health and kind together, and search over name, reason,
+    /// consumer and path. What the page's select.js must equal.
+    static func ledgerStates(_ m: AppModel) -> [[String: Any]] {
+        guard let r = m.record else { return [] }
+        let all = r.sources + r.retired
+        // A search word taken from the data, so it matches whatever today's record holds.
+        let consumerWord = all.compactMap { $0.consumer.split(separator: " ").first.map(String.init) }.first { $0.count >= 4 } ?? "reader"
+        let pathBit = all.compactMap(\.path).first.map { String(($0 as NSString).lastPathComponent.prefix(5)) } ?? "jsonl"
+        let states: [(String, LedgerFilter)] = [
+            ("no filter", LedgerFilter()),
+            ("fresh", LedgerFilter(states: [.fresh])),
+            ("stale", LedgerFilter(states: [.stale])),
+            ("stale or dead", LedgerFilter(states: [.stale, .dead])),
+            ("retired", LedgerFilter(states: [.retired])),
+            ("lane", LedgerFilter(kinds: ["lane"])),
+            ("domain", LedgerFilter(kinds: ["domain"])),
+            ("lane or domain", LedgerFilter(kinds: ["lane", "domain"])),
+            ("fresh and domain", LedgerFilter(states: [.fresh], kinds: ["domain"])),
+            ("search a consumer word", LedgerFilter(search: consumerWord)),
+            ("search a path piece, with idle and lane", LedgerFilter(search: pathBit, states: [.idle, .fresh], kinds: ["lane"])),
+            ("search with no match", LedgerFilter(search: "zzzz-nothing")),
+        ]
+        return states.map { name, f in
+            var sc: [String: Int] = [:], kc: [String: Int] = [:]
+            for h in Health.allCases { var g = f; g.states.insert(h); sc[h.rawValue] = m.ledgerRows(g).count }
+            for k in ["lane", "domain"] { var g = f; g.kinds.insert(k); kc[k] = m.ledgerRows(g).count }
+            return ["name": name, "filter": ["search": f.search, "states": f.states.map(\.rawValue).sorted(), "kinds": f.kinds.sorted()],
+                    "ids": m.ledgerRows(f).map(\.id), "states": sc, "kinds": kc]
+        }
+    }
+
     /// Findings copied from the record with one fact changed each, so every
     /// chain state is drawn whatever today's data holds.
     static func demoChain(_ r: Record) -> [[String: Any]] {
@@ -167,6 +202,7 @@ enum WebProbe {
         let json = { (o: Any) in (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("null".utf8) }
         var exp = expected(r)
         exp["patternStates"] = patternStates(m)
+        exp["ledgerStates"] = ledgerStates(m)
         write("expected", json(exp))
         let reading: [String: Any] = [
             "loading": ["state": "loading"],
@@ -341,6 +377,10 @@ enum WebProbe {
                     pexp["patternStates"] = WebProbe.patternStates(m)
                     let pres = WebProbe.js(dash.web, source + "\nreturn await window.__drive('patterns', e, {dry: true});", ["e": pexp], wait: 40) as? [String]
                     for l in pres ?? ["FAIL drive.js (patterns) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive patterns: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive patterns: ")) }
+                    var lexp = (exp as? [String: Any]) ?? [:]
+                    lexp["ledgerStates"] = WebProbe.ledgerStates(m)
+                    let lres = WebProbe.js(dash.web, source + "\nreturn await window.__drive('ledger', e, {dry: true});", ["e": lexp], wait: 30) as? [String]
+                    for l in lres ?? ["FAIL drive.js (ledger) returned nothing"] { lines.append(l.replacingOccurrences(of: "PASS ", with: "PASS drive ledger: ").replacingOccurrences(of: "FAIL ", with: "FAIL drive ledger: ")) }
                     m.open(Dive(pane: .flow))
                     _ = WebProbe.waitUntil(0.5) { false }
                 } else { check(false, "drive.js readable from the source tree", src.path) }
@@ -358,6 +398,9 @@ enum WebProbe {
                                     liveIds: (status.interventions.live_items ?? []).dropFirst().map(\.id), proposalStatus: [:])
                 rc.since.changes = RecordBuilder.changes(rc, since: look, status: status)
                 dives += rc.since.changes.map { ("change \"\($0.kind)\"", $0.dive) }
+                // Every Ledger scope, whatever today's rows hold: the last source (often past the fold) and each health.
+                if let s = r.sources.last { dives.append(("ledger source \(s.id)", Dive(pane: .ledger, scope: .source(s.id)))) }
+                dives += Health.allCases.map { ("ledger health \($0.rawValue)", Dive(pane: .ledger, scope: .sourceState($0))) }
                 dives += [("dropdown Dashboard button", Dive(pane: .flow)), ("change list button", Dive(pane: .changes)), ("landing strip button", Dive(pane: .landing))]
                 var nativeShot = false
                 for (entry, d) in dives {
@@ -371,25 +414,51 @@ enum WebProbe {
                     } else {
                         let ok = dash.showingNative && m.pane == d.pane && Probe.scopeHolds(m, d)
                         check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) native, scopeHolds", ok ? "" : "native \(dash.showingNative) pane \(m.pane.rawValue)")
-                        if ok, d.pane == .ledger, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-ledger-from-web-\(tag).png"); nativeShot = true }
+                        if ok, d.pane == .reader, !nativeShot { _ = WebProbe.waitUntil(0.4) { false }; saveNative(dash.nativeHost, "native-reader-from-web-\(tag).png"); nativeShot = true }
                     }
                 }
                 if !nativeShot {
-                    m.open(Dive(pane: .ledger))
+                    m.open(Dive(pane: .reader))
                     _ = WebProbe.waitUntil(0.4) { false }
-                    saveNative(dash.nativeHost, "native-ledger-from-web-\(tag).png")
+                    saveNative(dash.nativeHost, "native-reader-from-web-\(tag).png")
                 }
                 // A native sidebar click back to Flow hands the window back to the page.
                 let n = dash.diveReplies.count
                 m.pane = .flow
                 let back = WebProbe.waitUntil(3) { !dash.showingNative && dash.diveReplies.count > n }
                 check(back && dash.diveReplies.last?["visible"] as? Bool == true, "a native sidebar click on Flow returns to the page, landed visible")
-                // From the page, a stage's dive goes native for real.
-                _ = WebProbe.js(dash.web, "app.flow.focusStages(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true")
-                let went = WebProbe.waitUntil(2) { dash.showingNative && m.pane == .ledger }
-                check(went, "a stage on the page dives to its native pane (Signals -> Ledger)", "pane \(m.pane.rawValue), native \(dash.showingNative)")
+                // From the page, a stage's dive goes native for real (Findings opens Reader, still native).
+                _ = WebProbe.js(dash.web, "app.flow.focusStages(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true})); "
+                                + "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true")
+                let went = WebProbe.waitUntil(2) { dash.showingNative && m.pane == .reader }
+                check(went, "a stage on the page dives to its native pane (Findings -> Reader)", "pane \(m.pane.rawValue), native \(dash.showingNative)")
                 m.open(Dive(pane: .flow))
                 _ = WebProbe.waitUntil(1) { !dash.showingNative }
+                // And Signals now opens Ledger on the page itself.
+                let n2 = dash.events.count
+                _ = WebProbe.js(dash.web, "app.flow.focusStages(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return true")
+                _ = WebProbe.waitUntil(1) { false }
+                let onLedger = (WebProbe.js(dash.web, "return document.querySelector('.pane-ledger')?.hidden === false") as? Bool) == true
+                check(onLedger && !dash.showingNative && dash.lastPane == "ledger", "a stage dives to a pane the page draws (Signals -> Ledger), no native switch",
+                      "page ledger \(onLedger), native \(dash.showingNative), events \(dash.events.dropFirst(n2).suffix(3))")
+            }
+
+            // 7b. Id chips: the page asks Swift, Swift resolves with its index and routes, here or natively.
+            autoreleasepool {
+                idChips(dash, m)
+                m.open(Dive(pane: .flow))
+                _ = WebProbe.waitUntil(1) { !dash.showingNative }
+            }
+
+            // 7c. The Ledger in WebKit, with a row open, for the frame list.
+            autoreleasepool {
+                if let s = r.sources.first {
+                    m.open(Dive(pane: .ledger, scope: .source(s.id)))
+                    _ = WebProbe.waitUntil(0.6) { false }
+                    snapshot(dash, "native-ledger-\(tag).png")
+                }
+                m.open(Dive(pane: .flow))
+                _ = WebProbe.waitUntil(0.5) { false }
             }
 
             // 8. The snapshot across close and reopen, by the Dock and by Open Dashboard.
@@ -428,6 +497,21 @@ enum WebProbe {
                           "Open Dashboard reopens on Flow with the same range", "\(st2 ?? []), reply \(rep)")
                     _ = WebProbe.js(dash.web, "app.flow.clear(); return true")
                 } else { note("no cycle in the week: snapshot of a picked cycle not exercised") }
+            }
+            // 8b. Ledger: open a row, close, reopen from the Dock: the same row is open.
+            autoreleasepool {
+                guard let s = r.sources.dropFirst(2).first ?? r.sources.first else { return }
+                m.open(Dive(pane: .ledger, scope: .source(s.id)))
+                _ = WebProbe.waitUntil(0.6) { false }
+                dash.requestClose()
+                _ = WebProbe.waitUntil(1) { false }
+                dash.show()
+                _ = WebProbe.waitUntil(10) { dash.ready }
+                _ = WebProbe.waitUntil(0.4) { false }
+                let st = WebProbe.js(dash.web, "return [app.ledger.state().expanded, document.querySelector('.pane-ledger')?.hidden === false]") as? [Any]
+                check((st?[0] as? String) == s.id && (st?[1] as? Bool) == true, "Dock reopen restores Ledger with the same row open", "\(st ?? []), want \(s.id)")
+                m.open(Dive(pane: .flow))
+                _ = WebProbe.waitUntil(0.5) { false }
             }
 
             // 9. The sub-frame refusal, on the frame-host fixture served from web/test.
@@ -470,6 +554,39 @@ enum WebProbe {
             }
             if perf { afterClose(dash) }
             _ = copied
+        }
+
+        /// An id chip clicked on the page: the page sends `openId`, Swift resolves the id with
+        /// its own index and routes the dive, back to the page for a pane it draws, natively otherwise.
+        mutating func idChips(_ dash: WebDashboard, _ m: AppModel) {
+            guard let doc = m.index, let r = m.record else { note("no index (pass --index): id chips not exercised"); return }
+            let kind = { (id: String) in AppModel.resolve(id, in: doc)?.kind }
+            guard let s = r.sources.first(where: { kind($0.id) == "source" }) else { note("no source id resolves to a source: Ledger id chip not exercised"); return }
+            m.open(Dive(pane: .ledger, scope: .source(s.id)))
+            _ = WebProbe.waitUntil(0.6) { false }
+            var before = dash.diveReplies.count
+            let clicked = WebProbe.js(dash.web, "const c = document.querySelector('.ldg-detail .idchip-open'); c?.click(); return c?.textContent ?? null") as? String
+            var got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+            var rep = got ? dash.diveReplies.last! : [:]
+            check(clicked == s.id && !dash.showingNative && rep["pane"] as? String == "ledger" && rep["landed"] as? Bool == true
+                  && rep["visible"] as? Bool == true && rep["selected"] as? String == s.id,
+                  "the Ledger id chip sends openId and Swift routes it back: \(s.id) -> Ledger, row open and visible", "chip '\(clicked ?? "none")', reply \(rep)")
+            if let p = r.patterns.first(where: { kind($0.id) == "pattern" }) {
+                before = dash.diveReplies.count
+                _ = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: i}})", ["i": p.id])
+                got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                rep = got ? dash.diveReplies.last! : [:]
+                check(!dash.showingNative && rep["pane"] as? String == "patterns" && rep["visible"] as? Bool == true,
+                      "openId on a pattern id lands on the page's Patterns, visible", "\(rep)")
+            }
+            if let f = r.findings.first(where: { kind($0.cluster) == "finding" }) {
+                _ = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: i}})", ["i": f.cluster])
+                let native = WebProbe.waitUntil(2) { dash.showingNative && m.pane == .reader }
+                check(native && Probe.scopeHolds(m, Dive(pane: .reader, scope: .cluster(f.cluster))),
+                      "openId on a finding id opens native Reader, scoped to its cluster", "native \(dash.showingNative), pane \(m.pane.rawValue)")
+            }
+            let refused = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: ''}})") as? [String: Any]
+            check(refused?["error"] as? String == "refused", "bridge refuses an empty id")
         }
 
         // MARK: perf
