@@ -297,7 +297,7 @@
 .lg-atlas-warn i { border-bottom: 2px solid var(--err); }
 .lg-atlas-ok i { border-bottom: 2px solid var(--ok); }
 
-.ldg-search, .so-panel, .ls-search, .st-tabs, .st-seg {
+.ldg-search, .so-panel, .rd-search, .ln-search, .ls-search, .st-tabs, .st-seg {
   background: var(--surface);
   border: 1px solid var(--hair-2);
 }
@@ -366,3 +366,4 @@
   border: 1px solid var(--hair-2); border-radius: 8px; color: var(--text-3); }
 .ldg-detail { border-radius: 8px; }
 .ldg-detail .fields dt { font: italic 14px var(--serif); }
+.st-card { padding: 10px 16px 12px; }
