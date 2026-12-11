@@ -74,6 +74,9 @@ function command(name) {
 async function boot() {
   const mode = await bridge.init();
   if (mode === "fixture" && H.get("still")) root.classList.add("still");
+  // A page that loads hidden (behind a native pane, or offscreen) shows its final frame:
+  // its entrance would otherwise wait, invisible, for a first frame that never comes.
+  if (document.hidden) root.classList.add("still");
   theme = (await import("../themes/librarium/theme.js")).default;
   link("skin", `themes/${theme.id}/${theme.skin}`);
   applyPrefs(null);

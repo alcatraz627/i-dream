@@ -4,7 +4,7 @@
 
 import * as bridge from "./bridge.js";
 import * as store from "./store.js";
-import { nextFrame } from "./scheduler.js";
+
 
 const panes = {};
 let current = null;
@@ -53,7 +53,7 @@ export async function dive(d) {
   }
   show(d.pane);
   const target = panes[d.pane].applyScope?.(d.scope) ?? d.pane;
-  await new Promise((res) => nextFrame(d.pane, res));
+  // Layout is read synchronously; no frame wait, which a hidden web view would never deliver.
   const el = document.querySelector(`[data-id="${CSS.escape(target)}"]`);
   const r = el?.getBoundingClientRect();
   const visible = !!r && r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
