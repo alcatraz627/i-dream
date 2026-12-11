@@ -1,6 +1,4 @@
-/// The panes the HTML dashboard draws. Every other pane still opens in the
-/// native SwiftUI view, scoped as before. One journey joins this set per
-/// slice, once its pane, dives, keys and detail pass (SPEC.md §2.1.1).
+/// The panes the HTML dashboard draws: every pane the window has.
 enum WebPanes {
-    static let ported: Set<Pane> = Set([.flow, .patterns, .ledger, .reader, .landing, .changes] + Pane.lists)
+    static let ported: Set<Pane> = Set([.flow, .patterns, .ledger, .reader, .landing, .changes, .settings] + Pane.lists)
 }

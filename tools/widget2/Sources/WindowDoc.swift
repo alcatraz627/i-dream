@@ -84,6 +84,7 @@ final class WindowDoc {
         out["index.state"] = indexState(m)
         out["lists"] = lists()
         out["index.flip"] = flip(m)
+        out["settings"] = SettingsExport.build(m.settings, jobs: m.record?.jobs ?? [], dock: DockPresence.showsInSwitcher(in: m.defaults), cli: m.settings.binary())
         return out
     }
 
@@ -193,13 +194,21 @@ final class WindowDoc {
         return ["panes": panes]
     }
 
+    /// The window's look: size, appearance and the scheme it resolves to now, the
+    /// look and its palette for each scheme (null means the look's first), the
+    /// Dock switch and the Settings tab. Read from the model's own defaults.
     static func prefs(_ m: AppModel) -> [String: Any] {
-        let d = UserDefaults.standard
+        let d = m.defaults
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let theme = Looks.theme(d)
         return ["scale": d.string(forKey: "ui.scale") ?? "S",
                 "appearance": d.string(forKey: "ui.appearance") ?? "system",
                 "scheme": dark ? "dark" : "light",
-                "theme": d.string(forKey: "ui.theme") ?? "librarium"]
+                "theme": theme,
+                "palettes": ["dark": d.string(forKey: Looks.paletteKey(theme, "dark")).map { $0 as Any } ?? NSNull(),
+                             "light": d.string(forKey: Looks.paletteKey(theme, "light")).map { $0 as Any } ?? NSNull()] as [String: Any],
+                "dock": DockPresence.showsInSwitcher(in: d),
+                "settingsTab": d.string(forKey: "ui.settingsTab") ?? "controls"]
     }
 
     static func sevWord(_ s: Sev) -> String {
@@ -582,6 +591,29 @@ final class WindowDoc {
     }
 
     static func ms(_ d: Date) -> Double { (d.timeIntervalSince1970 * 1000).rounded() }
+}
+
+/// The looks the page can wear and their palettes, by scheme. Only built looks
+/// are listed: the page names the coming ones, and the bridge refuses them.
+/// The first palette of a scheme is the default. Design: SPEC.md §3.4.
+enum Looks {
+    static let themeKey = "ui.theme"
+    static let defaultTheme = "librarium"
+    static let built: [String: [String: [String]]] = ["librarium": ["dark": ["night"], "light": ["day"]]]
+
+    static func paletteKey(_ theme: String, _ scheme: String) -> String { "ui.palette.\(theme).\(scheme)" }
+
+    /// The stored look, or the default when none is stored or it is not built.
+    static func theme(_ d: UserDefaults) -> String {
+        d.string(forKey: themeKey).flatMap { built[$0] != nil ? $0 : nil } ?? defaultTheme
+    }
+
+    /// Every `ui.palette.<theme>.<scheme>` key and the palettes it may hold.
+    static var paletteValues: [String: Set<String>] {
+        var out: [String: Set<String>] = [:]
+        for (t, schemes) in built { for (s, ids) in schemes { out[paletteKey(t, s)] = Set(ids) } }
+        return out
+    }
 }
 
 // MARK: - Shared with the native panes

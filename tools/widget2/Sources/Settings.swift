@@ -80,10 +80,29 @@ final class SettingsModel: ObservableObject {
     private var queued = 0
     /// The value each restart-needing key had before this pane changed it.
     private var original: [String: String] = [:]
+    /// The last command failed: the reload that follows it must not wipe that message.
+    private var commandFailed = false
     /// A schedule the owner switched here, until the app restarts. The shared
     /// scheduler's pause is a registry flag the reports do not carry, so
     /// without this the switch would snap back to its old position.
     @Published private(set) var switched: [String: Bool] = [:]
+
+    // What the pane runs and reads. The probe swaps each for a stand-in, so a
+    // check never writes the owner's config, schedules or daemon.
+    var runCommand: (String, [String]) -> ShellResult = { Runner.run($0, $1, timeout: 40) }
+    var binary: () -> String? = { Runner.idreamBinary() }
+    var scheduleToolPath: () -> String? = { SettingsModel.scheduleTool() }
+    var accountGate: () -> Bool = { SettingsModel.accountGateExists }
+    /// A saved `config --json` to read instead of running the CLI.
+    var configFile: URL?
+
+    /// True while the account-wide usage gate script exists. The daemon only
+    /// applies the local token limits when it is missing (daemon.rs, the idle
+    /// consolidation check), so the guard is inactive in the meantime.
+    static var accountGateExists: Bool {
+        FileManager.default.fileExists(atPath: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".claude/scripts/cron/usage-gate.sh").path)
+    }
 
     /// The value a settable key holds in the last report, as `config set` would write it.
     func current(_ key: String) -> String? {
@@ -97,17 +116,28 @@ final class SettingsModel: ObservableObject {
     }
 
     func load(sync: Bool = false) {
+        let file = configFile, bin = binary()
         let work = { () -> (ConfigDoc?, String?) in
-            guard let bin = Runner.idreamBinary() else { return (nil, "the i-dream CLI is not installed") }
-            let r = Runner.run(bin, ["config", "--json"], timeout: 20)
-            if let f = r.failure { return (nil, f) }
-            do { return (try JSONDecoder().decode(ConfigDoc.self, from: r.out), nil) }
+            let bytes: Data
+            if let file {
+                guard let d = try? Data(contentsOf: file) else { return (nil, "could not read \(file.lastPathComponent)") }
+                bytes = d
+            } else {
+                guard let bin else { return (nil, "the i-dream CLI is not installed") }
+                let r = Runner.run(bin, ["config", "--json"], timeout: 20)
+                if let f = r.failure { return (nil, f) }
+                bytes = r.out
+            }
+            do { return (try JSONDecoder().decode(ConfigDoc.self, from: bytes), nil) }
             catch { return (nil, "config --json did not match its contract: \(error.localizedDescription)") }
         }
         if sync { let (d, e) = work(); doc = d; error = e; return }
         DispatchQueue.global(qos: .userInitiated).async {
             let (d, e) = work()
-            DispatchQueue.main.async { if let d { self.doc = d }; self.error = e }
+            DispatchQueue.main.async {
+                if let d { self.doc = d }
+                if e != nil || !self.commandFailed { self.error = e }
+            }
         }
     }
 
@@ -116,12 +146,14 @@ final class SettingsModel: ObservableObject {
         guard let exe else { error = "Could not find the command to run"; return }
         busy = doing
         queued += 1
+        let run = runCommand
         serial.async {
-            let r = Runner.run(exe, args, timeout: 40)
+            let r = run(exe, args)
             DispatchQueue.main.async {
                 self.queued -= 1
                 if self.queued == 0 { self.busy = nil }
                 if let f = r.failure { self.error = "Not done: \(f). Try again, or run the same command in a terminal"; self.notice = nil } else { self.error = nil; self.notice = what }
+                self.commandFailed = r.failure != nil
                 after(r.ok)
                 self.revision += 1
                 if self.queued == 0 { self.load() }
@@ -129,18 +161,34 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    func set(_ key: String, _ value: String) {
+    func set(_ key: String, _ value: String, done: @escaping (Bool) -> Void = { _ in }) {
         let applies = doc?.applies(key)
         if applies == "restart", original[key] == nil, let was = current(key) { original[key] = was }
-        perform("saved", doing: "Saving the setting", Runner.idreamBinary(), ["config", "set", key, value]) { ok in
+        perform("saved", doing: "Saving the setting", binary(), ["config", "set", key, value]) { ok in
+            done(ok)
             guard ok, applies == "restart" else { return }
             // Setting a key back to where it started needs no restart.
             if self.original[key] == value { self.pendingRestart.remove(key) } else { self.pendingRestart.insert(key) }
         }
     }
 
+    /// The usage guard's one switch: both windows on at the suggested Claude Pro
+    /// limits, or both off. Two writes, in order; `done` gets the keys that failed.
+    func setUsageGuard(_ on: Bool, done: @escaping ([String]) -> Void = { _ in }) {
+        let writes = [("limits.output_tokens_5h", on ? "40000" : "0"), ("limits.output_tokens_7d", on ? "500000" : "0")]
+        var failed: [String] = []
+        var left = writes.count
+        for (k, v) in writes {
+            set(k, v) { ok in
+                if !ok { failed.append(k) }
+                left -= 1
+                if left == 0 { done(failed) }
+            }
+        }
+    }
+
     func restartDaemon() {
-        perform("daemon restarted", doing: "Restarting the daemon", Runner.idreamBinary(), ["service", "start"]) { ok in
+        perform("daemon restarted", doing: "Restarting the daemon", binary(), ["service", "start"]) { ok in
             if ok { self.pendingRestart = []; self.original = [:] }
         }
     }
@@ -148,7 +196,7 @@ final class SettingsModel: ObservableObject {
     /// Pause or resume one of the reader's scheduled runs through gcc-schedule,
     /// which keeps launchd, its registry and the Calendar companion in step.
     func setSchedule(_ name: String, on: Bool) {
-        perform(on ? "schedule resumed" : "schedule paused", doing: on ? "Resuming the schedule" : "Pausing the schedule", Self.scheduleTool(), [on ? "enable" : "disable", name]) { ok in
+        perform(on ? "schedule resumed" : "schedule paused", doing: on ? "Resuming the schedule" : "Pausing the schedule", scheduleToolPath(), [on ? "enable" : "disable", name]) { ok in
             if ok { self.switched[name] = on }
         }
     }
@@ -165,6 +213,214 @@ final class SettingsModel: ObservableObject {
     static func scheduleTool() -> String? {
         let p = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/scripts/schedule/schedule.sh").path
         return FileManager.default.isExecutableFile(atPath: p) ? p : nil
+    }
+}
+
+// MARK: - What the page shows
+
+/// The Settings pane as the page draws it: every control with its value,
+/// whether it can be used and why not, and when a change takes effect; and the
+/// read-only All settings tab as formatted rows. The words are the native
+/// pane's. Design: SPEC.md §2.2.2.
+enum SettingsExport {
+    static let idleChoices: [Double] = [1, 2, 3, 4, 6, 8, 12]
+    static let warnChoices: [Double] = [0.6, 0.7, 0.8, 0.9, 0.95]
+    static let modules: [(key: String, name: String, what: String)] = [
+        ("dreaming", "Dreaming", "Finds patterns and links across your sessions"),
+        ("metacog", "Metacognition", "Samples tool chains to see how work went"),
+        ("introspection", "Introspection", "Writes periodic reports on reasoning habits"),
+        ("intuition", "Intuition", "Keeps the feel-of-a-situation memory used at session start"),
+        ("prospective", "Intentions", "Holds reminders that fire when a matching situation comes up"),
+    ]
+
+    static func build(_ s: SettingsModel, jobs: [JobRow], dock: Bool, cli: String?) -> [String: Any] {
+        var out: [String: Any] = [
+            "loaded": s.doc != nil,
+            "error": s.error ?? NSNull(),
+            "busy": s.busy ?? NSNull(),
+            "notice": s.notice ?? NSNull(),
+            "revision": s.revision,
+            "pending": s.pendingRestart.isEmpty ? NSNull() : [
+                "keys": s.pendingRestart.sorted(), "text": "\(plural(s.pendingRestart.count, "change")) waits for a daemon restart",
+            ] as [String: Any],
+            "window": [
+                "dock": dock,
+                "refresh": "Refresh: every 20 seconds while a surface is open, every 2 minutes otherwise, paused while the display sleeps.",
+                "cli": "CLI: \(cli ?? "not found")",
+                "openLog": "Open log: ~/Library/Application Support/i-dream-bar/open-log.jsonl",
+            ],
+        ]
+        guard let d = s.doc else { return out }
+        let busy = s.busy != nil
+        let busyWhy = "Waiting for the last change to save"
+        func applies(_ key: String) -> Any { d.applies(key) ?? NSNull() }
+        func hours(_ h: Double) -> String { SettingsExport.idleChoices.contains(h) ? "\(Int(h)) h" : String(format: "%.1f h", h) }
+
+        // When it runs
+        let idle = d.idle.effective_hours
+        var whenRows: [[String: Any]] = [[
+            "kind": "choice", "key": "idle.threshold_hours", "title": "Idle time before a cycle",
+            "detail": "A cycle starts after you have been away this long. "
+                + (d.idle.override_hours == nil ? "Using the config file's \(hoursText(d.idle.configured_hours))." : "Overrides the config file's \(hoursText(d.idle.configured_hours))."),
+            "applies": applies("idle.threshold_hours"), "value": String(idle),
+            "choices": (idleChoices + (idleChoices.contains(idle) ? [] : [idle])).map { ["value": String($0), "label": hours($0)] },
+            "enabled": !busy, "reason": busy ? busyWhy as Any : NSNull(),
+        ]]
+        let tool = s.scheduleToolPath()
+        for sc in d.schedules {
+            let on = s.isOn(sc, jobs: jobs)
+            let why: String? = !sc.registered ? "Not registered in gcc-schedule" : tool == nil ? "The gcc-schedule tool was not found" : busy ? busyWhy : nil
+            let what = sc.name.hasSuffix("daily") ? "joins every signal stream and runs the paid pattern extractors"
+                                                  : "names this week's strongest findings and puts them on a page for you"
+            whenRows.append([
+                "kind": "schedule", "key": sc.name,
+                "title": sc.name.hasSuffix("daily") ? "Daily recon" : sc.name.hasSuffix("weekly") ? "Weekly reader run" : sc.name,
+                "detail": sc.registered ? "\(humanSchedule(sc.fire_at)) · \(what)\(on ? "" : " · paused")" : "Not found in gcc-schedule.",
+                "applies": NSNull(), "value": on, "enabled": why == nil, "reason": why ?? NSNull(),
+            ])
+        }
+
+        // Usage guard
+        let lim = d.config["limits"]
+        let h5 = Int(lim?["output_tokens_5h"]?.number ?? 0), d7 = Int(lim?["output_tokens_7d"]?.number ?? 0)
+        let pct = lim?["warn_pct"]?.number ?? 0.8
+        let on = h5 > 0 || d7 > 0
+        let inactive = s.accountGate()
+        let guardWhy: String? = inactive ? "The account-wide gate is in charge" : busy ? busyWhy : nil
+        var guardRows: [[String: Any]] = [[
+            "kind": "usageGuard", "key": "limits.guard", "title": "Skip cycles near my Claude usage limit",
+            "detail": "Counts output tokens in your recent transcripts and holds automatic cycles once either window passes the warning level. "
+                + "Turning it on starts at 40,000 per 5 hours and 500,000 per 7 days, the suggested Claude Pro limits; set a window to 0 to leave it unchecked.",
+            "applies": applies("limits.output_tokens_5h"), "value": on, "enabled": guardWhy == nil, "reason": guardWhy ?? NSNull(),
+        ]]
+        if on {
+            for (key, title, v) in [("limits.output_tokens_5h", "5-hour window", h5), ("limits.output_tokens_7d", "7-day window", d7)] {
+                guardRows.append(["kind": "number", "key": key, "title": title, "value": String(v), "unit": v == 0 ? "unchecked" : "output tokens",
+                                  "applies": applies(key), "enabled": guardWhy == nil, "reason": guardWhy ?? NSNull()])
+            }
+            guardRows.append([
+                "kind": "choice", "key": "limits.warn_pct", "title": "Warn at", "detail": "Share of either limit at which cycles hold",
+                "applies": applies("limits.warn_pct"), "value": String(pct),
+                "choices": (warnChoices + (warnChoices.contains(pct) ? [] : [pct])).map { ["value": String($0), "label": "\(Int($0 * 100))%"] },
+                "enabled": guardWhy == nil, "reason": guardWhy ?? NSNull(),
+            ])
+        }
+
+        // Modules
+        let moduleRows: [[String: Any]] = modules.map { m in
+            let key = "modules.\(m.key).enabled"
+            return ["kind": "switch", "key": key, "title": m.name, "detail": m.what, "applies": applies(key),
+                    "value": d.config["modules"]?[m.key]?["enabled"]?.bool ?? false, "enabled": !busy, "reason": busy ? busyWhy as Any : NSNull()]
+        }
+
+        out["groups"] = [
+            ["id": "when", "icon": "clock", "title": "When it runs", "rows": whenRows],
+            ["id": "guard", "icon": "gauge", "title": "Usage guard", "rows": guardRows,
+             "inactive": inactive ? "This guard is inactive. Your account-wide usage gate is in charge of holding automatic cycles, and these limits are only used when that gate script is missing. The controls stay here so you can see what they would be." as Any : NSNull()],
+            ["id": "modules", "icon": "stack", "title": "Modules", "rows": moduleRows],
+        ]
+        out["all"] = allSettings(d, s, jobs: jobs)
+        return out
+    }
+
+    /// The All settings tab: two columns of titled sections, each a list of name and value.
+    static func allSettings(_ d: ConfigDoc, _ s: SettingsModel, jobs: [JobRow]) -> [String: Any] {
+        func section(_ icon: String, _ title: String, _ rows: [[String]], note: String? = nil) -> [String: Any] {
+            ["icon": icon, "title": title, "note": note ?? NSNull(), "rows": rows]
+        }
+        func rows(_ v: JSONValue?, skip: Set<String> = []) -> [[String]] {
+            (v?.object ?? [:]).filter { !skip.contains($0.key) }.sorted { $0.key < $1.key }
+                .map { [SettingsText.names[$0.key] ?? $0.key.replacingOccurrences(of: "_", with: " "), SettingsText.valueText($0.key, $0.value)] }
+        }
+        var when = [["Idle threshold in effect", hoursText(d.idle.effective_hours)], ["From settings.json", d.idle.override_hours.map(hoursText) ?? "not set"]]
+        when += rows(d.config["idle"])
+        when += d.schedules.map { [$0.name.hasSuffix("daily") ? "Daily recon" : "Weekly reader run", humanSchedule($0.fire_at) + (s.isOn($0, jobs: jobs) ? "" : " (paused)")] }
+        var left = [section("clock", "When it runs", when), section("gauge", "Usage guard", rows(d.config["limits"]))]
+        for m in ["dreaming", "metacog", "intuition", "introspection", "prospective"] {
+            let on = d.config["modules"]?[m]?["enabled"]?.bool ?? false
+            left.append(section("stack", "Module · \(SettingsText.moduleName(m))", rows(d.config["modules"]?[m], skip: ["enabled"]), note: on ? "on" : "off"))
+        }
+        let hooks = (d.hooks_installed ?? []).map { h -> [String] in
+            let flag = d.config["hooks"]?[SettingsText.hookNames[h.event] ?? ""]?.bool ?? false
+            return [h.event, (h.installed ? "installed" : "not installed") + (flag ? "" : " · off in config")]
+        } + [["PreCompact", "not used: i-dream installs no hook for this event"]]
+        let right = [
+            section("card", "Spend", rows(d.config["budget"])),
+            section("tray", "What it reads", rows(d.config["ingestion"])),
+            section("link", "Claude Code hooks", hooks, note: "installed by i-dream hooks install"),
+            section("gear", "Daemon", rows(d.config["daemon"])),
+            section("lock", "Fixed in code", d.fixed.map { [SettingsText.fixedNames[$0.name] ?? $0.name, "\(Int($0.value)) \($0.unit)"] }, note: "changed only in the source"),
+            section("doc", "Files", [["Config", d.config_path], ["Overrides", d.settings_path]]),
+        ]
+        return ["left": left, "right": right, "leftTitle": "What it does", "rightTitle": "How it is wired"]
+    }
+
+    /// Whether a value is one the key can take: true or false for a switch, a number of zero or more otherwise.
+    static func valid(_ key: String, _ value: String, in d: ConfigDoc) -> Bool {
+        guard d.settable.contains(where: { $0.key == key }) else { return false }
+        var v: JSONValue? = d.config
+        for part in key.split(separator: ".") { v = v?[String(part)] }
+        if case .bool = v { return value == "true" || value == "false" }
+        guard let n = Double(value), n.isFinite, n >= 0 else { return false }
+        return true
+    }
+}
+
+/// Plain names and units for the config's keys, as the All settings tab shows them.
+enum SettingsText {
+    /// Plain names for config keys; anything missing falls back to the key with spaces.
+    static let names: [String: String] = [
+        "threshold_hours": "Idle threshold in the config file", "check_interval_minutes": "Checks for idle every",
+        "activity_signal": "Activity marker file", "max_tokens_per_cycle": "Token cap per cycle",
+        "max_runtime_minutes": "Runtime cap per cycle", "model": "Model", "model_heavy": "Model for heavy work",
+        "use_claude_code_cli": "Calls go through the claude CLI", "claude_code_cli_path": "claude CLI path",
+        "projects_dir": "Transcript folder", "max_sessions_per_scan": "Sessions read per scan",
+        "socket_path": "Socket the hooks talk to", "log_level": "Log level", "max_concurrent_modules": "Modules run in parallel",
+        "sws_enabled": "Pattern extraction (slow-wave)", "rem_enabled": "Linking patterns (REM)", "wake_enabled": "Promoting insights (wake)",
+        "min_sessions_since_last": "New sessions needed before a pass", "journal_max_entries": "Journal entries kept",
+        "wake_promotion_threshold": "Confidence to promote an insight", "auto_prune_weekly": "Weekly auto-prune",
+        "auto_intentions_after_cycle": "Turn links into intentions after each cycle", "auto_intention_threshold": "Confidence for an auto intention",
+        "drift_warnings": "Log confidence drift", "auto_snapshot_each_cycle": "Snapshot the graph each cycle",
+        "sample_rate": "Sample rate", "triggered_sample_rate": "Sample rate after a trigger",
+        "trigger_on_correction": "Sample after a correction", "trigger_on_multi_failure": "Sample after repeated failures",
+        "max_samples_per_session": "Samples per session", "min_occurrences": "Occurrences before it counts",
+        "decay_halflife_days": "Half-life", "priming_decay_hours": "Priming fades after", "max_valence_entries": "Entries kept",
+        "report_interval_days": "Report every", "min_chains_for_report": "Chains needed for a report",
+        "max_active_intentions": "Active intentions at most", "default_expiry_days": "Intentions expire after",
+        "match_threshold": "Match threshold", "output_tokens_5h": "5-hour limit", "output_tokens_7d": "7-day limit",
+        "warn_pct": "Warn at",
+    ]
+    static let fixedNames: [String: String] = [
+        "reader_items_per_page": "Reader items per page", "reader_refile_after": "A filed item may return after",
+        "pattern_store_cap": "Patterns kept at most", "nudge_decay_window": "Nudge effect window",
+        "thread_auto_resolve": "Open threads resolve after", "status_cycle_window": "Cycles shown in status",
+        "log_retention": "Logs kept for",
+    ]
+    static let hookNames: [String: String] = [
+        "SessionStart": "session_start", "PostToolUse": "post_tool_use", "Stop": "stop",
+        "UserPromptSubmit": "user_prompt_submit", "PreToolUse": "pre_tool_use",
+    ]
+
+    /// The unit a value is measured in, so no number stands alone.
+    static func valueText(_ key: String, _ v: JSONValue) -> String {
+        guard case .number(let n) = v else { return v.display }
+        let whole = n == n.rounded() ? String(Int(n)) : String(n)
+        if key.hasSuffix("_pct") || key.hasSuffix("sample_rate") { return "\(Int((n * 100).rounded()))%" }
+        if key.hasSuffix("_minutes") { return "\(whole) min" }
+        if key.hasSuffix("_hours") { return "\(whole) h" }
+        if key.hasSuffix("_days") { return "\(whole) days" }
+        if key.hasPrefix("output_tokens") || key == "max_tokens_per_cycle" { return n == 0 ? "off" : "\(Int(n).formatted()) tokens" }
+        let counted: [String: String] = [
+            "journal_max_entries": "entries", "max_valence_entries": "entries", "max_sessions_per_scan": "sessions",
+            "min_sessions_since_last": "sessions", "max_active_intentions": "intentions", "min_chains_for_report": "chains",
+            "max_concurrent_modules": "modules", "min_occurrences": "times", "max_samples_per_session": "samples",
+        ]
+        if let unit = counted[key] { return "\(whole) \(unit)" }
+        return whole
+    }
+
+    static func moduleName(_ m: String) -> String {
+        ["metacog": "Metacognition", "prospective": "Intentions"][m] ?? m.capitalized
     }
 }
 

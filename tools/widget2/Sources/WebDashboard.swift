@@ -59,6 +59,14 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(s, forType: .string)
     }
+    /// The Dock switch: joins the Dock and app switcher while a window is open.
+    var setDock: (Bool) -> Void = { on in MainActor.assumeIsolated { DockPresence.showsInSwitcher = on } }
+    /// Forget my last look: what counts as new starts again from now.
+    var forgetLook: ((AppModel) -> Void) = { m in
+        m.defaults.removeObject(forKey: AppModel.lookKey)
+        m.refresh()
+    }
+    private var appearanceWatch: NSKeyValueObservation?
 
     // Probe hooks. Each is off by default and changes nothing in a normal run.
     /// Answer the next data request with a 500.
@@ -228,8 +236,28 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
                 }
             }
         }
+        // While Appearance follows the system, a system change recolours the page and the window.
+        appearanceWatch = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.appearanceChanged() } }
+        }
+        applyWindowAppearance()
         note("open")
         wv.load(URLRequest(url: URL(string: "\(Self.scheme)://app/index.html")!))
+    }
+
+    /// The scheme the page's palette is drawn in, as the window's own appearance, so its title bar and controls match.
+    var windowScheme: String { window?.appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light" }
+
+    private func applyWindowAppearance() {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    }
+
+    private func appearanceChanged() {
+        guard web != nil else { return }
+        applyWindowAppearance()
+        note("appearance \(windowScheme)")
+        refreshDoc()
     }
 
     private func showNativeContent() {
@@ -330,6 +358,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         doc?.stop()
         doc = nil
         paneSub = nil
+        appearanceWatch = nil
         model?.keepIndexBytes = false
         web = nil
         container = nil
@@ -578,17 +607,63 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         case "ui.set":
             guard let model, let key = a["key"] as? String, let value = a["value"] as? String,
                   let allowed = Self.uiValues[key], allowed.contains(value) else { return refuse("ui.set \(a)", replyHandler) }
-            model.defaults.set(value, forKey: key)
-            if key == "ui.appearance" { applyAppearance(value) }
+            if key == DockPresence.switcherKey {
+                // Stored as a Bool, the type DockPresence reads.
+                setDock(value == "true")
+            } else {
+                model.defaults.set(value, forKey: key)
+            }
+            if key == "ui.appearance" { applyAppearance(value); applyWindowAppearance() }
             if key == "ui.scale" { model.scaleToken += 1 }
+            note("ui.set \(key) \(value)")
             refreshDoc()
+            replyHandler(ok, nil)
+        case "lastLook.forget":
+            guard let model else { return refuse("lastLook.forget", replyHandler) }
+            forgetLook(model)
+            refreshDoc()
+            replyHandler(ok, nil)
+        case "settings.load":
+            guard let model else { return refuse("settings.load", replyHandler) }
+            model.settings.load()
+            replyHandler(ok, nil)
+        case "settings.set":
+            // A key the report says can be set, with a value of its type: the CLI gets argv, never a shell.
+            guard let s = model?.settings, let key = a["key"] as? String, let value = a["value"] as? String, value.count <= 32,
+                  let d = s.doc, SettingsExport.valid(key, value, in: d), s.binary() != nil else { return refuse("settings.set \(a)", replyHandler) }
+            s.set(key, value)
+            replyHandler(ok, nil)
+        case "settings.usageGuard":
+            // One switch, two writes; the reply waits for both and names any that failed.
+            guard let s = model?.settings, let on = a["on"] as? Bool, s.doc != nil, !s.accountGate(), s.binary() != nil else {
+                return refuse("settings.usageGuard \(a)", replyHandler)
+            }
+            s.setUsageGuard(on) { failed in MainActor.assumeIsolated { replyHandler(["ok": failed.isEmpty, "failed": failed], nil) } }
+        case "settings.schedule":
+            guard let s = model?.settings, let name = a["name"] as? String, let on = a["on"] as? Bool,
+                  let sc = s.doc?.schedules.first(where: { $0.name == name }), sc.registered, s.scheduleToolPath() != nil else {
+                return refuse("settings.schedule \(a)", replyHandler)
+            }
+            s.setSchedule(name, on: on)
+            replyHandler(ok, nil)
+        case "settings.restartDaemon":
+            guard let s = model?.settings, !s.pendingRestart.isEmpty, s.busy == nil, s.binary() != nil else { return refuse("settings.restartDaemon", replyHandler) }
+            s.restartDaemon()
             replyHandler(ok, nil)
         default:
             refuse("unknown action \(action)", replyHandler)
         }
     }
 
-    static let uiValues: [String: Set<String>] = ["ui.scale": ["S", "M", "L"], "ui.appearance": ["system", "dark", "light"]]
+    /// Every setting the page may write, and the values each may take.
+    static var uiValues: [String: Set<String>] {
+        var v: [String: Set<String>] = [
+            "ui.scale": ["S", "M", "L"], "ui.appearance": ["system", "dark", "light"], "ui.settingsTab": ["controls", "all"],
+            Looks.themeKey: Set(Looks.built.keys), DockPresence.switcherKey: ["true", "false"],
+        ]
+        v.merge(Looks.paletteValues) { a, _ in a }
+        return v
+    }
 
     /// Writes one layout by its key and keeps only the newest few.
     private func saveLayout(_ key: String, _ bytes: Data) {
