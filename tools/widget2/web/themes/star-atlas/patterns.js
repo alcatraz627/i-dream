@@ -73,7 +73,10 @@ function clouds(ctx, v) {
     chartData.set(g, groups);
   }
   ctx.save();
-  ctx.globalCompositeOperation = c.dawn ? "multiply" : "screen";
+  // On paper a wash laid over a wash only darkens, so stacked clouds would bury the stars:
+  // the light palette lays them with source-over at a far lower strength.
+  ctx.globalCompositeOperation = c.dawn ? "source-over" : "screen";
+  const [litA, dimA] = c.dawn ? [.03, .01] : [.079, .022];
   for (const members of groups) {
     const lit = v.sel < 0 || members.includes(v.sel);
     for (const i of members) {
@@ -85,7 +88,7 @@ function clouds(ctx, v) {
       const glow = ctx.createRadialGradient(x, y, 0, x, y, r);
       glow.addColorStop(0, color(c, n.category));
       glow.addColorStop(1, "transparent");
-      ctx.globalAlpha = lit ? .079 : .022;
+      ctx.globalAlpha = lit ? litA : dimA;
       ctx.fillStyle = glow;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
@@ -128,8 +131,10 @@ function regions(ctx, v) {
   const { W, H, c, sel, g, k } = v;
   const picked = g.nodes[sel]?.category;
   const order = v.categories.slice().sort((a, b) => Number(b === picked) - Number(a === picked));
-  ctx.font = 'italic 600 16px "Iowan Old Style", Georgia, serif';
+  // Names shrink with a small chart, and the zoom buttons' corner is kept clear of them.
+  ctx.font = `italic 600 ${Math.max(11, Math.min(16, W / 30))}px "Iowan Old Style", Georgia, serif`;
   ctx.textAlign = "center";
+  v.placer.take([W - 46, H - 96, 40, 90], true);
   for (const cat of order) {
     const { pts, label } = v.hull(cat);
     if (!pts.length) continue;
@@ -259,6 +264,11 @@ function reticle(ctx, v, i, full = false) {
   ctx.stroke();
 }
 
+/** Where a name may go beside its star, in the order tried: right above, right below, then the left. */
+const SPOTS = [[1, -1], [1, 1], [-1, -1], [-1, 1]];
+/** A selected star's neighbours that get a name: the most associated first, the rest are on the card. */
+const NAMED = 8;
+
 function nameStar(ctx, v, i, selected = false) {
   const n = v.g.nodes[i];
   const [x, y] = v.toS(n.x, n.y);
@@ -267,16 +277,28 @@ function nameStar(ctx, v, i, selected = false) {
   ctx.font = "12px -apple-system, sans-serif";
   const width = ctx.measureText(text).width + 12;
   if (width > v.W - 14) return;
-  const p = clampLabel(x + 17 + width / 2, y - 15, width, v.W, v.H - 31);
-  const box = [p.x - width / 2, p.y - 13, width, 19];
-  if (!v.placer.take(box, selected)) return;
-  ctx.fillStyle = v.c.surface;
-  ctx.beginPath();
-  ctx.roundRect(...box, 4);
-  ctx.fill();
-  if (selected) { ctx.strokeStyle = v.c.accent; ctx.lineWidth = .9; ctx.stroke(); }
-  ctx.fillStyle = v.c.text;
-  ctx.fillText(text, box[0] + 6, p.y);
+  for (const [sx, sy] of SPOTS) {
+    const p = clampLabel(x + sx * (17 + width / 2), y + sy * 15, width, v.W, v.H - 31);
+    const box = [p.x - width / 2, p.y - 13, width, 19];
+    // The selected name is always drawn, at the first spot.
+    if (!v.placer.take(box, selected && sx === 1 && sy === -1)) continue;
+    ctx.fillStyle = v.c.surface;
+    ctx.beginPath();
+    ctx.roundRect(...box, 4);
+    ctx.fill();
+    if (selected) { ctx.strokeStyle = v.c.accent; ctx.lineWidth = .9; ctx.stroke(); }
+    ctx.fillStyle = v.c.text;
+    ctx.fillText(text, box[0] + 6, p.y);
+    return;
+  }
+}
+
+/** The neighbours worth naming around the selected star. */
+function named(v) {
+  const edges = v.g.nbr[v.sel];
+  return [...v.lit].filter((i) => i !== v.sel)
+    .sort((a, b) => edges.get(b).assoc.size - edges.get(a).assoc.size || v.g.nodes[b].strength - v.g.nodes[a].strength)
+    .slice(0, NAMED);
 }
 
 export const patterns = {
@@ -304,7 +326,7 @@ export const patterns = {
     if (v.sel < 0) return;
     reticle(ctx, v, v.sel, true);
     nameStar(ctx, v, v.sel, true);
-    for (const i of v.lit) if (i !== v.sel) nameStar(ctx, v, i);
+    for (const i of named(v)) nameStar(ctx, v, i);
   },
   drawOverlay(ctx, v) {
     ctx.clearRect(0, 0, v.W, v.H);

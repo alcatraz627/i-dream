@@ -29,8 +29,8 @@ export const flowHero = {
     const detail = h("div", { class: "atlas-tip pop", role: "presentation", hidden: true });
     el.append(chart, stations, summary, detail);
     const scale = [
-      ring(268, "atlas-paper-ring"),
-      ring(264, "atlas-paper-ring"),
+      ring(256, "atlas-paper-ring"),
+      ring(252, "atlas-paper-ring"),
       ring(238, "atlas-scale"),
     ];
     for (let i = 0; i < 120; i++) {
@@ -96,9 +96,13 @@ export const flowHero = {
           const marks = [];
           flow.days.forEach((day, i) => {
             const a = TOP + i * STEP;
-            const [x, y] = point(278, a + STEP / 2);
-            marks.push(s("path", { class: ["atlas-night", day.today && "today"], d: arc(252, a + .045, a + STEP - .045) }));
-            marks.push(s("text", { class: ["atlas-day", day.today && "today"], x, y }, day.label));
+            // A day label sits outside the rim and reads away from it: left of the dial it ends at
+            // the rim, right of it it starts there, and only near the top and bottom is it centred.
+            const mid = a + STEP / 2, side = Math.cos(mid);
+            const [x, y] = point(side > .5 || side < -.5 ? 262 : 270, mid);
+            const anchor = side > .5 ? "start" : side < -.5 ? "end" : "middle";
+            marks.push(s("path", { class: ["atlas-night", day.today && "today"], d: arc(244, a + .045, a + STEP - .045) }));
+            marks.push(s("text", { class: ["atlas-day", `at-${anchor}`, day.today && "today"], x, y }, day.label));
           });
           stages.forEach((_, i) => {
             const a = TOP + i * STEP;

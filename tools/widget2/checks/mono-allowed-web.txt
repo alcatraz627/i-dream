@@ -20,6 +20,8 @@ themes/librarium/skin.css: .ch-age { font: 11px var(--mono); color: var(--text-3
 themes/librarium/skin.css: .ls-entry.pinned .ls-row::after { content: "opened"; position: absolute; left: 4px; top: 3px; font: 8.5px var(--mono); letter-spacing: .4px; color: var(--accent); text-transform: uppercase; }
 themes/librarium/skin.css: .ls-stamp { font: 500 9.5px var(--mono); letter-spacing: .6px; text-transform: uppercase; padding: 0 5px; line-height: 15px;
 themes/librarium/skin.css: .ls-age { font: 11px var(--mono); color: var(--text-3); font-variant-numeric: tabular-nums; cursor: help; }
+themes/star-atlas/skin.css: .icard .top .id { margin-left: auto; font: 10.5px var(--mono); color: var(--text-3); }
+themes/star-atlas/skin.css: .xref .pro { color: var(--ok); border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; font: 500 9.5px var(--mono); letter-spacing: .6px; }
 engine/base.css: .nav-kbd { margin-left: auto; font: 10.5px var(--mono); color: var(--text-3); opacity: 0; }
 engine/base.css: .pt-search kbd { font: 10.5px var(--mono); color: var(--text-3); }
 engine/base.css: .iacts .cmd { font: 10.5px var(--mono); color: var(--text-3); overflow-wrap: anywhere; }

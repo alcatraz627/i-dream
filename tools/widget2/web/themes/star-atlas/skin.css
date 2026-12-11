@@ -87,6 +87,8 @@
 .atlas-night { fill: none; stroke: var(--night-arc); stroke-width: 8; }
 .atlas-night.today { stroke: var(--accent); }
 .atlas-day { font: 11px -apple-system, sans-serif; text-anchor: middle; dominant-baseline: middle; fill: var(--text-3); }
+.atlas-day.at-start { text-anchor: start; }
+.atlas-day.at-end { text-anchor: end; }
 .atlas-day.today { fill: var(--accent); font-weight: 600; }
 .atlas-arc-name { fill: var(--text-2); font: italic 17px var(--serif); letter-spacing: .14em; text-anchor: middle; }
 .atlas-orbit { fill: none; stroke: var(--orbit); stroke-width: 1.35; }
@@ -324,3 +326,43 @@
 .st-pick.on { border-color: var(--accent); }
 .st-pick.soon { border-style: dashed; background: transparent; }
 .ln-chain { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 10px; }
+
+/* ---------- Ledger: the register of sources ----------
+   State is the only colour: a dead source is a red stamp, stale amber, fresh quiet. */
+.fchip .ldg-mark { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; background: none; }
+.tbl-head { border-bottom: 1px solid var(--hair-2); }
+.tbl-h { font: italic 13px var(--serif); letter-spacing: .4px; color: var(--text-3); }
+.tbl-h[title] { cursor: help; }
+.ldg-high .chip-btn:not(.chip-bad):not(.chip-warn) { color: var(--text-2); }
+.ldg-mark.h-dead { color: var(--err); }
+.ldg-mark.h-stale { color: var(--warn); }
+.ldg-mark.h-fresh { color: var(--text-3); }
+.ldg-mark.h-idle { color: var(--text-3); border-style: dashed; border-width: 1px; }
+.ldg-mark.h-retired { color: var(--text-3); border-style: dotted; border-width: 1px; }
+.ldg-row { color: var(--text-2); font-size: 12px; transition: background .15s; }
+.ldg-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+.ldg-row.cursor { background: var(--surface-hover); box-shadow: inset 2px 0 0 var(--accent); }
+.ldg-name { font-size: 14px; font-weight: 600; color: var(--text); line-height: 1.25; }
+.ldg-kind { font-size: 10.5px; color: var(--text-3); letter-spacing: .06em; text-transform: uppercase; }
+.ldg-stamp.h-dead { color: var(--err); border-color: currentColor; background: color-mix(in srgb, var(--err) 12%, transparent); }
+.ldg-stamp.h-stale { color: var(--warn); border-color: currentColor; }
+.ldg-stamp.h-idle { border-style: dashed; }
+.ldg-stamp.h-retired { border-style: dotted; }
+.ldg-bar { background: var(--text-3); opacity: .45; }
+.h-stale .ldg-bar { background: var(--warn); opacity: .9; }
+.h-dead .ldg-bar { background: var(--err); opacity: 1; }
+.ldg-age, .ldg-events { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ldg-age.amber { color: var(--warn); }
+.ldg-age[title] { cursor: help; }
+.ldg-consumer { line-height: 1.3; }
+.ldg-detail { background: var(--surface-2); border: 1px solid var(--hair-2); box-shadow: var(--shadow, none); padding: 14px 16px 12px; }
+.ldg-detail .fields { font-size: 12.5px; line-height: 22px; gap: 0 16px; }
+.ldg-detail .fields dd { color: var(--text); }
+.ldg-detail .fields dd.tone-warn { color: var(--warn); }
+.ldg-foot { border-top: 1px solid var(--hair); padding-top: 8px; }
+.ldg-retired { font-size: 12px; }
+.ldg-name { font: 16px/1.2 var(--serif); color: var(--text); }
+.ldg-stamp { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: .7px; text-transform: uppercase; padding: 0 7px; line-height: 15px;
+  border: 1px solid var(--hair-2); border-radius: 8px; color: var(--text-3); }
+.ldg-detail { border-radius: 8px; }
+.ldg-detail .fields dt { font: italic 14px var(--serif); }
