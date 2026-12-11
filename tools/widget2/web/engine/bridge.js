@@ -16,6 +16,7 @@ const native = {
   post: (action, args) => window.webkit.messageHandlers.idream.postMessage({ action, args: args ?? null }),
   fetch: (name, seq) => fetch(`data/${name}.json?seq=${seq}`),
   layout: async (key) => { const r = await fetch(`data/layout/${key}.json`); return r.ok ? r.json() : null; },
+  index: (version) => fetch(`data/index.json?v=${encodeURIComponent(version)}`),
 };
 
 export async function init() {
@@ -50,6 +51,29 @@ export async function load(name, seq) {
   const r = await backend.fetch(name, seq);
   if (!r.ok) throw Object.assign(new Error(`${name} ${r.status}`), { status: r.status });
   return store.apply(name, seq, await r.json());
+}
+
+/**
+ * The whole index at a content version, parsed: about 6 MB, so it is fetched
+ * only when search needs it, and once per version. Each read is timed into
+ * `stats.index`: bytes moved, fetch and parse time, and how many reads ran.
+ */
+export async function loadIndex(version) {
+  const t0 = performance.now();
+  const r = await backend.index(version);
+  if (!r.ok) throw Object.assign(new Error(`index ${r.status}`), { status: r.status });
+  const buf = await r.arrayBuffer();
+  const t1 = performance.now();
+  const doc = JSON.parse(new TextDecoder().decode(buf));
+  const t2 = performance.now();
+  const s = stats.index;
+  s.fetches++;
+  s.bytes = buf.byteLength;
+  s.totalBytes += buf.byteLength;
+  s.fetchMs = Math.round(t1 - t0);
+  s.parseMs = Math.round(t2 - t1);
+  s.version = version;
+  return doc;
 }
 
 /** A stored map layout by key ("latest" for the newest), or null. */

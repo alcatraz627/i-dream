@@ -18,6 +18,8 @@ import * as patternsPane from "./patterns.js";
 import * as ledgerPane from "./ledger.js";
 import * as readerPane from "./reader.js";
 import * as landingPane from "./landing.js";
+import * as changesPane from "./changes.js";
+import * as searchOverlay from "./search.js";
 
 const t0 = performance.now();
 const H = new URLSearchParams(location.hash.slice(1));
@@ -29,6 +31,8 @@ let patterns = null;
 let ledger = null;
 let reader = null;
 let landing = null;
+let changes = null;
+let search = null;
 
 window.app = {
   ready: false,
@@ -36,12 +40,17 @@ window.app = {
   store,
   changed,
   command,
-  dive: (d) => nav.dive(d),
+  // A dive closes the search, as today's `open` does.
+  dive: (d) => { search?.close(); return nav.dive(d); },
   snapshot: () => snapshot.capture(),
   restore: (s) => snapshot.restore(s),
   watches: watchCount,
   actions: bridge.actions,
   setDry: bridge.setDry,
+  get lastDive() { return nav.lastDive; },
+  pane: () => nav.pane(),
+  openId: (id) => nav.openId(id),
+  backStack: () => nav.backStack(),
 };
 
 // Each stylesheet the look adds, by id, as a promise that settles once it has loaded (or failed).
@@ -81,9 +90,12 @@ async function remanifest() {
 
 /** A native menu item, by name. */
 function command(name) {
-  if (name.startsWith("pane:")) { nav.go(name.slice(5)); return; }
-  if (name === "back") { nav.goBack(); return; }
-  if (["search", "toggleSearch", "next", "previous"].includes(name)) { bridge.post("nav.search"); return; }
+  if (name.startsWith("pane:")) { search.close(); nav.go(name.slice(5)); return; }
+  // Back steps out of an open search or card first, as Swift's goBack does.
+  if (name === "back") { if (!search.back()) nav.goBack(); return; }
+  if (name === "search") { search.open(); return; }
+  if (name === "toggleSearch") { search.toggle(); return; }
+  if (name === "next" || name === "previous") { search.step(name === "next" ? 1 : -1); return; }
   if (["zoomIn", "zoomOut", "fit"].includes(name) && nav.pane() === "patterns") patterns.command(name);
 }
 
@@ -97,7 +109,7 @@ async function boot() {
   link("skin", `themes/${theme.id}/${theme.skin}`);
   applyPrefs(null);
 
-  const side = sidebar.mount(document.getElementById("side"));
+  const side = sidebar.mount(document.getElementById("side"), { search: () => search.open() });
   statusline.mount(document.getElementById("status"));
   // What a look may use: read the motion setting, animate and watch sizes only
   // through the engine, and ask for a destination or a hover line.
@@ -127,11 +139,20 @@ async function boot() {
   landing.hide();
   nav.register("landing", landing);
   window.app.landing = landing.api;
+  changes = changesPane.create(document.getElementById("panes"), theme, apiFor("changes"));
+  changes.hide();
+  nav.register("changes", changes);
+  window.app.changes = changes.api;
+  search = searchOverlay.create(document.getElementById("app"), { follow: nav.follow });
+  nav.onOpenIdReply((r) => search.idReply(r));
+  window.app.search = search.api;
+  window.app.searchOverlay = search;
   nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? HINTS.work); snapshot.changed(); });
 
   store.on("prefs", (p) => { applyPrefs(p); side.update({ prefs: p }); });
-  store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); flow.setData({ meta: m }); ledger.setData({ meta: m }); reader.setData({ meta: m }); landing.setData({ meta: m }); });
-  store.on("copy", (c) => { flow.setData({ copy: c }); patterns.setData({ copy: c }); ledger.setData({ copy: c }); reader.setData({ copy: c }); landing.setData({ copy: c }); });
+  store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); for (const p of [flow, ledger, reader, landing, changes]) p.setData({ meta: m }); });
+  store.on("copy", (c) => { for (const p of [flow, patterns, ledger, reader, landing, changes]) p.setData({ copy: c }); });
+  store.on("changes", (c) => changes.setData({ changes: c }));
   store.on("patterns", (p) => patterns.setData({ patterns: p }));
   store.on("ledger", (l) => ledger.setData({ ledger: l }));
   store.on("reader", (r) => reader.setData({ reader: r }));
@@ -161,10 +182,16 @@ async function boot() {
 
 /** Browser lane only: hash parameters put the page in the state a frame names. */
 async function fixtureState() {
+  await paneState();
+  if (H.get("search") || H.get("card")) await searchState();
+}
+
+async function paneState() {
   if (H.get("p") === "patterns") return patternsState();
   if (H.get("p") === "ledger") return ledgerState();
   if (H.get("p") === "reader") return readerState();
   if (H.get("p") === "landing") return landingState();
+  if (H.get("p") === "changes") { nav.go("changes"); if (H.get("terms")) window.app.changes.openTerms(true); return; }
   const f = window.app.flow;
   const X = window.__FIXTURE__?.expected ?? {};
   // "@1" names the fixture's second Flow range; "@ordinary" and "@reader" name its cycles.
@@ -177,6 +204,26 @@ async function fixtureState() {
   if (H.get("hover")) document.querySelector(`[data-stage="${CSS.escape(H.get("hover"))}"]`)?.classList.add("force-hover");
   if (H.get("focus") === "chain") f.focusChain();
   if (H.get("scroll") === "bottom") { const s = document.getElementById("side"); s.scrollTop = s.scrollHeight; }
+}
+
+/**
+ * Browser lane: search over the pane. search=<query> opens it on that query, ssel=N selects the Nth
+ * result; card=@nohome opens the card of the first association, the kind no pane carries.
+ */
+async function searchState() {
+  const S = window.app.searchOverlay, A = window.app.search;
+  if (H.get("card")) {
+    S.open({ keepQuery: false });
+    const idx = await A.ready();
+    const e = idx?.entries.find((x) => (H.get("card") === "@nohome" ? x.kind === "association" && x.related?.length : x.uid === H.get("card")));
+    if (e) S.showCard(e.kind, e.id);
+    return;
+  }
+  S.open({ keepQuery: false });
+  A.setQuery(H.get("search"));
+  // A wait state is the frame itself: nothing to wait for.
+  if (!H.get("indexState")) await A.ready();
+  if (H.get("ssel")) A.select(+H.get("ssel"));
 }
 
 /** Browser lane: the Patterns states a frame names. "@rank1" is the strongest pattern, "@group3" the third member of the first group of three or more. */

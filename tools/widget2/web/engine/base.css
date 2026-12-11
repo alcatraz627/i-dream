@@ -303,3 +303,48 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .ln-chips { display: flex; gap: 6px 10px; }
   .ln-chips .fgroup { flex-wrap: nowrap; }
 }
+
+/* Search everything: a scrim over the whole window and a panel near the top.
+   The panel's body scrolls; the field row stays. */
+.app { position: relative; }
+.search-overlay { position: absolute; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 48px; }
+.so-scrim { position: absolute; inset: 0; }
+.so-panel { position: relative; width: min(720px, calc(100% - 48px)); max-height: calc(100% - 96px); display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; }
+.so-head { display: flex; align-items: center; gap: 8px; padding: 12px; flex: none; }
+.so-head svg { flex: none; }
+.so-head input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; }
+.so-head input::-webkit-search-cancel-button { display: none; }
+.so-clear { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; color: var(--text-3); flex: none; }
+.so-clear:hover { color: var(--text); background: var(--surface-hover); }
+.so-note { font: 10.5px var(--mono); color: var(--text-3); white-space: nowrap; display: inline-flex; gap: 8px; align-items: baseline; flex: none; }
+.so-note.warn { color: var(--warn); }
+.so-body { overflow-y: auto; min-height: 0; padding: 0 0 8px; scrollbar-width: thin; }
+.so-group { padding-top: 8px; }
+.so-glabel { margin: 0; padding: 0 12px 2px; font-size: 11px; font-weight: 500; color: var(--text-3); }
+.so-row { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 4px 12px; text-align: left; position: relative; }
+.so-title, .so-detail { display: block; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.so-detail { color: var(--text-3); font-size: 12px; }
+.so-empty, .so-wait { margin: 0; padding: 12px; font-size: 12px; color: var(--text-3); }
+.so-empty.warn { color: var(--warn); }
+.so-wait:empty { min-height: 40px; }
+.dcard { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+.dc-title { margin: 0; font-size: 14px; font-weight: 500; user-select: text; overflow-wrap: anywhere; }
+.dc-part { margin: 0; font-size: 12.5px; user-select: text; overflow-wrap: anywhere; }
+.dc-id { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); }
+.dc-h { margin: 4px 0 0; font-size: 11px; font-weight: 500; color: var(--text-3); }
+.dc-links { display: flex; flex-direction: column; gap: 1px; }
+.dc-link { display: block; width: 100%; text-align: left; font-size: 12px; color: var(--accent); white-space: nowrap; overflow: hidden; padding: 1px 0; }
+.dc-link:hover { text-decoration: underline; }
+.dc-more, .dc-back { font-size: 12px; color: var(--text-3); }
+
+/* Changes: a count line over one list of rows, newest first. */
+.ch-body { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.ch-line { margin: 0; font-size: 12.5px; color: var(--text-2); }
+.ch-book { position: relative; display: flex; flex-direction: column; padding: 6px 0; }
+.ch-row { display: grid; grid-template-columns: 8px 84px minmax(0, 1fr) 44px; column-gap: 10px; align-items: baseline; width: 100%; padding: 7px 14px 7px 44px; text-align: left; position: relative; }
+.ch-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); align-self: center; }
+.ch-dot.unseen { background: var(--warn); }
+.ch-what { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ch-text, .ch-cause { overflow-wrap: anywhere; }
+.ch-age { text-align: right; }
+.ch-empty { padding: 14px 44px; }

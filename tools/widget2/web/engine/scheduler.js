@@ -4,7 +4,8 @@
 // off; otherwise an animation jumps straight to its final frame. Nothing
 // else in the page asks for frames on its own (SPEC.md §4.3).
 
-export const stats = { frames: 0, draws: {}, animations: {}, dropped: 0, applied: 0, fetches: 0 };
+export const stats = { frames: 0, draws: {}, animations: {}, dropped: 0, applied: 0, fetches: 0,
+  index: { fetches: 0, bytes: 0, totalBytes: 0, fetchMs: 0, parseMs: 0, prepMs: 0, firstSearchMs: null, version: null } };
 
 const live = new Set();
 const once = new Map(); // owner -> [fn]

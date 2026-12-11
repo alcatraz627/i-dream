@@ -13,6 +13,7 @@ export const HINTS = {
 };
 
 let paneKeys = null;
+let overlay = null;
 const groups = new Map();
 
 /** The pane's own keys: { j: fn, k: fn, Enter: fn, Escape: fn, "/": fn, f: fn }. */
@@ -21,8 +22,21 @@ export function setPaneKeys(map) { paneKeys = map; }
 /** A focused control group's handler: (event) => true when it took the key. */
 export function setGroup(el, fn) { groups.set(el, fn); return () => groups.delete(el); }
 
+/**
+ * The search overlay, while it is open: (event) => "took" (handled, default
+ * prevented), "pass" (let the key through to the field) or false. It ranks
+ * above a focused field, so ↑ ↓ return esc work with the cursor in the search
+ * box, and no pane key runs underneath it.
+ */
+export function setOverlay(fn) { overlay = fn; }
+
 export function handle(e) {
   if (e.metaKey || e.ctrlKey) return false;
+  if (overlay) {
+    const r = overlay(e);
+    if (r === "took") e.preventDefault();
+    return true;
+  }
   const t = e.target;
   const editing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
   if (editing) {

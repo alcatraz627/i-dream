@@ -11,7 +11,7 @@ import * as statusline from "./statusline.js";
 const WORK = ["flow", "ledger", "patterns", "reader", "landing"];
 const LISTS = ["changes", "proposals", "hints", "intentions", "insights", "sessions", "evidence", "gates", "runs"];
 
-export function mount(el) {
+export function mount(el, { search } = {}) {
   let meta = null, prefs = null, flow = null, current = "flow";
 
   function title(id) { return meta?.panes?.find((p) => p.id === id)?.title ?? id; }
@@ -52,7 +52,7 @@ export function mount(el) {
         h("img", { class: "appicon", src: "engine/app-icon.svg", alt: "" }),
         h("div", {}, h("b", {}, "i-dream"), h("small", {}, `v${meta?.appVersion ?? ""}`))),
       h("button", { class: "side-search", data: { act: "search" }, title: last ? `Search everything, last: ${last} (⌘F)` : "Search everything (⌘F)",
-        on: { click: () => bridge.post("nav.search") } }, icon("search", 13), h("span", {}, last || "Search  ⌘F")),
+        on: { click: () => search?.() } }, icon("search", 13), h("span", {}, last || "Search  ⌘F")),
       h("nav", { class: "nav", "aria-label": "Work" }, WORK.map(navItem)),
       h("div", { class: "shelfhead" }, "Lists"),
       h("nav", { class: "nav", "aria-label": "Lists" }, LISTS.map(navItem)),

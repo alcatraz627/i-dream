@@ -130,3 +130,93 @@ export function patternChipCounts(nodes, f, categories, trends) {
     trends: Object.fromEntries(trends.map((t) => [t, patternRows(nodes, { ...f, trends: add(f.trends, t) }).length])),
   };
 }
+
+// ---- Search everything, over the index (`SearchIndex`, `AppModel.home`, `AppModel.resolve`) ----
+
+/** The order result groups appear in, most-asked first. */
+export const SEARCH_KINDS = ["pattern", "finding", "slug", "proposal", "hint", "nudge", "evidence", "association",
+  "intention", "source", "job", "session"];
+export const PER_KIND = 6;
+
+/**
+ * The index as search reads it, made once per fetch: one row per item (a
+ * finding named in several runs, or evidence read on several days, keeps its
+ * newest copy), each with its text lowercased once, and rows by id.
+ */
+export function prepareIndex(doc) {
+  const all = doc?.entries ?? [];
+  const newest = new Map();
+  all.forEach((e, i) => {
+    const u = `${e.kind}:${e.id}`;
+    const j = newest.get(u);
+    if (j === undefined || (all[j].at ?? "") < (e.at ?? "")) newest.set(u, i);
+  });
+  const entries = all.filter((e, i) => newest.get(`${e.kind}:${e.id}`) === i);
+  const byId = new Map();
+  entries.forEach((e, i) => {
+    e.uid = `${e.kind}:${e.id}`;
+    e.hay = `${e.id} ${e.title} ${e.detail}`.toLowerCase();
+    e.titleLow = e.title.toLowerCase();
+    e.n = i;
+    if (!byId.has(e.id)) byId.set(e.id, []);
+    byId.get(e.id).push(i);
+  });
+  return { generated: doc?.generated ?? null, entries, byId };
+}
+
+/**
+ * Every word typed must appear somewhere in the item, case ignored; groups in
+ * kind order, title matches before detail-only matches, then newest first; the
+ * first six of each kind shown, with the kind's total.
+ */
+export function searchResults(idx, query) {
+  const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!idx || !words.length) return [];
+  const byKind = new Map();
+  for (const e of idx.entries) {
+    if (!words.every((w) => e.hay.includes(w))) continue;
+    if (!byKind.has(e.kind)) byKind.set(e.kind, []);
+    byKind.get(e.kind).push(e);
+  }
+  return SEARCH_KINDS.filter((k) => byKind.get(k)?.length).map((k) => {
+    const all = byKind.get(k);
+    const keyed = all.map((e) => ({ e, t: words.every((w) => e.titleLow.includes(w)) }));
+    keyed.sort((a, b) => (a.t !== b.t ? (a.t ? -1 : 1) : ((b.e.at ?? "") > (a.e.at ?? "") ? 1 : (b.e.at ?? "") < (a.e.at ?? "") ? -1 : a.e.n - b.e.n)));
+    return { kind: k, shown: keyed.slice(0, PER_KIND).map((x) => x.e), total: all.length };
+  });
+}
+
+/** The results in the order ↑ ↓ and ⌘G walk them. */
+export const searchFlat = (groups) => groups.flatMap((g) => g.shown);
+
+const LIST_HOME = { proposal: "proposals", hint: "hints", nudge: "hints", intention: "intentions", insight: "insights",
+  session: "sessions", evidence: "evidence", gate: "gates", run: "runs", cycle: "runs" };
+
+/**
+ * Where an item lives: the pane that carries it, scoped to it, or null when no
+ * pane can show it (a pattern past the drawn ones, an association, a job) and
+ * it opens in the search's card instead. `sections` holds the record's
+ * patterns, reader, landing and ledger sections.
+ */
+export function homeOf(e, sections) {
+  const s = sections ?? {};
+  if (e.kind === "pattern" && s.patterns?.nodes?.some((p) => p.id === e.id)) return { pane: "patterns", scope: { kind: "pattern", value: e.id } };
+  if (e.kind === "finding" && s.reader?.findings?.some((f) => f.cluster === e.id)) return { pane: "reader", scope: { kind: "cluster", value: e.id } };
+  if (e.kind === "slug" && s.landing?.effects?.some((x) => x.slug === e.id)) return { pane: "landing", scope: { kind: "slug", value: e.id } };
+  if (e.kind === "source" && s.ledger?.sources?.some((x) => x.id === e.id)) return { pane: "ledger", scope: { kind: "source", value: e.id } };
+  const list = LIST_HOME[e.kind];
+  return list ? { pane: list, scope: { kind: "item", value: e.id } } : null;
+}
+
+const RESOLVE_ORDER = ["finding", "pattern", "slug", "source", "proposal", "hint", "nudge", "insight", "intention", "gate",
+  "session", "evidence", "association", "run", "cycle", "job"];
+
+/** The item an id names. Ids are unique within a kind, not across kinds, so the kinds with a home win. */
+export function resolveId(idx, id) {
+  const hits = (idx?.byId.get(id) ?? []).map((i) => idx.entries[i]);
+  const rank = (k) => { const r = RESOLVE_ORDER.indexOf(k); return r < 0 ? 99 : r; };
+  return hits.reduce((best, e) => (best === null || rank(e.kind) < rank(best.kind) ? e : best), null);
+}
+
+/** The first item with an id, as the detail card names a link. */
+export const firstWithId = (idx, id) => { const i = idx?.byId.get(id)?.[0]; return i === undefined ? null : idx.entries[i]; };
