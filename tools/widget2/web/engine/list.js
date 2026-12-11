@@ -29,6 +29,12 @@ const ELSEWHERE = new Set(["source", "log", "transcript"]);
 const WIDTH = { cited: 190, keywords: 180, "promoted by": 110, intention: 110, confidence: 110, job: 170, corrections: 160,
   votes: 100, "shown to": 100, category: 90, domain: 120, status: 90, state: 90 };
 const width = (c) => WIDTH[c] ?? 70;
+/**
+ * How narrow each column may get: wide enough for its longest word ("promoted", a CANDIDATE
+ * stamp), less for number columns. Fixed, not min-content, so every row keeps the same columns.
+ */
+const MIN = { sessions: 48, shown: 48, exit: 40, fires: 56, votes: 56, week: 64 };
+const minWidth = (c) => Math.min(MIN[c] ?? 76, width(c));
 /** Columns that say where an item stands. */
 const STATE_COLUMNS = new Set(["state", "status", "outcome"]);
 
@@ -126,8 +132,8 @@ export function create(root, theme, api, paneId) {
   function renderBook(idx, sp) {
     const cols = columns(sp);
     // The item is what a reader came for: it keeps most of the width, and the other columns give way
-    // first, down to their longest word, so a narrow cell wraps between words and never cuts one.
-    book.style.setProperty("--cols", ["minmax(var(--item-min, 300px), 1fr)", ...sp.columns.map((c) => `minmax(min-content, ${width(c.key)}px)`), "56px"].join(" "));
+    // first, each down to its longest word, so a narrow cell wraps between words and never cuts one.
+    book.style.setProperty("--cols", ["minmax(var(--item-min, 300px), 1fr)", ...sp.columns.map((c) => `minmax(${minWidth(c.key)}px, ${width(c.key)}px)`), "56px"].join(" "));
     const total = listTotal(idx, sp);
     const n = rows.length;
     const more = n - cap();

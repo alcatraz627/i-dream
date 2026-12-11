@@ -396,7 +396,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .bl-more { font-size: 12px; color: var(--text-3); }
 @container (max-width: 700px) {
   /* Narrow: every cell gets two lines, so a column's words wrap rather than stop after one. */
-  .ls-book { --item-min: 190px; --lines: 2; }
+  .ls-book { --item-min: 150px; --lines: 2; }
   .ls-book .tbl-h { white-space: normal; }
   .ls-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .ls-tools > * { flex: none; }
