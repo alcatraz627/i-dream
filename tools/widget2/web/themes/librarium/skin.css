@@ -289,3 +289,89 @@
 .ldg-retired { font-family: var(--serif); font-style: italic; font-size: 14px; }
 .ldg-retired .linkish { font-family: -apple-system, sans-serif; font-style: normal; font-size: 12px; }
 .ldg-empty { font-family: var(--serif); font-style: italic; font-size: 15px; }
+
+/* ---------- Reader: the catalogue of findings ----------
+   Each finding is an index card filed for the week: a red rule at its head,
+   ruled lines under the text, its kind in small capitals and, once answered,
+   where it went inked as a stamp. The run chips are the drawer labels. */
+.rd-run { border: 1px solid var(--hair); font-family: var(--mono); font-size: 10.5px; letter-spacing: .3px; }
+.rd-run:hover { background: var(--surface-hover); }
+.rd-run.on { border-color: var(--hair-2); background: var(--side-active); color: var(--text); }
+.rd-recon { font-family: var(--serif); font-style: italic; font-size: 14px; color: var(--text-3); }
+.rd-high .chip-btn:hover { background: var(--surface-hover); }
+.rd-search, .ln-search { background: var(--surface); border: 1px solid var(--hair-2); color: var(--text-3); }
+.rd-search:focus-within, .ln-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.rd-search kbd, .ln-search kbd { border: 1px solid var(--hair-2); border-radius: 4px; padding: 0 5px; }
+.rd-mark.k-structural-need { background: var(--accent); }
+.rd-mark.k-behavioral, .rd-mark.k-behavioural { background: var(--thread); }
+.rd-card { border-radius: 4px; border: 1px solid var(--hair-2); padding: 14px 16px 10px 20px; box-shadow: var(--shadow);
+  background: linear-gradient(180deg, transparent 0 6px, var(--margin) 6px 7px, transparent 7px), radial-gradient(130% 80% at 50% 0%, var(--lamp), transparent 70%), var(--surface); }
+.rd-card::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 2px 2px 0; background: transparent; }
+.rd-card.cursor::before { background: var(--accent); }
+.rd-card.open { border-color: var(--accent); }
+.rd-face:hover .rd-title { color: var(--accent); }
+.rd-face:focus-visible { outline: none; } .rd-card:has(.rd-face:focus-visible) { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.rd-kind { font-family: var(--serif); font-variant: small-caps; letter-spacing: 1px; font-size: 14px; color: var(--text-3); }
+.rd-stamp { font: 500 9.5px var(--mono); letter-spacing: .6px; text-transform: uppercase; padding: 0 5px; line-height: 15px; border: 1.5px solid currentColor;
+  border-radius: 3px; transform: rotate(-2deg); color: var(--text-3); }
+.rd-stamp.tone-wait, .rd-stamp.tone-warn { color: var(--warn); }
+.rd-stamp.tone-ok { color: var(--ok); }
+.rd-stamp.tone-none { border-style: dashed; border-width: 1px; }
+.rd-title { font-family: var(--serif); font-size: 18px; line-height: 1.25; color: var(--text); transition: color .15s; }
+.rd-why { font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.rd-evn { font-size: 11px; color: var(--text-3); }
+.rd-detail { border-top: 1px solid var(--hair); padding-top: 8px; }
+.rd-h { font-family: var(--serif); font-variant: small-caps; letter-spacing: 1.1px; font-size: 14px; font-weight: 500; color: var(--text-3); }
+.rd-ev-domain { font: 10.5px var(--mono); color: var(--text-3); padding-top: 2px; overflow-wrap: anywhere; }
+.rd-ev-text { font-size: 12.5px; color: var(--card-ink); line-height: 1.4; }
+.rd-ev-row.missing .rd-ev-text { color: var(--text-3); font-style: italic; }
+.rd-join { font-size: 11.5px; color: var(--text-3); }
+.rd-change { font-family: var(--serif); font-size: 15px; line-height: 1.35; color: var(--card-ink); }
+.rd-foot { border-top: 1px solid var(--hair); padding-top: 8px; font-size: 12px; }
+.rd-rule { font-weight: 600; color: var(--warn); }
+.rd-empty { font-family: var(--serif); font-style: italic; font-size: 15px; grid-column: 1 / -1; }
+.rd-note h3 { margin: 0; }
+.rd-note p { font-family: var(--serif); font-size: 15px; line-height: 1.4; }
+.rd-fold { border-top: 1px solid var(--hair); padding-top: 8px; }
+.rd-fold summary { font-family: var(--serif); font-style: italic; font-size: 15px; }
+.rd-fold-row { border-left: 2px solid var(--thread-soft); margin: 4px 0; }
+
+/* ---------- Landing: threads to the pigeonholes, then the effects register ----------
+   The chain is the page's focal thing. The register below it is bound like
+   the Ledger's: a red double margin, small-capital heads, and colour only
+   where a slug moved (amber up, green down when a landing is credited). */
+.ln-line { font-family: var(--serif); font-style: italic; font-size: 14.5px; color: var(--text-3); }
+.ln-filed { font-size: 12px; color: var(--text-2); }
+.ln-high .chip-btn:hover { background: var(--surface-hover); }
+.ln-high .chip-btn.on { background: var(--side-active); border-color: currentColor; }
+.ln-chain { box-shadow: var(--shadow); background: radial-gradient(120% 60% at 50% 0%, var(--lamp), transparent 70%), var(--surface); }
+.ln-chain .crow { grid-template-columns: minmax(200px, 1fr) 30px 160px 30px 150px; }
+.ln-book { border-radius: 10px; border: 1px solid var(--hair-2);
+  background: radial-gradient(120% 60% at 50% 0%, var(--lamp), transparent 70%), var(--surface); }
+.ln-book::before { content: ""; position: absolute; left: 26px; top: 0; bottom: 0; width: 4px; border-left: 1px solid var(--margin); border-right: 1px solid var(--margin); pointer-events: none; }
+.ln-title { font-family: var(--serif); font-size: 20px; font-weight: 500; color: var(--text); }
+.ln-cap .n { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ln-row { border-bottom: 1px solid var(--rule); color: var(--text-2); font-size: 12px; transition: background .15s; }
+.ln-row:hover { background: var(--surface-hover); }
+.ln-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+.ln-row.cursor { background: var(--surface-hover); }
+.ln-row.cursor::before { content: ""; position: absolute; left: 10px; top: 50%; width: 10px; height: 2px; margin-top: -1px; background: var(--accent); border-radius: 1px; }
+.ln-row.open { background: var(--side-active); }
+.ln-slug { font-family: var(--serif); font-size: 15px; color: var(--text); line-height: 1.2; }
+.ln-gate { color: var(--warn); display: inline-grid; place-items: center; cursor: help; }
+.ln-n, .ln-move, .ln-age { font: 11px var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); }
+.ln-n.prior { color: var(--text-3); }
+.ln-bar.prior { background: var(--text-3); opacity: .45; }
+.ln-bar.last { background: var(--text-2); opacity: .7; }
+.mv-up .ln-bar.last { background: var(--warn); opacity: .9; } .mv-up .ln-move { color: var(--warn); }
+.mv-down .ln-bar.last { background: var(--ok); opacity: .9; } .mv-down .ln-move { color: var(--ok); }
+.mv-flat .ln-move { color: var(--text-3); }
+.ln-age { color: var(--text-3); } .ln-age[title] { cursor: help; }
+.ln-credit { line-height: 1.3; overflow-wrap: anywhere; } .ln-credit.unc { color: var(--text-3); font-style: italic; }
+.ln-detail { position: relative; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--hair-2); padding: 16px 16px 12px; box-shadow: var(--shadow);
+  background-image: linear-gradient(180deg, transparent 0 8px, var(--margin) 8px 9px, transparent 9px); animation: lay .35s cubic-bezier(.2,.8,.3,1) both; }
+.ln-sum, .ln-named { font-size: 12.5px; color: var(--card-ink); }
+.ln-named { font-family: var(--serif); font-size: 15px; }
+.ln-gate-line { font-size: 12.5px; color: var(--warn); }
+.ln-unnamed { font-size: 12.5px; color: var(--text-3); font-style: italic; }
+.ln-empty { font-family: var(--serif); font-style: italic; font-size: 15px; }

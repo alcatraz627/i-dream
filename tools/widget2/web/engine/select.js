@@ -56,6 +56,72 @@ export function ledgerChipCounts(sec, f, healths) {
   };
 }
 
+/** The run a Reader filter shows: the chosen week, else the latest. */
+export const readerWeek = (sec, f) => f?.run ?? sec?.latest ?? null;
+
+/**
+ * The finding cards a Reader filter keeps, as `AppModel.readerCards` picks
+ * them: the run's findings, any chosen kind, any chosen domain the finding was
+ * joined across, and the search in the title, reason or join key (any case).
+ */
+export function readerCards(sec, f) {
+  const week = readerWeek(sec, f);
+  const kinds = f?.kinds ?? new Set(), domains = f?.domains ?? new Set();
+  const q = (f?.search ?? "").toLowerCase();
+  return (sec?.findings ?? []).filter((c) => c.week === week
+    && (!kinds.size || kinds.has(c.kind))
+    && (!domains.size || c.domains.some((d) => domains.has(d)))
+    && (!q || [c.title, c.why, c.key ?? ""].some((t) => t.toLowerCase().includes(q))));
+}
+
+/** The kinds and domains the filter's run holds, sorted: the Reader's chips. */
+export function readerChipValues(sec, f) {
+  const inRun = (sec?.findings ?? []).filter((c) => c.week === readerWeek(sec, f));
+  return { kinds: [...new Set(inRun.map((c) => c.kind))].sort(), domains: [...new Set(inRun.flatMap((c) => c.domains))].sort() };
+}
+
+/** Each Reader chip's count: the cards the filters would keep with that chip added. */
+export function readerChipCounts(sec, f) {
+  const add = (set, v) => new Set([...set, v]);
+  const v = readerChipValues(sec, f);
+  return {
+    kinds: Object.fromEntries(v.kinds.map((k) => [k, readerCards(sec, { ...f, kinds: add(f.kinds, k) }).length])),
+    domains: Object.fromEntries(v.domains.map((d) => [d, readerCards(sec, { ...f, domains: add(f.domains, d) }).length])),
+  };
+}
+
+/** The recon clusters a run did not name: what the "found but not named" line lists. */
+export function unnamedClusters(sec, f) {
+  const run = (sec?.runs ?? []).find((r) => r.week === readerWeek(sec, f));
+  const named = new Set(run?.clusters ?? []);
+  return (sec?.clusters ?? []).filter((c) => !named.has(c.id));
+}
+
+/**
+ * The effects a Landing filter keeps, as `AppModel.landingEffects` picks and
+ * orders them: any chosen group (worsening, easing, flat, credited,
+ * unattributed, gate candidate), the search in the slug; the biggest move
+ * first, then the most events.
+ */
+export function landingEffects(sec, f) {
+  const groups = f?.groups ?? new Set();
+  const q = (f?.search ?? "").toLowerCase();
+  return (sec?.effects ?? [])
+    .filter((e) => (!groups.size || e.groups.some((g) => groups.has(g))) && (!q || e.slug.includes(q)))
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (Math.abs(b.e.delta) - Math.abs(a.e.delta)) || (b.e.total - a.e.total) || (a.i - b.i))
+    .map((x) => x.e);
+}
+
+/** Each Landing group chip's count: the effects the filters would keep with that group added. */
+export function landingChipCounts(sec, f) {
+  const add = (set, v) => new Set([...set, v]);
+  return Object.fromEntries((sec?.groups ?? []).map((g) => [g, landingEffects(sec, { ...f, groups: add(f.groups, g) }).length]));
+}
+
+/** The longest bar the effects table draws: the largest weekly count among the rows shown. */
+export const effectScale = (rows) => Math.max(1, ...rows.map((e) => Math.max(e.last7, e.prior7)));
+
 /** A chip's count: the rows the current filters would keep with that chip added, as today's chips count. */
 export function patternChipCounts(nodes, f, categories, trends) {
   const add = (set, v) => new Set([...set, v]);

@@ -16,6 +16,8 @@ import { watchCount, observeResize } from "./observe.js";
 import * as flowPane from "./flow.js";
 import * as patternsPane from "./patterns.js";
 import * as ledgerPane from "./ledger.js";
+import * as readerPane from "./reader.js";
+import * as landingPane from "./landing.js";
 
 const t0 = performance.now();
 const H = new URLSearchParams(location.hash.slice(1));
@@ -25,6 +27,8 @@ let theme = null;
 let flow = null;
 let patterns = null;
 let ledger = null;
+let reader = null;
+let landing = null;
 
 window.app = {
   ready: false,
@@ -40,10 +44,17 @@ window.app = {
   setDry: bridge.setDry,
 };
 
+// Each stylesheet the look adds, by id, as a promise that settles once it has loaded (or failed).
+const sheets = {};
+
+/** Points a stylesheet link at href; `sheets[id]` settles when that sheet is in. */
 function link(id, href) {
   let l = document.getElementById(id);
   if (!l) { l = document.createElement("link"); l.id = id; l.rel = "stylesheet"; document.head.append(l); }
-  if (l.getAttribute("href") !== href) l.setAttribute("href", href);
+  if (l.getAttribute("href") !== href) {
+    sheets[id] = new Promise((res) => { l.addEventListener("load", res, { once: true }); l.addEventListener("error", res, { once: true }); });
+    l.setAttribute("href", href);
+  }
   return l;
 }
 
@@ -108,13 +119,23 @@ async function boot() {
   ledger.hide();
   nav.register("ledger", ledger);
   window.app.ledger = ledger.api;
+  reader = readerPane.create(document.getElementById("panes"), theme, apiFor("reader"));
+  reader.hide();
+  nav.register("reader", reader);
+  window.app.reader = reader.api;
+  landing = landingPane.create(document.getElementById("panes"), theme, apiFor("landing"));
+  landing.hide();
+  nav.register("landing", landing);
+  window.app.landing = landing.api;
   nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? HINTS.work); snapshot.changed(); });
 
   store.on("prefs", (p) => { applyPrefs(p); side.update({ prefs: p }); });
-  store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); flow.setData({ meta: m }); ledger.setData({ meta: m }); });
-  store.on("copy", (c) => { flow.setData({ copy: c }); patterns.setData({ copy: c }); ledger.setData({ copy: c }); });
+  store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); flow.setData({ meta: m }); ledger.setData({ meta: m }); reader.setData({ meta: m }); landing.setData({ meta: m }); });
+  store.on("copy", (c) => { flow.setData({ copy: c }); patterns.setData({ copy: c }); ledger.setData({ copy: c }); reader.setData({ copy: c }); landing.setData({ copy: c }); });
   store.on("patterns", (p) => patterns.setData({ patterns: p }));
   store.on("ledger", (l) => ledger.setData({ ledger: l }));
+  store.on("reader", (r) => reader.setData({ reader: r }));
+  store.on("landing", (l) => landing.setData({ landing: l }));
   store.on("flow", (f) => { side.update({ flow: f }); flow.setData({ flow: f }); });
 
   const man = await bridge.post("manifest");
@@ -126,6 +147,9 @@ async function boot() {
     await bridge.post("loadFailed", { status: e.status ?? 0 });
     return;
   }
+  // A dive scrolls to its target and reports whether it is in view; both are measured
+  // in the look's layout, so the skin and palette must be in first.
+  await Promise.all(Object.values(sheets));
   if (!snapshot.restore(man.snapshot)) nav.go("flow");
   if (man.dive) await nav.dive(man.dive);
   if (mode === "fixture") await fixtureState(side);
@@ -139,6 +163,8 @@ async function boot() {
 async function fixtureState() {
   if (H.get("p") === "patterns") return patternsState();
   if (H.get("p") === "ledger") return ledgerState();
+  if (H.get("p") === "reader") return readerState();
+  if (H.get("p") === "landing") return landingState();
   const f = window.app.flow;
   const X = window.__FIXTURE__?.expected ?? {};
   // "@1" names the fixture's second Flow range; "@ordinary" and "@reader" name its cycles.
@@ -193,6 +219,44 @@ async function ledgerState() {
   if (open) L.expand(open);
   if (H.get("terms")) L.openTerms(true);
   if (H.get("scroll") === "bottom") { const s = document.querySelector(".pane-ledger .pane-scroll"); s.scrollTop = s.scrollHeight; }
+}
+
+const press = (k, n = 1) => { for (let i = 0; i < n; i++) document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); };
+const listOf = (k) => (H.get(k) ? H.get(k).split(",") : []);
+
+/** Browser lane: the Reader states a frame names. "@first" is the first card, "@older" the run before the latest. */
+async function readerState() {
+  const R = window.app.reader;
+  nav.go("reader");
+  // Opening and scrolling are measured in the bundled faces, so wait for them. A face is
+  // asked for only when layout first uses it, so lay out before waiting.
+  void document.body.offsetHeight;
+  await document.fonts.ready;
+  const sec = store.get("reader");
+  const run = H.get("run") === "@older" ? sec?.runs?.[1]?.week : H.get("run");
+  if (run || H.get("q") || H.get("kinds") || H.get("domains")) R.setFilter({ run, search: H.get("q") ?? "", kinds: listOf("kinds"), domains: listOf("domains") });
+  if (H.get("j")) press("j", +H.get("j"));
+  const named = { "@first": R.state().rows.length ? sec.findings.find((f) => f.id === R.state().rows[0])?.cluster : null };
+  const open = named[H.get("open")] ?? H.get("open");
+  if (open) R.expand(open);
+  if (H.get("folds")) R.openFolds();
+  if (H.get("terms")) R.openTerms(true);
+  if (H.get("scroll") === "bottom") { const s = document.querySelector(".pane-reader .pane-scroll"); s.scrollTop = s.scrollHeight; }
+}
+
+/** Browser lane: the Landing states a frame names. "@first" is the first effect row; scroll=book brings the register up. */
+async function landingState() {
+  const L = window.app.landing;
+  nav.go("landing");
+  void document.body.offsetHeight;
+  await document.fonts.ready;
+  if (H.get("q") || H.get("groups")) L.setFilter({ search: H.get("q") ?? "", groups: listOf("groups").map((g) => g.replace(/-/g, " ")) });
+  if (H.get("j")) press("j", +H.get("j"));
+  const open = H.get("open") === "@first" ? L.state().rows[0] : H.get("open");
+  if (open) L.focus(open);
+  if (H.get("focus") === "chain") L.focusChain();
+  if (H.get("terms")) L.openTerms(true);
+  if (H.get("scroll") === "book") L.scrollTo("book");
 }
 
 async function runDrive(name) {
