@@ -6,6 +6,7 @@
 // overlay redraws alone for what follows the pointer, so a hover sweep never
 // repaints the map (SPEC.md §4.2).
 
+import { openInClaude as openInClaudeRow } from "./components/open-in-claude.js";
 import { h, clear, fill, icon } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
@@ -178,9 +179,8 @@ export function create(root, theme, api) {
           stat(`${n.rank}`, `rank of ${sec.drawn}`), stat(String(n.projects), n.projects === 1 ? "project" : "projects")),
         h("div", { class: "iline" }, [`${n.occurrences} ${n.occurrences === 1 ? "occurrence" : "occurrences"}, ${n.last7} this week, ${n.prior7} the week before`,
           n.firstSeen ? `first seen ${n.firstSeen}` : null, n.lastSeen ? `last seen ${n.lastSeen} ago` : null].filter(Boolean).join(" · ")),
-        h("div", { class: "iacts" },
-          h("button", { class: "linkish", data: { act: "open-in-claude" }, on: { click: () => openInClaude(n) } }, st.cmd ? "Copied: Open in Claude" : "Copy the Open in Claude command"),
-          st.cmd ? h("code", { class: "cmd" }, st.cmd) : null)),
+        // The same Open in Claude row as every other pane: copy, and the command folded until asked for.
+        h("div", { class: "iacts" }, openInClaudeRow("pattern", n.id))),
       h("h3", { class: "desk-h" }, "Neighbours", h("span", { class: "n" }, String(nlist.length))),
       nlist.length
         ? h("div", { class: "nlist", data: { group: "neighbours" } }, (st.nAll ? nlist : nlist.slice(0, NEIGHBOURS_SHOWN)).map((j) => row(node(j), `×${g.nbr[st.sel].get(j).assoc.size} · rank ${node(j).rank}`)))
@@ -212,15 +212,10 @@ export function create(root, theme, api) {
         a.promoted ? h("span", { class: "pro" }, "PROMOTED") : null));
   }
 
-  async function openInClaude(n) {
-    const r = await bridge.post("openInClaude", { kind: "pattern", id: n.id });
-    if (r?.command) { await bridge.post("copy", { text: r.command }); st.cmd = r.command; renderCard(); }
-  }
-
   // ---- selection, cursor, hover ----
   function select(i, opts = {}) {
     st.sel = i;
-    st.kf = -1; st.group = null; st.xrefAll = false; st.nAll = false; st.cmd = null;
+    st.kf = -1; st.group = null; st.xrefAll = false; st.nAll = false;
     tip.hidden = true;
     if (i >= 0 && rowPos.has(i) && !opts.keepCursor) st.cursor = rowPos.get(i);
     renderCard();
