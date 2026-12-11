@@ -56,6 +56,11 @@ window.__drive = async function (name, expected, opts = {}) {
     if (opts.dry) A.setDry(false);
     return out;
   }
+  if (name === "switchshown" || name === "chainempty") {
+    try { await (name === "switchshown" ? driveSwitchShown() : driveChainEmpty()); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
+    if (opts.dry) A.setDry(false);
+    return out;
+  }
   if (name === "camera") {
     try { await driveCamera(); } catch (e) { out.push(`FAIL drive threw: ${e && e.stack || e}`); }
     return out;
@@ -1214,6 +1219,118 @@ window.__drive = async function (name, expected, opts = {}) {
     await wait(3200);
     ok(running() === 0, "no animation is left running after the last journey", JSON.stringify(A.stats.animations));
     A.command("pane:flow");
+  }
+  /**
+   * A look change that lands while Patterns, then Flow, is the pane in view (Swift pushing the
+   * preference, not the owner standing in Settings): nothing throws or logs an error, the pane in
+   * view stays in view with its place, one pane of each kind stands, and a section that arrives
+   * while the panes are being rebuilt reaches the new Flow pane. The look to change to is
+   * `#to=<id>`, else the first other look Settings offers; each pane is changed there and back.
+   */
+  async function driveSwitchShown() {
+    const H = new URLSearchParams(location.hash.slice(1));
+    const start = A.looks.theme();
+    A.command("pane:settings");
+    await wait(60);
+    const to = H.get("to") || A.settings.state().looks.filter((l) => l.enabled).map((l) => l.id).find((id) => id !== start);
+    if (!to) { out.push("FAIL no second built look to switch to"); return; }
+    const errors = [];
+    const onErr = (e) => errors.push(String(e.message || e.reason || e));
+    const consoleError = console.error;
+    window.addEventListener("error", onErr);
+    window.addEventListener("unhandledrejection", onErr);
+    console.error = (...a) => { errors.push(a.map(String).join(" ")); consoleError.apply(console, a); };
+    const kinds = () => ["flow", "patterns", "landing"].map((id) => document.querySelectorAll(`.pane-${id}`).length);
+    const panes = document.getElementById("panes");
+    let marker = 4000;
+
+    /** Puts the pane in view and gives it a place worth keeping. */
+    const place = async (shown) => {
+      if (shown === "patterns") {
+        A.command("pane:patterns");
+        await A.patterns.whenLaid();
+        const sec = A.store.get("patterns");
+        const cat = sec.categories[0];
+        const id = sec.nodes.find((x) => x.category === cat).id;
+        A.patterns.setFilter({ cats: [cat] });
+        A.patterns.select(id);
+        A.patterns.settle();
+        await wait(60);
+        return { id, cat };
+      }
+      A.command("pane:flow");
+      await wait(60);
+      A.flow.pick(expected.ordinaryCycle);
+      return { picked: expected.ordinaryCycle };
+    };
+
+    for (const shown of ["patterns", "flow"]) {
+      for (const id of [to, start]) {
+        const kept = await place(shown);
+        const before = errors.length;
+        // A Flow section that lands as soon as the new Flow pane stands: the store's answer to a fetch that finished mid-change.
+        let sent = 0;
+        const watch = new MutationObserver((list) => {
+          if (sent || !list.some((m) => [...m.addedNodes].some((n) => n.classList?.contains("pane-flow")))) return;
+          sent = ++marker;
+          const f = A.store.get("flow");
+          A.store.apply("flow", A.store.seqOf("flow") + 1, { ...f, stages: f.stages.map((s, i) => (i ? s : { ...s, n: sent })) });
+        });
+        watch.observe(panes, { childList: true });
+        // The tile is chosen in Settings (it draws its tiles on show), and the pane goes back in view before the preference's answer arrives.
+        A.command("pane:settings");
+        await wait(40);
+        const tile = document.querySelector(`.st-picks [data-theme="${id}"]`);
+        if (!tile) { out.push(`FAIL no Settings tile for ${id}`); watch.disconnect(); break; }
+        tile.click();
+        A.command(`pane:${shown}`);
+        for (let i = 0; i < 100 && A.looks.theme() !== id; i++) await wait(25);
+        await A.looks.settled();
+        await A.looks.ready();
+        await wait(150);
+        watch.disconnect();
+        const label = `${shown} in view, look changed to ${id}`;
+        ok(A.looks.theme() === id && document.documentElement.dataset.theme === id, `${label}: the page wears the new look`, `${A.looks.theme()} ${document.documentElement.dataset.theme}`);
+        ok(errors.length === before, `${label}: no error is thrown or logged`, errors.slice(before, before + 2).join(" | "));
+        const view = document.querySelector(`.pane-${shown}`);
+        ok(A.pane() === shown && !!view && !view.hidden, `${label}: ${shown} is still the pane in view`, `${A.pane()} hidden ${view?.hidden}`);
+        ok(same(kinds(), [1, 1, 1]), `${label}: one Flow, one Patterns and one Landing pane stand`, JSON.stringify(kinds()));
+        if (shown === "patterns") {
+          const P = A.patterns.state();
+          ok(P.sel === kept.id && same(P.cats, [kept.cat]), `${label}: the open pattern and its filter are kept`, JSON.stringify([P.sel, P.cats]));
+        } else {
+          ok(A.flow.state().picked === kept.picked, `${label}: the picked cycle is kept`, String(A.flow.state().picked));
+          const first = document.querySelector(".pane-flow .stage")?.getAttribute("aria-label") ?? "";
+          ok(sent > 0 && first.includes(`: ${sent} `), `${label}: a section that lands while the panes are rebuilt reaches the new Flow pane`, `${sent} ${first}`);
+        }
+      }
+    }
+    window.removeEventListener("error", onErr);
+    window.removeEventListener("unhandledrejection", onErr);
+    console.error = consoleError;
+    A.command("pane:flow");
+  }
+  /**
+   * The landing chain, emptied and filled again (a record with no named findings, then one with
+   * some): the rows come back in place of the "no named findings yet" line, under every look.
+   */
+  async function driveChainEmpty() {
+    A.command("pane:flow");
+    await wait(80);
+    const full = A.store.get("flow");
+    const rows = () => document.querySelectorAll('.pane-flow [data-id^="chain:"]').length;
+    const note = () => /no named findings yet/.test(document.querySelector(".pane-flow .chain")?.textContent ?? "");
+    ok(rows() === full.chain.length && rows() > 0 && !note(), `${A.looks.theme()}: the chain shows its ${full.chain.length} rows to begin with`, `${rows()} rows, note ${note()}`);
+    A.store.apply("flow", A.store.seqOf("flow") + 1, { ...full, chain: [] });
+    await wait(60);
+    ok(rows() === 0 && note(), "an empty chain shows the line in place of the rows", `${rows()} rows, note ${note()}`);
+    A.store.apply("flow", A.store.seqOf("flow") + 1, full);
+    await wait(60);
+    ok(rows() === full.chain.length && !note(), "the rows are back, and the line is gone, once findings return", `${rows()} rows, note ${note()}`);
+    A.store.apply("flow", A.store.seqOf("flow") + 1, { ...full, chain: [] });
+    A.store.apply("flow", A.store.seqOf("flow") + 1, full);
+    await wait(60);
+    ok(rows() === full.chain.length && !note(), "emptied and filled again in one beat, the rows stand", `${rows()} rows, note ${note()}`);
   }
   /**
    * The controls a look lays over the Patterns map (Survey's compass, Culture's objective turret):

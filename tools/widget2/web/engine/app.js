@@ -143,6 +143,9 @@ function feed(id, p) {
   return Object.keys(next).length ? p.setData(next) : undefined;
 }
 
+/** Stands for a themed pane between its teardown and its rebuild: what arrives then is dropped, because the store holds it and the new pane is fed from the store. */
+const NONE = { setData() {}, command() {} };
+
 async function remount() {
   const want = themeFor(prefs?.theme);
   if (want.id === theme.id) return;
@@ -150,26 +153,34 @@ async function remount() {
   try { mod = (await want.load()).default; } catch (e) { console.error(`look ${want.id} did not load`, e); return; }
   // The owner may have chosen again while the module loaded.
   if (themeFor(prefs?.theme).id !== want.id) return;
-  theme = { ...mod, palettes: [...mod.palettes] };
-  link("skin", `themes/${theme.id}/${theme.skin}`);
-  applyPrefs(prefs);
-  await Promise.all(Object.values(sheets));
   const here = nav.pane();
   const old = { flow, patterns, landing };
   const place = Object.fromEntries(Object.entries(old).map(([id, p]) => [id, p.capture()]));
   // The map's positions belong to the old look's layout, so the camera is fitted again to the selection.
   if (place.patterns) place.patterns.cam = null;
-  const made = {};
+  // The old panes go before the new look's stylesheets come in: a map left standing would repaint
+  // itself in the new palette's tokens, which its own look does not define.
+  const spot = {};
   for (const id of Object.keys(THEMED)) {
-    const ref = old[id].el.nextSibling;
+    spot[id] = document.createComment(id);
+    old[id].el.before(spot[id]);
     old[id].hide();
     old[id].destroy();
+  }
+  flow = patterns = landing = NONE;
+  theme = { ...mod, palettes: [...mod.palettes] };
+  link("skin", `themes/${theme.id}/${theme.skin}`);
+  applyPrefs(prefs);
+  await Promise.all(Object.values(sheets));
+  const made = {};
+  for (const id of Object.keys(THEMED)) {
     made[id] = mountThemed(id);
-    document.getElementById("panes").insertBefore(made[id].el, ref);
+    spot[id].replaceWith(made[id].el);
+    // The page uses the new pane from here on, so a section that lands while it is fed reaches it.
+    if (id === "flow") flow = made[id]; else if (id === "patterns") patterns = made[id]; else landing = made[id];
     await feed(id, made[id]);
     made[id].restore(place[id]);
   }
-  ({ flow, patterns, landing } = made);
   if (made[here]) made[here].show();
   settings?.setData({ theme, prefs });
 }
