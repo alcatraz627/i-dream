@@ -226,5 +226,5 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .ldg-high > *, .ldg-tools > *, .ldg-chips .fgroup { flex: none; }
   .ldg-chips { display: flex; gap: 6px 10px; }
   .ldg-chips .fgroup { flex-wrap: nowrap; }
-  .ldg-search { width: 250px; }
+  .ldg-search { width: 272px; }
 }
