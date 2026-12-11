@@ -23,8 +23,9 @@ while IFS='|' read -r name state size; do
   if [[ "$state" != native ]]; then
     # A capture can land before the page has drawn its pane (about 1 in 15 here, worse
     # while the 6 MB index loads); the main-column check catches it. Such a frame is
-    # drawn again, up to twice; a page that is truly blank stays blank every time.
-    tries=3
+    # drawn again, up to seven times (Survey's stylesheets miss the virtual-time budget in about
+    # four of five first tries, so three was not enough); a page that is truly blank stays blank every time.
+    tries=8
   fi
   note=""
   for ((t = 1; t <= tries; t++)); do
