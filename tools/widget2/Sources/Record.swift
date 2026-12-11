@@ -256,12 +256,15 @@ struct PatternNode: Identifiable {
     var category: String
     var valence: String
     var strength: Double
+    var confidence: Double
     var rank: Int
     var occurrences: Int
     var lastSeen: Date?
     var last7: Int
     var prior7: Int
     var links: [String]
+    var firstSeen: Date?
+    var projects: Int
     /// New: first seen this week. Worsening or reinforced: it recurred this
     /// week more than the week before, which needs a week before to compare.
     var trend: String {
@@ -404,6 +407,14 @@ struct Record {
     var cycleFields: [StatusCycleFields]
     var cycleWindowDays: Int
     var patterns: [PatternNode]
+    /// The dropdown's small map: the strongest rows plus the first two members of
+    /// each association, the set it drew before the CLI sent every member.
+    var compactPatterns: [PatternNode] {
+        let ends = Set(associations.flatMap { [$0.a, $0.b] })
+        return patterns.filter { $0.rank <= Record.compactTop || ends.contains($0.id) }
+    }
+    /// The CLI's PATTERN_TOP (src/status.rs): how many of the strongest it always sends.
+    static let compactTop = 80
     var patternTotal: Int
     var patternsByCategory: [String: Int]
     var associations: [StatusDoc.Association]
@@ -642,15 +653,17 @@ enum RecordBuilder {
         marks.sort { $0.at < $1.at }
 
         // Patterns, strongest first, with their association links.
+        // A group of three or more links every pair of its members.
         var links: [String: [String]] = [:]
         for a in s.patterns.associations {
-            links[a.a, default: []].append(a.b)
-            links[a.b, default: []].append(a.a)
+            let ms = a.allMembers
+            for x in ms { for y in ms where y != x && !(links[x]?.contains(y) ?? false) { links[x, default: []].append(y) } }
         }
         let patterns = s.patterns.top.enumerated().map { i, p in
             PatternNode(id: p.id, text: p.text, category: p.category, valence: p.valence, strength: p.strength,
-                        rank: i + 1, occurrences: p.occurrences, lastSeen: parseDate(p.last_seen),
-                        last7: p.last7, prior7: p.prior7, links: links[p.id] ?? [])
+                        confidence: p.confidence, rank: i + 1, occurrences: p.occurrences, lastSeen: parseDate(p.last_seen),
+                        last7: p.last7, prior7: p.prior7, links: links[p.id] ?? [],
+                        firstSeen: p.first_seen.flatMap(parseDate), projects: p.projects ?? 0)
         }
 
         // Since the owner last looked.

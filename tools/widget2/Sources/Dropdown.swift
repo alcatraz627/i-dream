@@ -416,7 +416,7 @@ struct DropdownView: View {
 
     private func band(_ r: Record) -> some View {
         HStack(spacing: 0) {
-            Constellation(patterns: r.patterns, associations: r.associations, focus: nil, big: false,
+            Constellation(patterns: r.compactPatterns, associations: r.associations, focus: nil, big: false,
                           onSelect: { model.open(Dive(pane: .patterns, scope: .pattern($0.id))) }, help: help)
                 .frame(minHeight: 84)
             VStack(alignment: .leading, spacing: 3) {
@@ -427,7 +427,7 @@ struct DropdownView: View {
                 }
                 .buttonStyle(.plain)
                 .hint("Open Landing", help)
-                Text("\(r.patterns.count) of \(r.patternTotal) patterns drawn, \(plural(r.associations.count, "link"))").font(F.meta).foregroundStyle(P.fg3)
+                Text("\(r.compactPatterns.count) of \(r.patternTotal) patterns drawn, \(plural(r.associations.count, "link"))").font(F.meta).foregroundStyle(P.fg3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 10).padding(.vertical, 7)

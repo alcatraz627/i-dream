@@ -113,8 +113,22 @@ struct StatusDoc: Decodable {
         var last_seen: String
         var last7: Int
         var prior7: Int
+        /// Absent from CLIs older than the web dashboard.
+        var first_seen: String?
+        var projects: Int?
     }
-    struct Association: Decodable { var id: String; var a: String; var b: String; var hypothesis: String; var confidence: Double }
+    struct Association: Decodable {
+        var id: String
+        var a: String
+        var b: String
+        var hypothesis: String
+        var confidence: Double
+        /// Every linked pattern; an older CLI sends only `a` and `b`.
+        var members: [String]?
+        var promoted: Bool?
+        var rule: String?
+        var allMembers: [String] { members ?? [a, b] }
+    }
     struct Patterns: Decodable {
         var total: Int
         var by_category: [String: Int]
