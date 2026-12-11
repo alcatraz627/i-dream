@@ -1,0 +1,384 @@
+import AppKit
+import Combine
+import CryptoKit
+
+/// What the HTML dashboard reads: the record and the window's settings, cut
+/// into named sections the page fetches as JSON.
+///
+/// Every number the page shows is computed here, from the same `Record` the
+/// native views read. Each section carries a hash of its bytes and a sequence
+/// number that rises when the hash changes, so the page fetches only what
+/// moved and can drop a late, older answer. Design: SPEC.md §2.2.
+@MainActor
+final class WindowDoc {
+    struct Section { var bytes: Data; var hash: String; var seq: Int }
+
+    let model: AppModel
+    private(set) var sections: [String: Section] = [:]
+    /// Called with the sections whose bytes changed, after a coalesced rebuild.
+    var onChange: (([String: Int]) -> Void)?
+    private(set) var rebuilds = 0
+    private var subs = Set<AnyCancellable>()
+    private var pending: DispatchWorkItem?
+
+    init(model: AppModel) { self.model = model }
+
+    /// Starts following the model: one rebuild per 50 ms of changes.
+    func start() {
+        guard subs.isEmpty else { return }
+        model.objectWillChange.sink { [weak self] _ in self?.schedule() }.store(in: &subs)
+        model.settings.objectWillChange.sink { [weak self] _ in self?.schedule() }.store(in: &subs)
+        rebuild()
+    }
+
+    /// Stops following and drops every cached section; the window has closed.
+    func stop() {
+        subs.removeAll()
+        pending?.cancel()
+        pending = nil
+        sections = [:]
+    }
+
+    private func schedule() {
+        guard pending == nil else { return }
+        let w = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pending = nil
+                let changed = self.rebuild()
+                if !changed.isEmpty { self.onChange?(changed) }
+            }
+        }
+        pending = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: w)
+    }
+
+    /// Encodes every section and returns the ones whose bytes changed, with their new seq.
+    @discardableResult
+    func rebuild() -> [String: Int] {
+        rebuilds += 1
+        var changed: [String: Int] = [:]
+        for (name, value) in Self.build(model) {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) else { continue }
+            let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined().prefix(12)
+            if sections[name]?.hash == String(hash) { continue }
+            let seq = (sections[name]?.seq ?? 0) + 1
+            sections[name] = Section(bytes: bytes, hash: String(hash), seq: seq)
+            changed[name] = seq
+        }
+        return changed
+    }
+
+    var versions: [String: Int] { sections.mapValues(\.seq) }
+
+    // MARK: sections
+
+    static func build(_ m: AppModel) -> [String: Any] {
+        var out: [String: Any] = ["meta": meta(m), "copy": copy(), "prefs": prefs(m)]
+        out["flow"] = m.record.map { flow($0) } ?? NSNull()
+        return out
+    }
+
+    static func meta(_ m: AppModel) -> [String: Any] {
+        let r = m.record
+        var reading: [String: Any]
+        let now = Date()
+        switch m.reading {
+        case .loading: reading = ["state": "loading"]
+        case .fresh(let at): reading = ["state": "fresh", "ago": ageText(now.timeIntervalSince(at)), "abs": absoluteTime(at)]
+        case .stale(let at, let why): reading = ["state": "stale", "ago": ageText(now.timeIntervalSince(at)), "abs": absoluteTime(at), "why": why]
+        case .failed(let why): reading = ["state": "failed", "why": why]
+        case .unavailable(let why): reading = ["state": "unavailable", "why": why]
+        }
+        var verify: Any = NSNull()
+        if let o = r?.outcomes, !o.isEmpty {
+            let pass = o.filter { $0.verdict == "pass" }.count
+            verify = ["pass": pass, "total": o.count, "text": "\(pass) of \(o.count) outcome checks pass",
+                      "sev": pass == o.count ? "ok" : "bad"]
+        }
+        let attention: [[String: Any]] = r.map { rec in
+            Pane.allCases.compactMap { p in rec.attention(p).map { ["pane": p.rawValue, "sev": sevWord($0), "phrase": rec.attentionPhrase(p)] } }
+        } ?? []
+        let last = m.globalSearch.query.isEmpty ? (m.defaults.string(forKey: AppModel.savedQueryKey) ?? "") : m.globalSearch.query
+        return [
+            "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+            "hasRecord": r != nil,
+            "reading": reading,
+            "verifying": m.verifying,
+            "verifyError": m.verifyError ?? NSNull(),
+            "verify": verify,
+            "attention": attention,
+            "lastSearch": last,
+            "panes": Pane.allCases.map { ["id": $0.rawValue, "title": $0.title,
+                                          "key": Pane.work.firstIndex(of: $0).map { "⌘\($0 + 1)" } ?? NSNull()] as [String: Any] },
+            "ported": WebPanes.ported.map(\.rawValue).sorted(),
+        ]
+    }
+
+    static func copy() -> [String: Any] {
+        var panes: [String: Any] = [:]
+        for p in Pane.allCases {
+            let a = Copy.about(p)
+            panes[p.rawValue] = ["title": p.title, "line": a.line, "more": a.more.map { $0 as Any } ?? NSNull(),
+                                 "terms": Glossary.terms(p).map { [$0.0, $0.1] }]
+        }
+        return ["panes": panes]
+    }
+
+    static func prefs(_ m: AppModel) -> [String: Any] {
+        let d = UserDefaults.standard
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return ["scale": d.string(forKey: "ui.scale") ?? "S",
+                "appearance": d.string(forKey: "ui.appearance") ?? "system",
+                "scheme": dark ? "dark" : "light",
+                "theme": d.string(forKey: "ui.theme") ?? "librarium"]
+    }
+
+    static func sevWord(_ s: Sev) -> String {
+        switch s { case .ok: "ok"; case .wait: "wait"; case .warn: "warn"; case .bad: "bad"; case .none: "none" }
+    }
+
+    // MARK: Flow
+
+    /// The seven days the cycle track shows, ending today.
+    static func flowWindow(_ r: Record) -> ClosedRange<Date> {
+        let start = Calendar.current.startOfDay(for: r.now).addingTimeInterval(-6 * 86400)
+        return start...Calendar.current.startOfDay(for: r.now).addingTimeInterval(86400)
+    }
+
+    static func flow(_ r: Record) -> [String: Any] {
+        let win = flowWindow(r)
+        let cal = Calendar.current
+        let day = DateFormatter(); day.dateFormat = "EEE dd"
+        let days: [[String: Any]] = (0..<7).map { i in
+            let ds = win.lowerBound.addingTimeInterval(Double(i) * 86400)
+            return ["t": ms(ds), "label": day.string(from: ds).uppercased(), "today": cal.isDate(ds, inSameDayAs: r.now)]
+        }
+        let marks = r.cycles.filter { win.contains($0.at) }
+        let week = r.cycles.filter { $0.kind == "cycle" && $0.at >= r.now.addingTimeInterval(-7 * 86400) }
+        let ran = Set(r.cycles.filter { $0.kind == "cycle" && win.contains($0.at) }.map { cal.startOfDay(for: $0.at) }).count
+        let latest = r.cycles.last.map { c -> [String: Any] in
+            let f = DateFormatter(); f.dateFormat = "HH:mm"
+            return ["text": "\(kindWord(c)) \(f.string(from: c.at))", "produced": c.produced]
+        }
+        return [
+            "since": r.sinceSentence,
+            "first": r.since.first,
+            "caption": r.flowCaption,
+            "window": ["from": ms(win.lowerBound), "to": ms(win.upperBound)],
+            "now": ms(r.now),
+            "days": days,
+            "cycles": marks.map { cycle($0) },
+            "stages": stages(r, range: nil),
+            "chain": r.findings.prefix(6).map { chainRow(r, $0) },
+            "chainTotal": r.findings.count,
+            "chainNote": r.findings.count > 6 ? "the first 6 of \(r.findings.count) findings" : plural(r.findings.count, "finding"),
+            "latest": latest ?? NSNull(),
+            "stamp": ["n": ran, "of": 7, "cycles": week.count],
+            "filedMix": r.filedByStatus.map { ["status": $0.status, "count": $0.count] },
+            "filedLine": r.filedStatusLine,
+            "filedTotal": r.filed.count,
+        ]
+    }
+
+    static func kindWord(_ c: CycleMark) -> String {
+        c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle consolidation" : (c.produced ? "cycle" : "idle cycle")
+    }
+
+    static func cycle(_ c: CycleMark) -> [String: Any] {
+        let f = DateFormatter(); f.dateFormat = "EEE d MMM HH:mm"
+        let h = DateFormatter(); h.dateFormat = "EEE HH:mm"
+        let s = DateFormatter(); s.dateFormat = "HH:mm"
+        let what = c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle consolidation" : (c.produced ? "cycle, produced" : "cycle, idle")
+        let lines: [[String]] = c.lines.map { l in
+            guard let cut = l.range(of: "  ") else { return ["", l] }
+            return [String(l[..<cut.lowerBound]), String(l[cut.upperBound...]).trimmingCharacters(in: .whitespaces)]
+        }
+        let title = c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle consolidation" : "cycle \(c.id.prefix(8))"
+        return ["id": c.id, "t": ms(c.at), "kind": c.kind, "produced": c.produced, "depth": c.depth,
+                "stamp": s.string(from: c.at), "title": "\(title) · \(f.string(from: c.at))",
+                "hover": "\(h.string(from: c.at)) · \(what) · \(c.lines.first ?? "")",
+                "lines": lines, "dive": c.dive.map(diveDict) ?? NSNull()]
+    }
+
+    /// The seven stage cards for a range, or for the last seven days when there is none.
+    /// Five stages re-count over the range; Signals and Effect are snapshots.
+    static func stages(_ r: Record, range: ClosedRange<Date>?) -> [[String: Any]] {
+        let inRange: (Date) -> Bool = { d in range.map { $0.contains(d) } ?? (d >= r.now.addingTimeInterval(-7 * 86400)) }
+        let cycles = r.cycles.filter { $0.kind == "cycle" && inRange($0.at) }
+        let extracted = r.flowSum(\.patterns, in: inRange)
+        let linked = r.flowSum(\.associations, in: inRange)
+        let runsIn = r.runs.filter { parseDate($0.at).map(inRange) ?? false }
+        let findingsIn = r.findings.filter { f in runsIn.contains { $0.week == f.week } }
+        let filedIn = runsIn.flatMap(\.items).count
+        let landedIn = r.armed.filter { parseDate($0.ts).map(inRange) ?? false }
+        func age(_ a: TimeInterval?, _ tip: String) -> [String: Any] {
+            guard let a else { return [:] }
+            return ["age": ageText(a), "ageTip": "\(tip.prefix(1).uppercased())\(tip.dropFirst()) \(absoluteTime(age: a, now: r.now))"]
+        }
+        func stage(_ key: String, _ name: String, _ n: Int, _ noun: String, _ ranged: Bool, _ a: [String: Any],
+                   _ lines: [String], _ d: Dive) -> [String: Any] {
+            ["key": key, "name": name, "n": n, "noun": noun, "ranged": ranged, "lines": lines, "dive": diveDict(d)]
+                .merging(a) { x, _ in x }
+        }
+        return [
+            stage("signals", "Signals", r.sources.count, "sources", false,
+                  age(r.sources.compactMap(\.writtenAge).min(), "newest write"),
+                  ["\(r.eventsTotal.formatted()) events, 28-day window", "\(r.count(.fresh)) fresh · \(r.count(.stale)) stale · \(r.dead.count) dead", "not ranged: a window, not a time series"],
+                  Dive(pane: .ledger)),
+            stage("patterns", "Patterns", extracted, "extracted", true,
+                  age(r.lastProductive.map { r.now.timeIntervalSince($0) }, "last productive cycle"),
+                  ["\(r.patternTotal) in the store", "\(r.patterns.filter { $0.trend == "worsening" }.count) worsening this week", "from \(plural(cycles.count, "cycle")) in range"],
+                  Dive(pane: .patterns)),
+            stage("associations", "Associations", linked, "found", true,
+                  age(r.lastProductive.map { r.now.timeIntervalSince($0) }, "last productive cycle"),
+                  ["\(r.associations.count) live links", "\(r.patterns.filter { $0.links.isEmpty }.count) drawn patterns unlinked"],
+                  Dive(pane: .patterns)),
+            stage("findings", "Findings", findingsIn.count, "named", true,
+                  age(r.reconAt.map { r.now.timeIntervalSince($0) }, "latest daily recon"),
+                  ["\(r.reconClusters.count) clusters in the latest recon", "\(r.noiseNamed) named as noise", "\(plural(runsIn.count, "weekly run")) in range"],
+                  Dive(pane: .reader)),
+            stage("filed", "Filed", filedIn, "on a page", true,
+                  age(parseDate(r.runs.first?.at).map { r.now.timeIntervalSince($0) }, "latest weekly run"),
+                  ["items the weekly run put on a page for you", "\(r.filed.count) filed as proposals from your answers" + (r.filed.isEmpty ? "" : ": " + r.filedStatusLine), "\(r.awaitingItems) still waiting on you"],
+                  Dive(pane: .reader)),
+            stage("landed", "Landed", landedIn.count, "armed", true,
+                  age(r.armed.compactMap { parseDate($0.ts) }.max().map { r.now.timeIntervalSince($0) }, "latest gate armed"),
+                  ["gates armed from your answers", "\(r.interventions.live) live nudges overall"],
+                  Dive(pane: .landing)),
+            stage("effect", "Effect", r.effects.filter { $0.delta != 0 }.count, "moved, not measured", false, [:],
+                  [r.recordingShort, "a real measure waits on the before/after design"],
+                  Dive(pane: .landing)),
+        ]
+    }
+
+    /// "Fri 10:00 to Sat 12:00": how the header names a picked range.
+    static func rangeText(_ rg: ClosedRange<Date>) -> String {
+        let f = DateFormatter(); f.dateFormat = "EEE HH:mm"
+        return "\(f.string(from: rg.lowerBound)) to \(f.string(from: rg.upperBound))"
+    }
+
+    /// One row of the landing chain: the finding, where it landed, what moved.
+    /// Each cell carries its state and where it leads, as `ChainRow` decides today.
+    static func chainRow(_ r: Record, _ f: Finding) -> [String: Any] {
+        let finding: [String: Any] = ["text": f.title, "sub": "\(f.kind) · \(f.week)", "kind": f.kind,
+                                      "dest": ["dive": diveDict(Dive(pane: .reader, scope: .cluster(f.cluster)))]]
+        var landing: [String: Any]
+        if let o = f.outcome {
+            landing = ["state": "answered", "text": landingWord(o, status: f.proposalStatus),
+                       "sub": "answered on \(f.pageSlug ?? "the page")", "tone": sevWord(landingSev(o, status: f.proposalStatus)),
+                       "dest": ["dive": diveDict(Dive(pane: .landing))]]
+        } else if f.awaiting, let url = f.pageURL {
+            landing = ["state": "awaiting", "text": "awaiting you", "sub": "on \(f.pageSlug ?? "the page"), opens it",
+                       "tone": "wait", "dest": ["url": url.absoluteString]]
+        } else {
+            landing = ["state": f.pageSlug == nil ? "never-paged" : "page-closed", "text": "not landed",
+                       "sub": f.pageSlug == nil ? "not put on a page" : "page closed", "tone": "none",
+                       "dest": ["dive": diveDict(Dive(pane: .reader, scope: .cluster(f.cluster)))]]
+        }
+        var effect: [String: Any]
+        if let e = r.effects.first(where: { $0.slug == f.key }) {
+            let credit = e.landing != nil ? "credited" : e.recentLanding != nil ? "too soon to credit" : "unattributed"
+            effect = ["state": "measured", "delta": e.delta, "text": "\(e.delta > 0 ? "+" : "")\(e.delta) this week",
+                      "sub": "\(e.last7) vs \(e.prior7), \(credit)",
+                      "tone": e.landing == nil ? "none" : (e.delta < 0 ? "ok" : "warn"),
+                      "dest": ["dive": diveDict(Dive(pane: .landing, scope: .slug(e.slug)))]]
+        } else {
+            effect = ["state": "none", "text": "no slug to measure", "sub": f.key.map { "joined on \($0)" } ?? "",
+                      "tone": "none", "dest": NSNull()]
+        }
+        return ["id": f.id, "finding": finding, "landing": landing, "effect": effect]
+    }
+
+    // MARK: dives as JSON
+
+    static func diveDict(_ d: Dive) -> [String: Any] {
+        let scope: [String: Any]
+        switch d.scope {
+        case .none: scope = ["kind": "none"]
+        case .source(let v): scope = ["kind": "source", "value": v]
+        case .sourceState(let h): scope = ["kind": "sourceState", "value": h.rawValue]
+        case .pattern(let v): scope = ["kind": "pattern", "value": v]
+        case .run(let v): scope = ["kind": "run", "value": v]
+        case .cluster(let v): scope = ["kind": "cluster", "value": v]
+        case .slug(let v): scope = ["kind": "slug", "value": v]
+        case .landingGroup(let v): scope = ["kind": "landingGroup", "value": v]
+        case .item(let v): scope = ["kind": "item", "value": v]
+        }
+        return ["pane": d.pane.rawValue, "scope": scope]
+    }
+
+    /// A dive the page sent back, checked: a known pane, a known scope kind, a short value.
+    static func dive(from any: Any?) -> Dive? {
+        guard let o = any as? [String: Any], let p = (o["pane"] as? String).flatMap(Pane.init(rawValue:)) else { return nil }
+        let s = o["scope"] as? [String: Any] ?? ["kind": "none"]
+        let kind = s["kind"] as? String ?? "none"
+        let v = s["value"] as? String ?? ""
+        guard v.count <= 200 else { return nil }
+        let scope: Scope?
+        switch kind {
+        case "none": scope = Scope.none
+        case "source": scope = .source(v)
+        case "sourceState": scope = Health(rawValue: v).map { .sourceState($0) }
+        case "pattern": scope = .pattern(v)
+        case "run": scope = .run(v)
+        case "cluster": scope = .cluster(v)
+        case "slug": scope = .slug(v)
+        case "landingGroup": scope = .landingGroup(v)
+        case "item": scope = .item(v)
+        default: scope = nil
+        }
+        return scope.map { Dive(pane: p, scope: $0) }
+    }
+
+    static func ms(_ d: Date) -> Double { (d.timeIntervalSince1970 * 1000).rounded() }
+}
+
+// MARK: - Shared with the native panes
+
+extension Record {
+    /// A dot beside a place only when something there is not green.
+    func attention(_ p: Pane) -> Sev? {
+        switch p {
+        case .ledger: return !dead.isEmpty ? .bad : count(.stale) > 0 ? .warn : nil
+        case .reader: return awaitingItems > 0 ? .wait : nil
+        case .landing: return effects.contains { $0.gateCandidate } ? .wait : nil
+        case .changes: return since.unseen.isEmpty ? nil : .wait
+        default: return nil
+        }
+    }
+
+    /// What a sidebar dot counts, in words.
+    func attentionPhrase(_ p: Pane) -> String {
+        switch p {
+        case .ledger: return !dead.isEmpty ? plural(dead.count, "dead source") : "\(plural(count(.stale), "stale source"))"
+        case .reader: return "\(plural(awaitingItems, "item")) waiting on you"
+        case .landing: return plural(effects.filter(\.gateCandidate).count, "gate candidate")
+        case .changes: return plural(since.unseen.count, "unseen change")
+        default: return ""
+        }
+    }
+
+    /// "Since you last looked 3h ago: a new reader run, 2 effects moved."
+    var sinceSentence: String {
+        let s = since
+        if s.first { return "First look: nothing to compare yet." }
+        var parts: [String] = []
+        if s.newRun { parts.append("a new reader run") }
+        if s.newClusters > 0 { parts.append(plural(s.newClusters, "new cluster")) }
+        if s.newLanded > 0 { parts.append("\(s.newLanded) landed") }
+        if s.movedEffects > 0 { parts.append(plural(s.movedEffects, "effect") + " moved") }
+        if s.changes.contains(where: { $0.kind == "hint" }) { parts.append("a hint went live") }
+        if s.changes.contains(where: { $0.kind == "job" }) { parts.append("a job failed") }
+        if s.changes.contains(where: { $0.kind == "proposal" }) { parts.append("a proposal moved") }
+        return "Since you last looked \(ageText(s.ago)) ago: " + (parts.isEmpty ? "nothing moved." : parts.joined(separator: ", ") + ".")
+    }
+
+    /// The line under the cycle track. It names no marks: each look's legend does.
+    var flowCaption: String {
+        let week = cycles.filter { $0.kind == "cycle" && $0.at >= now.addingTimeInterval(-7 * 86400) }
+        let prod = week.filter(\.produced).count
+        let idle = idleNow ? " · the latest cycle, \(ageText(lastCycle.map { now.timeIntervalSince($0) })) ago, was idle" : ""
+        return "\(plural(week.count, "full cycle")) in 7 days, \(prod) productive\(idle) · reader runs and idle cycles are marked in the legend"
+    }
+}

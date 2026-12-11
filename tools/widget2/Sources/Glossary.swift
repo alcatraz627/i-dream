@@ -30,12 +30,12 @@ enum Glossary {
         ]
         case .patterns: [
             ("pattern", "A recurring behaviour the dreaming step extracted from your sessions."),
-            ("strength", "How strongly the pattern holds, 0 to 1. Bigger and brighter stars are stronger."),
+            ("strength", "How strongly the pattern holds, 0 to 1. Bigger and brighter marks are stronger."),
             ("rank", "Its place by strength among all patterns, 1 being strongest."),
             ("valence", "Whether the behaviour is good (positive) or a problem (negative)."),
             ("new", "First seen this week."),
-            ("worsening", "A negative pattern seen more this week than last. Red halo on the map."),
-            ("reinforced", "A positive pattern seen more this week than last. Green halo on the map."),
+            ("worsening", "A negative pattern seen more this week than last. Marked on the map; the legend names the mark."),
+            ("reinforced", "A positive pattern seen more this week than last. Marked on the map; the legend names the mark."),
             ("easing", "Seen less this week than last."),
             ("steady", "Seen as often this week as last."),
             ("quiet", "Not seen this week or last."),

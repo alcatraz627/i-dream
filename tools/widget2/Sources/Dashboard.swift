@@ -143,29 +143,8 @@ struct DashboardView: View {
         .help(Pane.work.firstIndex(of: p).map { "\(p.title) (⌘\($0 + 1))" } ?? p.title)
     }
 
-    /// What a sidebar dot counts, in words.
-    private func attentionPhrase(_ p: Pane) -> String {
-        guard let r = model.record else { return "" }
-        switch p {
-        case .ledger: return !r.dead.isEmpty ? plural(r.dead.count, "dead source") : "\(plural(r.count(.stale), "stale source"))"
-        case .reader: return "\(plural(r.awaitingItems, "item")) waiting on you"
-        case .landing: return plural(r.effects.filter(\.gateCandidate).count, "gate candidate")
-        case .changes: return plural(r.since.unseen.count, "unseen change")
-        default: return ""
-        }
-    }
-
-    /// A dot beside a place only when something there is not green.
-    private func attention(_ p: Pane) -> Sev? {
-        guard let r = model.record else { return nil }
-        switch p {
-        case .ledger: return !r.dead.isEmpty ? .bad : r.count(.stale) > 0 ? .warn : nil
-        case .reader: return r.awaitingItems > 0 ? .wait : nil
-        case .landing: return r.effects.contains { $0.gateCandidate } ? .wait : nil
-        case .changes: return r.since.unseen.isEmpty ? nil : .wait
-        default: return nil
-        }
-    }
+    private func attentionPhrase(_ p: Pane) -> String { model.record?.attentionPhrase(p) ?? "" }
+    private func attention(_ p: Pane) -> Sev? { model.record?.attention(p) }
 
     private var statusLine: some View {
         HStack(spacing: 10) {
@@ -341,9 +320,8 @@ struct FlowPane: View {
 
     var body: some View {
         let cycles = r.cycles.filter { $0.kind == "cycle" && inRange($0.at) }
-        let journal = r.cycles.filter { $0.kind == "cycle" }
         VStack(alignment: .leading, spacing: 12) {
-            PaneHeader(pane: .flow, status: sinceSentence + (model.flow.range == nil ? "" : " Showing \(rangeText). Esc clears the range."))
+            PaneHeader(pane: .flow, status: r.sinceSentence + (model.flow.range == nil ? "" : " Showing \(rangeText). Esc clears the range."))
             VStack(alignment: .leading, spacing: 4) {
                 Hypnogram(marks: r.cycles, now: r.now, selected: model.flow.cycle, range: model.flow.range,
                           onSelect: { m in model.flow.cycle = m.id; model.flow.selected = r.cycles.firstIndex { $0.id == m.id } ?? 0 },
@@ -351,7 +329,7 @@ struct FlowPane: View {
                     .frame(height: 150)
                     .background(RoundedRectangle(cornerRadius: 10).fill(P.card))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(P.hair, lineWidth: 0.5))
-                Text(lensCaption(journal)).font(F.meta).foregroundStyle(P.fg3)
+                Text(r.flowCaption).font(F.meta).foregroundStyle(P.fg3)
             }
             stages(cycles)
             HStack(alignment: .top, spacing: 12) {
@@ -365,27 +343,6 @@ struct FlowPane: View {
         guard let rg = model.flow.range else { return "" }
         let f = DateFormatter(); f.dateFormat = "EEE HH:mm"
         return "\(f.string(from: rg.lowerBound)) to \(f.string(from: rg.upperBound))"
-    }
-
-    private var sinceSentence: String {
-        let s = r.since
-        if s.first { return "First look: nothing to compare yet." }
-        var parts: [String] = []
-        if s.newRun { parts.append("a new reader run") }
-        if s.newClusters > 0 { parts.append(plural(s.newClusters, "new cluster")) }
-        if s.newLanded > 0 { parts.append("\(s.newLanded) landed") }
-        if s.movedEffects > 0 { parts.append(plural(s.movedEffects, "effect") + " moved") }
-        if s.changes.contains(where: { $0.kind == "hint" }) { parts.append("a hint went live") }
-        if s.changes.contains(where: { $0.kind == "job" }) { parts.append("a job failed") }
-        if s.changes.contains(where: { $0.kind == "proposal" }) { parts.append("a proposal moved") }
-        return "Since you last looked \(ageText(s.ago)) ago: " + (parts.isEmpty ? "nothing moved." : parts.joined(separator: ", ") + ".")
-    }
-
-    private func lensCaption(_ cycles: [CycleMark]) -> String {
-        let week = cycles.filter { $0.at >= r.now.addingTimeInterval(-7 * 86400) }
-        let prod = week.filter(\.produced).count
-        let idle = r.idleNow ? " · the latest cycle, \(ageText(r.lastCycle.map { r.now.timeIntervalSince($0) })) ago, was idle" : ""
-        return "\(plural(week.count, "full cycle")) in 7 days, \(prod) productive\(idle) · teal marks are reader runs · grey marks ran and produced nothing"
     }
 
     private func stages(_ cycles: [CycleMark]) -> some View {
