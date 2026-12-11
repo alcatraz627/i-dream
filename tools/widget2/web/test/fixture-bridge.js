@@ -1,0 +1,59 @@
+// Browser lane only, never shipped (build.sh leaves web/test/ out).
+//
+// Answers the page's bridge from a fixture that `i-dream-bar --probe <out>
+// --export-fixture` wrote: the exact section bytes the app would serve, and
+// Swift's own answers for a few Flow ranges. Hash parameters put the page in
+// a named state: t, size, state (loading|failed|unavailable), demo=chain,
+// verifying, verifyError, fail=1 (the first data fetch answers 500).
+
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = res;
+    s.onerror = () => rej(new Error(`could not load ${src}`));
+    document.head.append(s);
+  });
+}
+
+export async function create(H) {
+  const dir = H.get("fixture");
+  const base = dir.startsWith("/") ? `file://${dir}` : dir;
+  for (const f of ["record", "expected", "demo"]) await loadScript(`${base}/${f}.js`).catch(() => {});
+  const F = window.__FIXTURE__ || {};
+  const sec = structuredClone(F.record?.sections || {});
+
+  const state = H.get("state");
+  if (state && sec.meta) {
+    sec.meta.reading = F.demo?.reading?.[state] ?? { state };
+    sec.meta.hasRecord = false;
+    sec.meta.attention = [];
+    sec.flow = null;
+  }
+  if (H.get("demo") === "chain" && sec.flow && F.demo?.chain) sec.flow.chain = F.demo.chain;
+  if (H.get("verifying") && sec.meta) sec.meta.verifying = true;
+  if (H.get("verifyError") && sec.meta) sec.meta.verifyError = H.get("verifyError");
+  if (sec.prefs) {
+    if (H.get("t")) sec.prefs.scheme = H.get("t");
+    if (H.get("size")) sec.prefs.scale = H.get("size");
+  }
+  const versions = Object.fromEntries(Object.keys(sec).map((k) => [k, 1]));
+  let failFirst = H.get("fail") === "1";
+
+  return {
+    async post(action, args) {
+      if (action === "manifest") return { versions, snapshot: null, dive: null };
+      if (action === "setFlowRange") {
+        if (!args) return { stages: sec.flow?.stages ?? [], rangeText: null };
+        const hit = (F.expected?.flowRanges || []).find((r) => r.range && r.range.from === args.from && r.range.to === args.to);
+        return hit ? { stages: hit.stages, rangeText: hit.rangeText } : { error: "range not in fixture" };
+      }
+      return { ok: true };
+    },
+    async fetch(name) {
+      if (failFirst) { failFirst = false; return { ok: false, status: 500 }; }
+      const has = name in sec;
+      return { ok: has, status: has ? 200 : 404, json: async () => sec[name] };
+    },
+  };
+}

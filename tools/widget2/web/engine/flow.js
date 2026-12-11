@@ -1,0 +1,220 @@
+// Flow: where the owner situates. The seven stages as headlines (today's
+// numbers, Q1), the week of cycles, the cycle in words, and the first rows
+// of the landing chain. The look draws the hero, the track and the chain;
+// this file owns the state (range, picked cycle, cursor), the keys, and
+// what every click and Return leads to.
+
+import { h, clear, fill } from "./dom.js";
+import * as bridge from "./bridge.js";
+import * as keys from "./keys.js";
+import * as header from "./pane-header.js";
+import * as track from "./cycle-track.js";
+import * as card from "./cycle-card.js";
+import * as chain from "./chain-model.js";
+import { flowMarks, flowIndex, chainRows } from "./select.js";
+import { setShown, countDraw } from "./scheduler.js";
+
+export function create(root, theme, api) {
+  const st = { range: null, rangeText: null, stages: null, picked: null, cursor: -1 };
+  let flow = null, meta = null, copy = null, emptyTimer = 0, waitSince = null;
+  const parts = [];
+
+  const el = h("section", { class: "pane pane-flow", data: { id: "flow" }, "aria-label": "Flow" });
+  const scroll = h("div", { class: "pane-scroll" });
+  const head = h("header", { class: "pane-head" });
+  const empty = h("div", { class: "pane-empty", hidden: true });
+  const hero = h("div", { class: "flow-hero", data: { group: "stages" }, role: "group", "aria-label": "Stages" });
+  const trackEl = h("div", { class: "track", data: { id: "track" } });
+  const trackFoot = h("div", { class: "track-foot" });
+  const cardEl = h("div", { class: "cycle-card-host" });
+  const chainEl = h("div", { class: "chain" });
+  const chainHead = h("h2", { class: "card-title" });
+  const body = h("div", { class: "flow-body" },
+    hero,
+    h("div", { class: "flow-lower" },
+      h("div", { class: "card card-cycles", data: { id: "cycles" } }, h("h2", { class: "card-title" }, "Cycles"), trackEl, trackFoot, cardEl),
+      h("div", { class: "card card-chain", data: { id: "chain" } }, chainHead, chainEl)));
+  scroll.append(head, empty, body);
+  el.append(scroll);
+  root.append(el);
+
+  const hdr = header.mount(head, "flow", { changed: api.changed });
+  const buttons = [];
+  const heroPart = theme.flowHero.mount(hero, api);
+  const tr = track.mount(trackEl, theme, { ...api, onPick: (id) => pick(id), onRange: (from, to) => setRange(from, to) });
+  const cc = card.mount(cardEl, api);
+  const ch = chain.mount(chainEl, theme, api);
+  const flair = theme.flair?.mount(hero, api);
+  parts.push(heroPart, tr, cc, ch, flair);
+
+  const unGroup = keys.setGroup(hero, (e) => {
+    const i = buttons.indexOf(document.activeElement);
+    if (i < 0) return false;
+    if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) {
+      const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+      keys.rove(buttons, Math.max(0, Math.min(buttons.length - 1, i + d)));
+      return true;
+    }
+    if (e.key === "Enter" || e.key === " ") { activateStage(i); return true; }
+    return false;
+  });
+
+  const stages = () => st.stages || flow?.stages || [];
+
+  function activateStage(i) { const s = stages()[i]; if (s) api.follow({ dive: s.dive }); }
+
+  function ensureButtons() {
+    if (buttons.length || !flow) return;
+    for (const [i, s] of flow.stages.entries()) {
+      const b = h("button", { class: "stage", data: { stage: s.key, id: `stage:${s.key}` }, tabindex: i === 0 ? "0" : "-1",
+        on: {
+          click: () => activateStage(i),
+          mouseenter: () => api.hover(`Open ${paneTitle(stages()[i]?.dive?.pane)}`),
+          mouseleave: () => api.hover(""),
+        } });
+      buttons.push(b);
+    }
+    heroPart.attach(buttons);
+  }
+
+  function paneTitle(id) { return copy?.panes?.[id]?.title ?? id; }
+
+  function render() {
+    clearTimeout(emptyTimer);
+    if (!flow) { renderEmpty(); return; }
+    waitSince = null;
+    empty.hidden = true;
+    body.hidden = false;
+    ensureButtons();
+    const ss = stages();
+    ss.forEach((s, i) => buttons[i]?.setAttribute("aria-label", `${s.name}: ${s.n} ${s.noun}. Opens ${paneTitle(s.dive.pane)}`));
+    heroPart.update(ss, flow, { range: !!st.range });
+    flair?.update?.(flow);
+    countDraw("flow", "hero");
+    tr.update({ flow, picked: st.picked, cursor: st.cursor, range: st.range });
+    const marks = flowMarks(flow);
+    const shownCycle = marks.find((c) => c.id === st.picked) ?? marks[marks.length - 1] ?? null;
+    cc.update(shownCycle, !!st.picked);
+    trackFoot.replaceChildren(h("span", { class: "caption" }, flow.caption),
+      h("span", { class: "legend" }, Object.entries(theme.legend.flow).map(([k, v]) => h("span", { class: ["lg", `lg-${k}`] }, h("i"), v))));
+    const rows = chainRows(flow);
+    fill(chainHead, "Landing", h("span", { class: "n" }, flow.chainNote),
+      flow.chainTotal > flow.chain.length ? h("button", { class: "linkish all", data: { act: "all-landing" },
+        on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "none" } } }) } }, `All ${flow.chainTotal} in Landing`) : null);
+    ch.update(rows);
+    if (!rows.length) chainEl.replaceChildren(h("div", { class: "muted" }, "no named findings yet"));
+    const chips = [];
+    if (flow.latest) chips.push({ text: flow.latest.text, title: "The latest cycle", tone: flow.latest.produced ? "ok" : null });
+    if (meta?.verify) chips.push({ text: meta.verify.text, tone: meta.verify.sev === "ok" ? "ok" : "bad" });
+    hdr.update({ copy, chips, status: flow.since + (st.range ? ` Showing ${st.rangeText ?? "the range"}. Esc clears the range.` : "") });
+  }
+
+  function renderEmpty() {
+    body.hidden = true;
+    const rd = meta?.reading;
+    hdr.update({ copy, chips: [], status: "" });
+    clear(empty);
+    if (rd?.state === "failed") {
+      empty.hidden = false;
+      empty.append(h("div", { class: "empty-failed", data: { st: "failed" } }, h("b", {}, rd.why),
+        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, "Try again")));
+    } else if (rd?.state === "unavailable") {
+      empty.hidden = false;
+      empty.append(h("div", { class: "empty-absent", data: { st: "unavailable" } }, h("b", {}, rd.why), h("span", {}, "Install i-dream, then reopen this window")));
+    } else {
+      // Nothing for the first second of waiting (the read takes about 0.15 s), counted
+      // from when the wait began, so a re-render does not restart it.
+      waitSince ??= performance.now();
+      const skeleton = () => {
+        empty.hidden = false;
+        empty.replaceChildren(h("div", { class: "skeleton", data: { st: "loading" } },
+          h("div", { class: "sk sk-hero" }), h("div", { class: "sk-row" }, h("div", { class: "sk sk-card" }), h("div", { class: "sk sk-card" })),
+          h("div", { class: "busy" }, h("i", { class: "busy-dot" }), "Reading status")));
+      };
+      const left = 1000 - (performance.now() - waitSince);
+      if (left <= 0) skeleton(); else { empty.hidden = true; emptyTimer = setTimeout(skeleton, left); }
+    }
+  }
+
+  async function setRange(from, to) {
+    st.range = { from, to };
+    const r = await bridge.post("setFlowRange", { from, to });
+    if (r && r.stages) { st.stages = r.stages; st.rangeText = r.rangeText; }
+    render();
+    api.changed();
+    return r;
+  }
+
+  function clearAll() {
+    st.range = null; st.rangeText = null; st.stages = null; st.picked = null; st.cursor = -1;
+    render();
+    api.changed();
+  }
+
+  function pick(id) {
+    st.picked = id;
+    st.cursor = flowIndex(flow, id);
+    render();
+    api.changed();
+  }
+
+  function move(d) {
+    const marks = flowMarks(flow);
+    if (!marks.length) return;
+    st.cursor = st.cursor < 0 ? (d > 0 ? 0 : marks.length - 1) : Math.max(0, Math.min(marks.length - 1, st.cursor + d));
+    st.picked = marks[st.cursor].id;
+    render();
+    api.changed();
+  }
+
+  function enter() {
+    const c = flowMarks(flow)[st.cursor];
+    if (!c) return;
+    st.picked = c.id;
+    render();
+    api.changed();
+    if (c.dive) api.follow({ dive: c.dive });
+  }
+
+  const paneKeys = {
+    j: () => move(1),
+    k: () => move(-1),
+    Enter: () => enter(),
+    Escape: () => clearAll(),
+  };
+
+  return {
+    el,
+    setData(next) {
+      if ("flow" in next) {
+        flow = next.flow;
+        // A new record re-counts a picked range from Swift.
+        if (flow && st.range) bridge.post("setFlowRange", st.range).then((r) => { if (r?.stages) { st.stages = r.stages; st.rangeText = r.rangeText; render(); } });
+      }
+      if ("meta" in next) meta = next.meta;
+      if ("copy" in next) copy = next.copy;
+      render();
+    },
+    // Drawn again on show: geometry measured while hidden is zero.
+    show() { el.hidden = false; setShown("flow", true); keys.setPaneKeys(paneKeys); render(); },
+    hide() { el.hidden = true; setShown("flow", false); },
+    capture: () => ({ range: st.range, picked: st.picked, cursor: st.cursor, terms: hdr.isOpen() }),
+    restore(s) {
+      if (!s) return;
+      st.picked = s.picked ?? null;
+      st.cursor = s.cursor ?? -1;
+      if (s.terms) hdr.update({ open: true });
+      if (s.range) setRange(s.range.from, s.range.to); else { st.range = null; st.stages = null; render(); }
+    },
+    applyScope: () => "flow",
+    selected: () => st.picked,
+    api: {
+      setRange, clear: clearAll, pick, move, enter,
+      state: () => ({ ...st, headlines: buttons.map((b) => b.querySelector("[data-role=headline]")?.textContent ?? null) }),
+      focusStages: () => keys.rove(buttons, 0),
+      focusChain: () => ch.focusFirst(),
+      openTerms: (on) => hdr.update({ open: on }),
+    },
+    destroy() { unGroup(); clearTimeout(emptyTimer); parts.forEach((p) => p?.destroy?.()); el.remove(); },
+  };
+}

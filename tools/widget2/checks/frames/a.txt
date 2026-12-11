@@ -1,0 +1,22 @@
+# Slice (a), the Flow journey. One frame per line: name|hash state|WxH.
+# web-* frames are drawn by checks/web-frames.sh in headless Chrome from the
+# fixture; native-* frames come from the WebKit lane (--probe <out> --web).
+# Size follows the fixture (the owner's setting) unless a line names one.
+web-flow-dark|t=dark|1240x820
+web-flow-light|t=light|1240x820
+web-flow-range-dark|t=dark&range=@1|1240x820
+web-flow-range-empty-dark|t=dark&range=@2|1240x820
+web-flow-cycle-selected-dark|t=dark&sel=@ordinary|1240x820
+web-flow-reader-run-selected-dark|t=dark&sel=@reader|1240x820
+web-flow-column-hover-dark|t=dark&hover=filed|1240x820
+web-flow-chain-states-dark|t=dark&demo=chain&focus=chain|1240x1000
+web-flow-min-L-dark|t=dark&size=L|1000x600
+web-sidebar-dark|t=dark&size=S|1240x820
+web-sidebar-light|t=light&size=S|1240x820
+web-sidebar-scrolled-min-L-dark|t=dark&size=L&scroll=bottom|1000x600
+web-wait-loading-dark|t=dark&state=loading|1240x820
+web-wait-load-failed-dark|t=dark&state=failed|1240x820
+web-terms-flow-dark|t=dark&terms=1|1240x820
+web-terms-flow-light|t=light&terms=1|1240x820
+native-flow-dark|native|1240x820
+native-ledger-from-web-dark|native|1240x820

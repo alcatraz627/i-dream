@@ -1,0 +1,40 @@
+/* Night: the reading room after hours, lamps on walnut. */
+:root {
+  color-scheme: dark;
+  --bg: #15110d;
+  --lamp: rgba(222,168,86,.11);
+  --lamp-2: rgba(222,168,86,.05);
+  --surface: #1e1914;
+  --surface-2: #27211a;
+  --surface-hover: rgba(226,196,140,.06);
+  --hair: rgba(232,214,180,.10);
+  --hair-2: rgba(232,214,180,.18);
+  --rule: rgba(210,167,92,.10);
+  --margin: rgba(208,87,74,.28);
+  --text: #ece2cc;
+  --text-2: #b4a78f;
+  --text-3: #8a7f6e;
+  --accent: #d6ab60;
+  --accent-soft: rgba(214,171,96,.15);
+  --hit: #f0c060;
+  --thread: #d65a4b;
+  --thread-soft: rgba(214,90,75,.22);
+  --ok: #93b97c;
+  --warn: #e3a64c;
+  --err: #e0675a;
+  --side: #1a1611;
+  --side-2: #221c15;
+  --side-active: rgba(214,171,96,.15);
+  --card-ink: #ece2cc;
+  --stamp: #d65a4b;
+  --stamp-2: #d6ab60;
+  --c-approach: #a985d6;
+  --c-user-preference: #5fae8a;
+  --c-tool-use: #6d9be0;
+  --c-domain: #d0ab55;
+  --c-architecture: #7fb3b3;
+  --edge: rgba(236,220,190,.16);
+  --hull-a: .17;
+  --shadow: 0 10px 30px rgba(0,0,0,.45);
+  --daylight: radial-gradient(70% 50% at 55% 0%, rgba(222,168,86,.07), transparent 70%);
+}

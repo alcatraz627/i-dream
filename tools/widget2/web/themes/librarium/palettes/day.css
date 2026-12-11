@@ -1,0 +1,40 @@
+/* Day: the same room with the shutters open, paper and iron-gall ink. */
+:root {
+  color-scheme: light;
+  --bg: #f3ecdd;
+  --lamp: rgba(255,250,235,.85);
+  --lamp-2: rgba(255,250,235,0);
+  --surface: #fbf7ee;
+  --surface-2: #efe6d2;
+  --surface-hover: rgba(60,80,120,.06);
+  --hair: rgba(60,45,25,.12);
+  --hair-2: rgba(60,45,25,.22);
+  --rule: rgba(64,110,176,.14);
+  --margin: rgba(190,60,50,.35);
+  --text: #2a2219;
+  --text-2: #5d5142;
+  --text-3: #7d705c;
+  --accent: #2c5a8c;
+  --accent-soft: rgba(44,90,140,.11);
+  --hit: #f2d33a;
+  --thread: #b3352a;
+  --thread-soft: rgba(179,53,42,.16);
+  --ok: #3d7f45;
+  --warn: #a86a12;
+  --err: #b3352a;
+  --side: #ebe2cf;
+  --side-2: #e3d8c1;
+  --side-active: rgba(44,90,140,.12);
+  --card-ink: #2a2219;
+  --stamp: #b3352a;
+  --stamp-2: #2c5a8c;
+  --c-approach: #7550a6;
+  --c-user-preference: #2d7a58;
+  --c-tool-use: #2c64aa;
+  --c-domain: #95701c;
+  --c-architecture: #2f7a7c;
+  --edge: rgba(50,40,25,.16);
+  --hull-a: .15;
+  --shadow: 0 8px 22px rgba(80,60,30,.16);
+  --daylight: linear-gradient(115deg, rgba(255,251,240,.9) 0%, rgba(255,251,240,0) 38%);
+}
