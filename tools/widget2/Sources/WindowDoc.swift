@@ -80,7 +80,46 @@ final class WindowDoc {
         out["ledger"] = m.record.map { ledger($0) } ?? NSNull()
         out["reader"] = m.record.map { reader($0) } ?? NSNull()
         out["landing"] = m.record.map { landing($0) } ?? NSNull()
+        out["changes"] = m.record.map { changes($0, history: m.changeHistory) } ?? NSNull()
+        out["index.state"] = indexState(m)
         return out
+    }
+
+    // MARK: Changes and the index
+
+    /// Every change kept, newest first, each with where it happened. The words
+    /// are `ChangesPane`'s: unseen means the record still counts it.
+    static func changes(_ r: Record, history: [Change]) -> [String: Any] {
+        let unseen = Set(r.since.unseen.map(\.id))
+        let rows: [[String: Any]] = history.map { c in
+            let age = r.now.timeIntervalSince(c.seen)
+            return ["id": c.id, "kind": c.kind, "word": c.kindWord, "text": c.text, "cause": "because " + c.cause,
+                    "unseen": unseen.contains(c.id), "age": ageText(age), "ageTip": absoluteTime(age: age, now: r.now),
+                    "dive": diveDict(c.dive)]
+        }
+        return [
+            "line": "\(plural(unseen.count, "unseen change")) · \(plural(history.count, "change")) kept",
+            "rows": rows,
+            "empty": "nothing yet: changes are counted from your first look onwards",
+        ]
+    }
+
+    /// Whether the page can have the index: its content version, how many items
+    /// it holds, or why it could not be read. The bytes themselves are served at
+    /// `data/index.json?v=<version>`, only while the window keeps them.
+    static func indexState(_ m: AppModel) -> [String: Any] {
+        let state = m.indexBytes != nil ? "ready" : (m.index == nil && m.indexError != nil && !m.indexLoading) ? "failed" : "reading"
+        return [
+            "state": state,
+            "version": (m.indexBytes != nil ? m.indexVersion : nil) ?? NSNull(),
+            "error": m.indexError ?? NSNull(),
+            "items": m.index?.entries.count ?? NSNull(),
+            "itemsText": m.index.map { $0.entries.count.formatted() } ?? NSNull(),
+            "readAt": m.indexAt.map { absoluteTime($0) } ?? NSNull(),
+            // Every read is announced, so the page can see a re-read whose version did not move.
+            "readAtMs": m.indexAt.map { ms($0) } ?? NSNull(),
+            "loading": m.indexLoading,
+        ]
     }
 
     static func meta(_ m: AppModel) -> [String: Any] {

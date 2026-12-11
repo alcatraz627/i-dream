@@ -88,6 +88,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     private(set) var stopCalls = 0
     private(set) var skippedAfterStop = 0
     private(set) var diveReplies: [[String: Any]] = []
+    /// How many times the raw index went to the page.
+    private(set) var indexServed = 0
     private(set) var openMs: Int?
     private(set) var pageTimes: [String: Double] = [:]
     private var showAt: Date?
@@ -130,12 +132,15 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     }
 
     /// Opens the window on a pane the page draws, with the dive's scope applied.
-    func open(_ d: Dive) {
+    /// `viaBack` is a return through Back: the page's own Back stack is already right.
+    func open(_ d: Dive, viaBack: Bool = false) {
         routing = true
         model?.pane = d.pane
         routing = false
+        // Coming forward from a native pane: the page's Back must step out to it first.
+        let fromNative = showingNative && !viaBack
         showWebContent()
-        if web != nil, ready { send(d) } else { pending.append(d) }
+        if web != nil, ready { send(d, fromNative: fromNative) } else { pending.append(d) }
         show()
     }
 
@@ -208,6 +213,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         showingNative = false
         showAt = Date()
         if let model {
+            // The page searches the index's own bytes; they are kept only while it is open.
+            model.keepIndexBytes = true
             let d = WindowDoc(model: model)
             d.onChange = { [weak self] changed in self?.push(changed) }
             d.start()
@@ -216,7 +223,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
                 MainActor.assumeIsolated {
                     // A native sidebar click on a pane the page draws hands the window back to the page.
                     guard let self, !self.routing, self.showingNative, WebPanes.ported.contains(p) else { return }
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self.open(Dive(pane: p)) } }
+                    let viaBack = model.restoring
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self.open(Dive(pane: p), viaBack: viaBack) } }
                 }
             }
         }
@@ -322,6 +330,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         doc?.stop()
         doc = nil
         paneSub = nil
+        model?.keepIndexBytes = false
         web = nil
         container = nil
         webBox = nil
@@ -352,8 +361,10 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         web?.callAsyncJavaScript("app.command(n)", arguments: ["n": name], in: nil, in: .page) { _ in }
     }
 
-    private func send(_ d: Dive) {
-        web?.callAsyncJavaScript("return await app.dive(d)", arguments: ["d": WindowDoc.diveDict(d)], in: nil, in: .page) { [weak self] r in
+    private func send(_ d: Dive, fromNative: Bool = false) {
+        var dict = WindowDoc.diveDict(d)
+        if fromNative { dict["fromNative"] = true }
+        web?.callAsyncJavaScript("return await app.dive(d)", arguments: ["d": dict], in: nil, in: .page) { [weak self] r in
             if case .success(let v) = r, let o = v as? [String: Any] {
                 self?.diveReplies.append(o)
             } else {
@@ -437,13 +448,19 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             replyHandler(ok, nil)
             let queued = pending
             pending = []
-            queued.forEach(send)
+            queued.forEach { send($0) }
         case "loadFailed":
             showFailed("data \(a["status"] as? Int ?? 0)")
             replyHandler(ok, nil)
         case "nav.pane":
-            guard let p = a["pane"] as? String, Pane(rawValue: p) != nil else { return refuse("nav.pane \(a)", replyHandler) }
+            guard let p = a["pane"] as? String, let pane = Pane(rawValue: p) else { return refuse("nav.pane \(a)", replyHandler) }
             lastPane = p
+            // The model follows the page, so a step to a native pane records the right place for Back.
+            if WebPanes.ported.contains(pane), model?.pane != pane {
+                routing = true
+                model?.pane = pane
+                routing = false
+            }
             replyHandler(ok, nil)
         case "nav.state":
             guard let s = args, JSONSerialization.isValidJSONObject(s),
@@ -464,10 +481,11 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             model.goBack()
             if !WebPanes.ported.contains(model.pane) { showNativeContent() }
             replyHandler(ok, nil)
-        case "nav.search":
-            guard let model else { return refuse("nav.search", replyHandler) }
-            model.openSearch()
-            showNativeContent()
+        case "index.want":
+            // Search wants the index: read it if it is old or its bytes were let go at the last close.
+            guard let model else { return refuse("index.want", replyHandler) }
+            if !model.indexLoading { model.loadIndex(force: model.index != nil && model.indexBytes == nil) }
+            refreshDoc()
             replyHandler(ok, nil)
         case "openURL":
             guard let s = a["url"] as? String, let u = URL(string: s), ["http", "https"].contains(u.scheme ?? ""),
@@ -510,30 +528,42 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             replyHandler(ok, nil)
         case "openInClaude":
             // The kind and id must name an item the record holds; the command is built here, never on the page.
-            guard let id = a["id"] as? String, let r = model?.record else { return refuse("openInClaude \(a)", replyHandler) }
-            switch a["kind"] as? String {
-            case "pattern":
-                guard let p = r.patterns.first(where: { $0.id == id }) else { return refuse("openInClaude \(a)", replyHandler) }
-                replyHandler(["command": OpenInClaude.command(kind: "pattern", id: p.id, title: p.text)], nil)
-            case "source":
-                guard let s = (r.sources + r.retired).first(where: { $0.id == id }) else { return refuse("openInClaude \(a)", replyHandler) }
-                replyHandler(["command": OpenInClaude.command(kind: "source", id: s.id, title: s.reason)], nil)
-            case "finding":
-                guard let f = r.findings.first(where: { $0.cluster == id }) else { return refuse("openInClaude \(a)", replyHandler) }
-                replyHandler(["command": OpenInClaude.command(kind: "finding", id: f.cluster, title: f.title)], nil)
-            case "slug":
-                guard let e = r.effects.first(where: { $0.slug == id }) else { return refuse("openInClaude \(a)", replyHandler) }
-                replyHandler(["command": OpenInClaude.command(kind: "slug", id: e.slug, title: "\(e.total) atone events, \(e.last7) in the last 7 days")], nil)
-            default:
-                refuse("openInClaude \(a)", replyHandler)
+            guard let id = a["id"] as? String, let kind = a["kind"] as? String, let r = model?.record else { return refuse("openInClaude \(a)", replyHandler) }
+            var cmd: String?
+            switch kind {
+            case "pattern": cmd = r.patterns.first { $0.id == id }.map { OpenInClaude.command(kind: "pattern", id: $0.id, title: $0.text) }
+            case "source": cmd = (r.sources + r.retired).first { $0.id == id }.map { OpenInClaude.command(kind: "source", id: $0.id, title: $0.reason) }
+            case "finding": cmd = r.findings.first { $0.cluster == id }.map { OpenInClaude.command(kind: "finding", id: $0.cluster, title: $0.title) }
+            case "slug": cmd = r.effects.first { $0.slug == id }.map { OpenInClaude.command(kind: "slug", id: $0.slug, title: "\($0.total) atone events, \($0.last7) in the last 7 days") }
+            default: break
             }
+            // An item the record does not carry (the search's detail card) is named by its index entry, as `DetailCard` does.
+            if cmd == nil, let e = model?.index?.entries.first(where: { $0.kind == kind && $0.id == id }) {
+                cmd = OpenInClaude.command(kind: e.kind, id: e.id, title: e.title)
+            }
+            guard let cmd else { return refuse("openInClaude \(a)", replyHandler) }
+            replyHandler(["command": cmd], nil)
         case "openId":
-            // Swift resolves the id with its own index, in today's order, and routes the dive:
-            // a pane the page draws gets it back as a dive, any other opens natively.
+            // Swift resolves the id with its own index, in today's order (`AppModel.openId`), and routes
+            // it: a home the page draws gets a dive, a native home opens natively, a kind with no home
+            // comes back as a card for the page's search to show, and an unknown id as a search for it.
             guard let id = a["id"] as? String, !id.isEmpty, id.count <= 200, let model else { return refuse("openId \(a)", replyHandler) }
-            let found = model.openId(id)
-            if model.globalSearch.open { showNativeContent() }
-            replyHandler(["ok": true, "found": found], nil)
+            guard let doc = model.index, let e = AppModel.resolve(id, in: doc) else {
+                model.loadIndex()
+                return replyHandler(["ok": true, "found": false, "search": id], nil)
+            }
+            if let d = model.home(e) {
+                model.open(d)
+                replyHandler(["ok": true, "found": true], nil)
+            } else {
+                replyHandler(["ok": true, "found": true, "card": ["kind": e.kind, "id": e.id]], nil)
+            }
+        case "ui.set" where (a["key"] as? String) == AppModel.savedQueryKey:
+            // The last search is the one free-text setting: kept until cleared, at most 200 characters.
+            guard let model, let value = a["value"] as? String, value.count <= 200 else { return refuse("ui.set \(a)", replyHandler) }
+            model.setSearchQuery(value)
+            refreshDoc()
+            replyHandler(ok, nil)
         case "ui.set":
             guard let model, let key = a["key"] as? String, let value = a["value"] as? String,
                   let allowed = Self.uiValues[key], allowed.contains(value) else { return refuse("ui.set \(a)", replyHandler) }
@@ -630,8 +660,16 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             note("layout served \(name)")
             return respond(task, 200, "application/json", bytes)
         }
-        let seq = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first { $0.name == "seq" }?.value.flatMap(Int.init)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if name == "index" {
+            // The raw index, only at the version the page was told; any other is gone.
+            guard let v = query.first(where: { $0.name == "v" })?.value, v == model?.indexVersion,
+                  let bytes = model?.indexBytes else { return respond(task, 404, "text/plain", Data("stale or no index".utf8)) }
+            indexServed += 1
+            note("index served \(v) \(bytes.count) bytes")
+            return respond(task, 200, "application/json", bytes)
+        }
+        let seq = query.first { $0.name == "seq" }?.value.flatMap(Int.init)
         if failNextData {
             failNextData = false
             return respond(task, 500, "text/plain", Data("forced failure".utf8))

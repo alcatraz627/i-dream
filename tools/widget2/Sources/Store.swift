@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 
 /// How fresh the whole record is. Absent is not failed: `unavailable` means
@@ -74,7 +75,15 @@ final class AppModel: ObservableObject {
     @Published var globalSearch = GlobalSearch()
     @Published var index: IndexDoc?
     @Published var indexError: String?
-    private var indexAt: Date?
+    private(set) var indexAt: Date?
+    /// True from the moment a read of the index starts until it lands.
+    @Published private(set) var indexLoading = false
+    /// The index's content, unchanged by when it was generated: two reads of the same entries share it.
+    @Published private(set) var indexVersion: String?
+    /// The raw `index --json` bytes, kept only while the HTML dashboard is open,
+    /// which serves them to the page for search. Dropped when it closes.
+    private(set) var indexBytes: Data?
+    var keepIndexBytes = false { didSet { if !keepIndexBytes { indexBytes = nil } } }
     /// The probe hands in a saved `index --json` instead of running the binary.
     var indexFixture: URL?
     /// What the last promote or demote said, for the row it was on.
@@ -92,28 +101,48 @@ final class AppModel: ObservableObject {
     func loadIndex(sync: Bool = false, force: Bool = false) {
         if !force, let at = indexAt, Date().timeIntervalSince(at) < 60, index != nil { return }
         let fixture = indexFixture
-        let work = { () -> (doc: IndexDoc?, error: String?) in
+        let work = { () -> (doc: IndexDoc?, error: String?, bytes: Data?, version: String?) in
             let data: Data
             if let fixture {
-                guard let d = try? Data(contentsOf: fixture) else { return (nil, "index fixture could not be read") }
+                guard let d = try? Data(contentsOf: fixture) else { return (nil, "index fixture could not be read", nil, nil) }
                 data = d
             } else {
-                guard let bin = Runner.idreamBinary() else { return (nil, "i-dream binary not found") }
+                guard let bin = Runner.idreamBinary() else { return (nil, "i-dream binary not found", nil, nil) }
                 let r = Runner.run(bin, ["index", "--json"], timeout: 30)
-                guard r.launched, !r.timedOut else { return (nil, "index --json did not finish") }
+                guard r.launched, !r.timedOut else { return (nil, "index --json did not finish", nil, nil) }
                 data = r.out
             }
-            do { return (try JSONDecoder().decode(IndexDoc.self, from: data), nil) }
-            catch { return (nil, "index --json could not be read: \(error)") }
+            do { return (try JSONDecoder().decode(IndexDoc.self, from: data), nil, data, Self.indexVersion(data)) }
+            catch { return (nil, "index --json could not be read: \(error)", nil, nil) }
         }
-        let apply = { (res: (doc: IndexDoc?, error: String?)) in
-            if let d = res.doc { self.index = d; self.indexError = nil; self.indexAt = Date() } else { self.indexError = res.error }
+        let apply = { (res: (doc: IndexDoc?, error: String?, bytes: Data?, version: String?)) in
+            self.indexLoading = false
+            if let d = res.doc {
+                self.index = d; self.indexError = nil; self.indexAt = Date()
+                self.indexVersion = res.version
+                self.indexBytes = self.keepIndexBytes ? res.bytes : nil
+            } else { self.indexError = res.error }
         }
+        indexLoading = true
         if sync { apply(work()); return }
         DispatchQueue.global(qos: .userInitiated).async {
             let res = work()
             DispatchQueue.main.async { apply(res) }
         }
+    }
+
+    /// A content hash of `index --json`: the first 12 hex of SHA-256 over the
+    /// bytes with the top-level `generated` stamp blanked. The CLI writes that
+    /// stamp first and sets it to the time of every run (`src/index.rs`), so
+    /// without blanking it identical entries would read as new.
+    static func indexVersion(_ data: Data) -> String {
+        var d = data
+        let key = Data("\"generated\":\"".utf8)
+        if let r = d.prefix(256).range(of: key),
+           let end = d[r.upperBound...].firstIndex(of: UInt8(ascii: "\"")) {
+            d.removeSubrange(r.upperBound..<end)
+        }
+        return SHA256.hash(data: d).prefix(6).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: last look
@@ -368,7 +397,10 @@ final class AppModel: ObservableObject {
     var webOpen: ((Dive) -> Void)?
 
     func open(_ d: Dive) {
-        if !restoring, pane != d.pane || d.scope != .none {
+        // Between two panes the page draws, the page keeps the Back stack; Swift's
+        // history holds only the steps that leave or enter a native pane.
+        let pageOwnsBack = webOpen != nil && WebPanes.ported.contains(pane) && WebPanes.ported.contains(d.pane)
+        if !restoring, !pageOwnsBack, pane != d.pane || d.scope != .none {
             history.append((pane, ListSpec.of(pane) != nil ? (lists[pane] ?? ListState()) : nil))
             if history.count > 50 { history.removeFirst() }
         }
