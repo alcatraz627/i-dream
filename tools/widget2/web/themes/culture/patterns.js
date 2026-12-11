@@ -1,4 +1,4 @@
-import { clampLabel, shortText } from "../../engine/graph/labels.js";
+import { clampLabel, shortText, NAME_SPOTS, nameOrder } from "../../engine/graph/labels.js";
 import { controls, pulseFor } from "./flair.js";
 
 const TAU = Math.PI * 2;
@@ -189,16 +189,21 @@ function names(ctx, v) {
   ctx.fillStyle = v.c.text;
   ctx.strokeStyle = v.c.lamp;
   ctx.lineWidth = 4;
-  for (const n of v.g.nodes) {
-    if (v.sel >= 0 ? !v.lit.has(n.i) : !v.shown(n.i)) continue;
+  // The selected cell first, then its most associated neighbours; the rest are on the card.
+  const order = v.sel >= 0 ? [v.sel, ...nameOrder(v)] : v.g.nodes.filter((n) => v.shown(n.i)).map((n) => n.i);
+  for (const i of order) {
+    const n = v.g.nodes[i];
     const [x, y] = v.toS(n.x, n.y);
-    const text = shortText(n.text, n.i === v.sel ? 34 : 21);
+    const text = shortText(n.text, i === v.sel ? 34 : 21);
     const w = ctx.measureText(text).width + 6;
-    const p = clampLabel(x + w / 2 + radius(n, v.k) + 7, y, w, v.W, v.H - 40);
-    if (n.i !== v.sel && p.edge) continue;
-    if (!v.placer.take([p.x - w / 2, p.y - 7, w, 14], n.i === v.sel)) continue;
-    ctx.strokeText(text, p.x - w / 2 + 3, p.y);
-    ctx.fillText(text, p.x - w / 2 + 3, p.y);
+    for (const [sx, sy] of NAME_SPOTS) {
+      const p = clampLabel(x + sx * (w / 2 + radius(n, v.k) + 7), y + sy * 10, w, v.W, v.H - 40);
+      if (i !== v.sel && p.edge) continue;
+      if (!v.placer.take([p.x - w / 2, p.y - 9, w, 18], i === v.sel && sx === 1 && sy === -1)) continue;
+      ctx.strokeText(text, p.x - w / 2 + 3, p.y);
+      ctx.fillText(text, p.x - w / 2 + 3, p.y);
+      break;
+    }
   }
 }
 

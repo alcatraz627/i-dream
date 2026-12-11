@@ -38,3 +38,14 @@ export function shortText(t, n) {
   }
   return s;
 }
+
+/** Where a name may go beside its node, in the order tried: right above, right below, then the left. */
+export const NAME_SPOTS = [[1, -1], [1, 1], [-1, -1], [-1, 1]];
+
+/** The neighbours of the selected node that get a name: the most associated first (then the strongest), at most `limit`; the rest are on its card. */
+export function nameOrder(v, limit = 8) {
+  const edges = v.g.nbr[v.sel];
+  return [...v.lit].filter((i) => i !== v.sel)
+    .sort((a, b) => edges.get(b).assoc.size - edges.get(a).assoc.size || v.g.nodes[b].strength - v.g.nodes[a].strength)
+    .slice(0, limit);
+}

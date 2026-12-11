@@ -1,5 +1,5 @@
-import { clampLabel, shortText } from "../../engine/graph/labels.js";
-import { controls, SUMMIT } from "./flair.js";
+import { clampLabel, shortText, NAME_SPOTS, nameOrder } from "../../engine/graph/labels.js";
+import { controls, SUMMIT, COMPACT } from "./flair.js";
 import { terrainFor, terrainImage } from "./terrain.js";
 
 const NAMES = { "user-preference": "Preference", approach: "Approach", "tool-use": "Tool use", domain: "Domain", architecture: "Architecture" };
@@ -67,7 +67,7 @@ function regionLabels(ctx, v, terrain) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   // Reserve the two map control areas so a clamped label stays legible.
-  v.placer.take([7, H - 80, 86, 73], true);
+  v.placer.take(H < COMPACT ? [7, H - 50, 44, 43] : [7, H - 80, 86, 73], true);
   v.placer.take([W - 112, H - 47, 105, 40], true);
   for (const anchor of terrain.labels) {
     const [x, y] = v.toS(anchor.x, anchor.y);
@@ -173,22 +173,26 @@ function ring(ctx, v, i, color, dash = []) {
   ctx.setLineDash([]);
 }
 
-function nameNode(ctx, v, i, force) {
+function nameNode(ctx, v, i, selected) {
   const n = v.g.nodes[i];
   const [x, y] = v.toS(n.x, n.y);
-  const label = shortText(n.text, force ? 36 : 22);
-  ctx.font = `${force ? 650 : 500} 11px ${FONT}`;
+  const label = shortText(n.text, selected ? 36 : 22);
+  ctx.font = `${selected ? 650 : 500} 11px ${FONT}`;
   const width = ctx.measureText(label).width + 8;
-  const p = clampLabel(x + width / 2 + 9, y - 2, width, v.W, v.H - 43);
-  if (!force && p.edge) return;
-  if (!v.placer.take([p.x - width / 2, p.y - 6, width, 15], force)) return;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.strokeStyle = v.c.lamp;
-  ctx.lineWidth = 3.5;
-  ctx.strokeText(label, p.x, p.y);
-  ctx.fillStyle = v.c.text;
-  ctx.fillText(label, p.x, p.y);
+  for (const [sx, sy] of NAME_SPOTS) {
+    const p = clampLabel(x + sx * (width / 2 + 9), y + sy * 11, width, v.W, v.H - 43);
+    if (!selected && p.edge) continue;
+    // The selected name is always drawn, at the first spot.
+    if (!v.placer.take([p.x - width / 2, p.y - 9, width, 18], selected && sx === 1 && sy === -1)) continue;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.strokeStyle = v.c.lamp;
+    ctx.lineWidth = 3.5;
+    ctx.strokeText(label, p.x, p.y);
+    ctx.fillStyle = v.c.text;
+    ctx.fillText(label, p.x, p.y);
+    return;
+  }
 }
 
 export const patterns = {
@@ -245,7 +249,7 @@ export const patterns = {
     if (v.sel >= 0) {
       ring(ctx, v, v.sel, v.c.accent, [3, 2]);
       nameNode(ctx, v, v.sel, true);
-      for (const i of v.lit) if (i !== v.sel && v.shown(i)) nameNode(ctx, v, i, false);
+      for (const i of nameOrder(v)) if (v.shown(i)) nameNode(ctx, v, i, false);
     }
     if (v.group) {
       ctx.beginPath();

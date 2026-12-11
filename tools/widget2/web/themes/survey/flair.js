@@ -1,6 +1,8 @@
 import { h, s } from "../../engine/dom.js";
 
 export const SUMMIT = .7;
+/** A map stage shorter than this (the minimum window) gets a small compass with no caption. */
+export const COMPACT = 330;
 
 export function controls(stage, api) {
   let target = null;
