@@ -5,15 +5,16 @@
 // it. The card's links follow on through the index, and esc steps back along
 // them. Swift's `SearchPanel`, `GlobalSearch` and `stepResult`, on the page.
 //
-// The index is about 6 MB, so it is fetched only while search needs it, and
-// once per content version: a new read of the same entries fetches nothing.
+// The index is about 6 MB, held once for search and the lists (index-store.js),
+// fetched only while one of them needs it and once per content version.
 
 import { h, fill, clear, icon } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as store from "./store.js";
 import * as keys from "./keys.js";
 import { stats } from "./scheduler.js";
-import { prepareIndex, searchResults, searchFlat, homeOf, resolveId, firstWithId } from "./select.js";
+import * as index from "./index-store.js";
+import { searchResults, searchFlat, homeOf, resolveId, firstWithId } from "./select.js";
 import { detailCard } from "./detail-card.js";
 
 const clamp = (v, n) => Math.max(0, Math.min(v, Math.max(0, n - 1)));
@@ -22,7 +23,6 @@ const HELP = "Type any part of anything. ↑ ↓ move, return opens, esc closes,
 
 export function create(root, api) {
   const st = { open: false, query: "", selected: 0, detail: null, trail: [] };
-  let idx = null, idxVersion = null, loading = null, failed = null, stale = false;
   let groups = [], flat = [], computedFor = null;
   let waitSince = null, waitTimer = 0, saveTimer = 0, openedAt = 0, pendingCard = null;
 
@@ -42,6 +42,7 @@ export function create(root, api) {
 
   const sections = () => ({ patterns: store.get("patterns"), reader: store.get("reader"), landing: store.get("landing"), ledger: store.get("ledger") });
   const indexState = () => store.get("index.state");
+  const idx0 = () => index.get();
 
   /** Typing starts a fresh search: the selection goes to the top and an open card closes. The query is kept until cleared. */
   function setQuery(q, save) {
@@ -56,8 +57,9 @@ export function create(root, api) {
   }
 
   function compute() {
+    const idx = idx0();
     if (!idx) { groups = []; flat = []; computedFor = null; return; }
-    const key = `${idxVersion}\u0000${st.query}`;
+    const key = `${index.versionHeld()}\u0000${st.query}`;
     if (key === computedFor) return;
     const t0 = performance.now();
     groups = searchResults(idx, st.query);
@@ -71,51 +73,11 @@ export function create(root, api) {
 
   // ---- the index ----
 
-  /** Asks Swift for the index and fetches the version it names, unless this page already holds it. */
-  function want() {
-    bridge.post("index.want");
-    return fetchCurrent();
-  }
+  /** Asks for the index while search is open. */
+  const want = () => index.want("search");
 
-  function fetchCurrent() {
-    const s = indexState();
-    if (idx && s?.version === idxVersion) return Promise.resolve(idx);
-    if (s?.state === "ready" && s.version) return load(s.version);
-    return loading?.p ?? Promise.resolve(idx);
-  }
-
-  function load(version) {
-    if (loading?.version === version) return loading.p;
-    const p = (async () => {
-      try {
-        const doc = await bridge.loadIndex(version);
-        const t = performance.now();
-        idx = prepareIndex(doc);
-        stats.index.prepMs = Math.round(performance.now() - t);
-        stats.index.entries = idx.entries.length;
-        idxVersion = version;
-        failed = null; stale = false; computedFor = null;
-        if (pendingCard) { const c = pendingCard; pendingCard = null; showCard(c.kind, c.id); }
-      } catch (e) {
-        failed = e;
-        // The version moved on while this one was asked for: ask again.
-        if (e.status === 404) bridge.post("index.want");
-      } finally {
-        if (loading?.p === p) loading = null;
-        render();
-      }
-      return idx;
-    })();
-    loading = { version, p };
-    render();
-    return p;
-  }
-
-  store.on("index.state", (s) => {
-    if (s?.state === "ready" && s.version && s.version !== idxVersion) {
-      // A new version waits until search is open again; one already open fetches it now.
-      if (st.open) load(s.version); else stale = true;
-    }
+  index.on(() => {
+    if (pendingCard && idx0()) { const c = pendingCard; pendingCard = null; showCard(c.kind, c.id); return; }
     if (st.open) render();
   });
 
@@ -132,7 +94,7 @@ export function create(root, api) {
 
   /** A link in the card: the item it names, in any kind; an id the index does not know becomes a search for it. */
   function followId(id) {
-    const e = resolveId(idx, id);
+    const e = resolveId(idx0(), id);
     if (!e) { st.query = id; input.value = id; st.detail = null; st.selected = 0; render(); return; }
     openResult(e);
   }
@@ -141,7 +103,7 @@ export function create(root, api) {
   function showCard(kind, id) {
     open({ keepQuery: false });
     st.query = ""; input.value = ""; st.trail = []; st.selected = 0;
-    const e = idx?.entries.find((x) => x.kind === kind && x.id === id) ?? null;
+    const e = idx0()?.entries.find((x) => x.kind === kind && x.id === id) ?? null;
     if (!e) { pendingCard = { kind, id }; st.detail = null; } else st.detail = e;
     render();
   }
@@ -163,6 +125,7 @@ export function create(root, api) {
     if (!st.open) return;
     st.open = false;
     el.hidden = true;
+    index.want("search", false);
     keys.setOverlay(null);
     clearTimeout(waitTimer);
     waitSince = null;
@@ -220,8 +183,8 @@ export function create(root, api) {
     compute();
     clearBtn.hidden = !st.query;
     renderNote();
-    if (st.detail) { fill(body, detailCard(st.detail, idx, followId)); return; }
-    if (!idx) { fill(body, waitLine()); return; }
+    if (st.detail) { fill(body, detailCard(st.detail, idx0(), followId)); return; }
+    if (!idx0()) { fill(body, waitLine()); return; }
     fill(body,
       groups.map((g) => h("section", { class: "so-group", data: { kind: g.kind, total: String(g.total) } },
         h("h3", { class: "so-glabel" }, `${g.kind}s · ${g.total}${g.total > g.shown.length ? `, first ${g.shown.length} shown` : ""}`),
@@ -241,7 +204,8 @@ export function create(root, api) {
     const items = s?.itemsText ?? "";
     clear(note);
     note.className = "so-note";
-    if (idx) {
+    const failed = index.failure();
+    if (idx0()) {
       const n = flat.length, at = Math.min(st.selected, n - 1) + 1;
       note.textContent = n > 0 ? `${at} of ${n} · ${items} items` : `${items} items`;
       note.title = n > 0 ? `Result ${at} of ${n}, ${items} items indexed` : `${items} items indexed`;
@@ -249,7 +213,7 @@ export function create(root, api) {
       note.classList.add("warn");
       note.title = s?.error ?? String(failed?.message ?? "");
       note.append(h("span", {}, "index unavailable ·"),
-        h("button", { class: "linkish", data: { act: "index-retry" }, on: { click: () => { failed = null; bridge.post("indexReload"); render(); } } }, "Try again"));
+        h("button", { class: "linkish", data: { act: "index-retry" }, on: { click: () => index.retry() } }, "Try again"));
     } else {
       note.title = "";
     }
@@ -258,6 +222,7 @@ export function create(root, api) {
   /** Before the index is here: nothing for a second, then a line that says so; a failed read says why, with Try again. */
   function waitLine() {
     const s = indexState();
+    const failed = index.failure();
     if (failed || s?.state === "failed") {
       return h("p", { class: "so-empty warn", data: { st: "index-failed" } },
         `The index could not be read, so there is nothing to search: ${String(s?.error ?? failed?.message ?? "").slice(0, 200)}`);
@@ -280,22 +245,17 @@ export function create(root, api) {
     },
     api: {
       state: () => ({ open: st.open, query: st.query, selected: st.selected, detail: st.detail?.uid ?? null, trail: st.trail.map((e) => e.uid),
-        loaded: !!idx, version: idxVersion, stale, groups: groups.map((g) => ({ kind: g.kind, total: g.total, uids: g.shown.map((e) => e.uid) })) }),
+        loaded: !!idx0(), version: index.versionHeld(), stale: index.isStale(), groups: groups.map((g) => ({ kind: g.kind, total: g.total, uids: g.shown.map((e) => e.uid) })) }),
       setQuery: (q) => setQuery(q, false),
       /** Resolves once the index this page wants is here, or it failed, or `ms` passed. */
-      async ready(ms = 15000) {
-        await want();
-        const end = performance.now() + ms;
-        while (!idx && !failed && performance.now() < end) { await new Promise((r) => setTimeout(r, 50)); await fetchCurrent(); }
-        return idx;
-      },
-      index: () => idx,
-      home: (uid) => { const e = idx?.entries.find((x) => x.uid === uid); return e ? homeOf(e, sections()) : null; },
+      ready: (ms = 15000) => index.ready("search", ms),
+      index: () => idx0(),
+      home: (uid) => { const e = idx0()?.entries.find((x) => x.uid === uid); return e ? homeOf(e, sections()) : null; },
       homeOf: (e) => homeOf(e, sections()),
       select: (i) => { st.selected = clamp(i, flat.length); render(); },
       followId,
-      resolve: (id) => resolveId(idx, id)?.uid ?? null,
-      first: (id) => firstWithId(idx, id)?.uid ?? null,
+      resolve: (id) => resolveId(idx0(), id)?.uid ?? null,
+      first: (id) => firstWithId(idx0(), id)?.uid ?? null,
     },
   };
 }
