@@ -558,6 +558,17 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             } else {
                 replyHandler(["ok": true, "found": true, "card": ["kind": e.kind, "id": e.id]], nil)
             }
+        case "flip":
+            // Promote or demote a hint or nudge Swift's index knows, through `i-dream promotions`
+            // (argv, never a shell). A click while one is running for that id starts nothing.
+            guard let model, let id = a["id"] as? String, let promote = a["promote"] as? Bool, let doc = model.index,
+                  doc.entries.contains(where: { ($0.kind == "hint" || $0.kind == "nudge") && $0.id == id }) else {
+                return refuse("flip \(a)", replyHandler)
+            }
+            let started = !model.flipBusy.contains(id)
+            model.flipIntervention(id, promote: promote)
+            note("flip \(promote ? "promote" : "demote") \(id)\(started ? "" : " (already running)")")
+            replyHandler(["ok": true, "started": started], nil)
         case "ui.set" where (a["key"] as? String) == AppModel.savedQueryKey:
             // The last search is the one free-text setting: kept until cleared, at most 200 characters.
             guard let model, let value = a["value"] as? String, value.count <= 200 else { return refuse("ui.set \(a)", replyHandler) }

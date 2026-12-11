@@ -82,7 +82,32 @@ final class WindowDoc {
         out["landing"] = m.record.map { landing($0) } ?? NSNull()
         out["changes"] = m.record.map { changes($0, history: m.changeHistory) } ?? NSNull()
         out["index.state"] = indexState(m)
+        out["lists"] = lists()
+        out["index.flip"] = flip(m)
         return out
+    }
+
+    // MARK: the lists
+
+    /// What each list home shows: its kinds, its columns with the tooltip each
+    /// header carries, and the column its chips are made from (`ListSpec`). The
+    /// rows themselves come from the index, which the page fetches once.
+    static func lists() -> [String: Any] {
+        var specs: [String: Any] = [:]
+        for p in Pane.lists {
+            guard let s = ListSpec.of(p) else { continue }
+            specs[p.rawValue] = [
+                "title": p.title, "kinds": s.kinds, "chipColumn": s.chipColumn.map { $0 as Any } ?? NSNull(),
+                "columns": s.columns.map { ["key": $0, "title": ListPane.columnHelp($0)] },
+            ]
+        }
+        return ["cap": ListPane.cap, "specs": specs, "chipsShown": 10, "logShown": LogBlock.shown, "linksShown": 40]
+    }
+
+    /// A promotion or demotion in flight, and the last one's answer (`flipIntervention`).
+    static func flip(_ m: AppModel) -> [String: Any] {
+        ["busy": m.flipBusy.sorted(),
+         "note": m.flipNote.map { ["id": $0.id, "text": $0.text, "failed": $0.failed] as [String: Any] } ?? NSNull()]
     }
 
     // MARK: Changes and the index
