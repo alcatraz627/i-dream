@@ -1319,6 +1319,8 @@ window.__drive = async function (name, expected, opts = {}) {
       for (const id of [to, start]) {
         const kept = await place(shown);
         const before = errors.length;
+        // The map's canvases as they stand now: the look change must give their pixels back, not leave them to the garbage collector.
+        const oldCanvases = shown === "patterns" ? [...document.querySelectorAll(".pane-patterns canvas")] : [];
         // A Flow section that lands as soon as the new Flow pane stands: the store's answer to a fetch that finished mid-change.
         let sent = 0;
         const watch = new MutationObserver((list) => {
@@ -1343,6 +1345,7 @@ window.__drive = async function (name, expected, opts = {}) {
         const label = `${shown} in view, look changed to ${id}`;
         ok(A.looks.theme() === id && document.documentElement.dataset.theme === id, `${label}: the page wears the new look`, `${A.looks.theme()} ${document.documentElement.dataset.theme}`);
         ok(errors.length === before, `${label}: no error is thrown or logged`, errors.slice(before, before + 2).join(" | "));
+        if (shown === "patterns") ok(oldCanvases.length === 2 && oldCanvases.every((c) => !c.isConnected && c.width === 0 && c.height === 0), `${label}: the old map's canvases are gone and hold no pixels`, oldCanvases.map((c) => `${c.width}x${c.height}${c.isConnected ? " attached" : ""}`).join(" "));
         const view = document.querySelector(`.pane-${shown}`);
         ok(A.pane() === shown && !!view && !view.hidden, `${label}: ${shown} is still the pane in view`, `${A.pane()} hidden ${view?.hidden}`);
         ok(same(kinds(), [1, 1, 1]), `${label}: one Flow, one Patterns and one Landing pane stand`, JSON.stringify(kinds()));

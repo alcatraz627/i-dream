@@ -551,6 +551,11 @@ export function create(root, theme, api) {
       openTerms: (on) => hdr.update({ open: on }),
       hoverAt: (cx, cy) => over.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: cx, clientY: cy, buttons: 0, pointerId: 1 })),
     },
-    destroy() { ctl?.destroy?.(); unResize(); ptr.destroy(); palette?.removeEventListener("load", repaint); el.remove(); },
+    destroy() {
+      ctl?.destroy?.(); unResize(); ptr.destroy(); palette?.removeEventListener("load", repaint); el.remove();
+      // A canvas keeps its pixels until the garbage collector reaches it, and a look change
+      // makes a new set each time: giving the backing stores up at once keeps that flat.
+      for (const c of [main, over, scratch]) { c.width = 0; c.height = 0; }
+    },
   };
 }
