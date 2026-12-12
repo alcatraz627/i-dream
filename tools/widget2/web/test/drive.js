@@ -250,6 +250,32 @@ window.__drive = async function (name, expected, opts = {}) {
     A.command("back"); const p1 = A.pane();
     A.command("back"); const p2 = A.pane();
     ok(p1 === "ledger" && p2 === "flow", "⌘[ steps back across the page's panes: Reader, Ledger, Flow", `${p1}, ${p2}`);
+
+    // A slow answer for an older version never replaces a newer one that landed first (browser lane: the fixture bridge holds each answer).
+    if (window.webkit?.messageHandlers?.idream) out.push("NOTE late index answers are driven in the browser lane only (the app's scheme handler answers at once)");
+    else {
+      const IS = await import("../engine/index-store.js");
+      const first = A.store.get("index.state");
+      const gates = {};
+      window.__indexGate = (v) => (v.startsWith("late-") ? new Promise((res) => { gates[v] = res; }) : null);
+      const answer = (title) => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify({ generated: "g", entries: [{ kind: "hint", id: "late-probe", title, detail: "" }] })).buffer });
+      IS.want("late-probe");
+      let seq = A.store.seqOf("index.state");
+      A.store.apply("index.state", ++seq, { ...first, state: "ready", version: "late-old" });
+      A.store.apply("index.state", ++seq, { ...first, state: "ready", version: "late-new" });
+      await wait(20);
+      gates["late-new"]?.(answer("new"));
+      await wait(60);
+      const afterNew = IS.get()?.entries?.[0]?.title;
+      gates["late-old"]?.(answer("old"));
+      await wait(60);
+      ok(afterNew === "new" && IS.get()?.entries?.[0]?.title === "new" && IS.versionHeld() === "late-new", "an older index answer that arrives after a newer one is dropped",
+        `after the newer ${afterNew}, after the older ${IS.get()?.entries?.[0]?.title} (version ${IS.versionHeld()})`);
+      delete window.__indexGate;
+      A.store.apply("index.state", ++seq, first);
+      IS.want("late-probe", false);
+      await IS.fetchCurrent();
+    }
   }
 
   /**

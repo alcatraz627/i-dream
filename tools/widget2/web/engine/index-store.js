@@ -40,11 +40,16 @@ export function fetchCurrent() {
   return loading?.p ?? Promise.resolve(idx);
 }
 
+// Each request takes a number; an answer is used only while its number is the newest, so a slow older read never replaces a newer one.
+let latest = 0;
+
 function load(v) {
   if (loading?.version === v) return loading.p;
+  const mine = ++latest;
   const p = (async () => {
     try {
       const doc = await bridge.loadIndex(v);
+      if (mine !== latest) return idx;
       const t = performance.now();
       idx = prepareIndex(doc);
       stats.index.prepMs = Math.round(performance.now() - t);
@@ -52,6 +57,7 @@ function load(v) {
       version = v;
       failed = null; stale = false;
     } catch (e) {
+      if (mine !== latest) return idx;
       failed = e;
       // The version moved on while this one was asked for: ask again.
       if (e.status === 404) bridge.post("index.want");

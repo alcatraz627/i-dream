@@ -145,6 +145,9 @@ export async function create(H) {
       return { ok: has, status: has ? 200 : 404, json: async () => sec[name] };
     },
     async index(version) {
+      // A drive may hold or replace an answer: window.__indexGate(version) resolves to a response, or to nothing for the fixture's own.
+      const gated = window.__indexGate ? await window.__indexGate(version) : null;
+      if (gated) return gated;
       const ok = !!indexBytes && version === sec["index.state"]?.version;
       return { ok, status: ok ? 200 : 404, arrayBuffer: async () => indexBytes.buffer };
     },
