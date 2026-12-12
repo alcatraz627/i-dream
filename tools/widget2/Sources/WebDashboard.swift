@@ -38,6 +38,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     /// The owner's place on the page, as the page last posted it. In memory only.
     private(set) var snapshot: Any?
     private var pending: [Dive] = []
+    /// How many of `pending` the page has been handed with its manifest (0 or 1). It stays queued until the page says `ready`, so a Retry or a second manifest hands it again.
+    private var handedDives = 0
     /// This opening got as far as showing the record: only then does closing count as having looked.
     private var displayed = false
     /// How long the page may take to say `ready` before the cover offers Retry. Covers a page whose
@@ -67,8 +69,10 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     private var appearanceWatch: NSKeyValueObservation?
 
     // Probe hooks. Each is off by default and changes nothing in a normal run.
-    /// Answer the next data request with a 500.
+    /// Answer the next data request, other than `prefs`, with a 500.
     var failNextData = false
+    /// Answer the next data request, other than `prefs`, as a section that has moved on does (404).
+    var staleNextData = false
     /// Hold a data section's answer back this many seconds.
     var slowData: [String: TimeInterval] = [:]
     /// A different CSP for one route (the frame-host fixture).
@@ -334,6 +338,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         ready = false
         manifestSent = false
         pending = []
+        handedDives = 0
         displayed = false
         readyWatch?.cancel()
         readyWatch = nil
@@ -429,7 +434,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         switch action {
         case "manifest":
             manifestSent = true
-            let dive: Any = pending.isEmpty ? NSNull() : WindowDoc.diveDict(pending.removeFirst())
+            let dive: Any = pending.first.map { WindowDoc.diveDict($0) } ?? NSNull()
+            handedDives = pending.isEmpty ? 0 : 1
             // Any later dive waits for the page to be ready, then goes in order.
             replyHandler(["versions": doc?.versions.merging(extraSections.mapValues(\.seq)) { x, _ in x } ?? extraSections.mapValues(\.seq),
                           "snapshot": snapshot ?? NSNull(), "dive": dive], nil)
@@ -444,8 +450,9 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             cover?.isHidden = true
             if let wv = web { window?.makeFirstResponder(wv) }
             replyHandler(ok, nil)
-            let queued = pending
+            let queued = Array(pending.dropFirst(handedDives))
             pending = []
+            handedDives = 0
             queued.forEach { send($0) }
         case "loadFailed":
             showFailed("data \(a["status"] as? Int ?? 0)")
@@ -717,9 +724,14 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             return respond(task, 200, "application/json", bytes)
         }
         let seq = query.first { $0.name == "seq" }?.value.flatMap(Int.init)
-        if failNextData {
+        // The page's start tolerates a failed `prefs` (it falls back to the default look), so the hooks wait for a section it cannot do without.
+        if failNextData, name != "prefs" {
             failNextData = false
             return respond(task, 500, "text/plain", Data("forced failure".utf8))
+        }
+        if staleNextData, name != "prefs" {
+            staleNextData = false
+            return respond(task, 404, "text/plain", Data("stale or unknown section".utf8))
         }
         let s: (bytes: Data, seq: Int)? = extraSections[name] ?? doc?.sections[name].map { ($0.bytes, $0.seq) }
         guard let s, seq == s.seq else {

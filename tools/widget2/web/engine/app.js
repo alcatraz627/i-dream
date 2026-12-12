@@ -192,6 +192,22 @@ async function changed(v) {
   }
 }
 
+/**
+ * The first fetch of every section. One that moved on since the manifest answers 404: the
+ * manifest is asked again for the versions Swift holds now, a few times, before the start fails.
+ */
+async function loadFirst(versions) {
+  for (let tries = 0; ; tries++) {
+    try {
+      await Promise.all(Object.entries(versions || {}).map(([n, s]) => bridge.load(n, s)));
+      return;
+    } catch (e) {
+      if (e.status !== 404 || tries >= 3) throw e;
+      versions = (await bridge.post("manifest"))?.versions ?? versions;
+    }
+  }
+}
+
 async function remanifest() {
   const man = await bridge.post("manifest");
   await Promise.allSettled(Object.entries(man?.versions || {}).map(([n, s]) => bridge.load(n, s)));
@@ -280,7 +296,7 @@ async function boot() {
 
   let firstData = -1;
   try {
-    await Promise.all(Object.entries(man?.versions || {}).map(([n, s]) => bridge.load(n, s)));
+    await loadFirst(man?.versions);
     firstData = performance.now() - t0;
   } catch (e) {
     await bridge.post("loadFailed", { status: e.status ?? 0 });

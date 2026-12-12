@@ -38,10 +38,15 @@ enum WebProbe {
         NSApp.setActivationPolicy(.accessory)
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 
+        // `--look <id>` wears that look from the first open (the perf lane runs once per look).
+        let look = args.firstIndex(of: "--look").flatMap { args[safe: $0 + 1] }
         // The probe's own defaults, so a run never moves the installed app's last look or settings.
-        let suite = UserDefaults(suiteName: "dev.i-dream.bar.probe")!
+        // A run with its own look has its own suite, so probes of different looks can run side by side.
+        let suite = UserDefaults(suiteName: "dev.i-dream.bar.probe" + (look.map { ".\($0)" } ?? ""))!
         for k in [AppModel.lookKey, AppModel.historyKey, "ui.scale", "ui.appearance", "ui.settingsTab", Looks.themeKey, DockPresence.switcherKey]
             + Looks.paletteValues.keys { suite.removeObject(forKey: k) }
+
+        if let look { suite.set(look, forKey: Looks.themeKey) }
 
         guard case .ok(let status, let reader, let at) = AppModel.fetch(fixture: fixture) else {
             FileHandle.standardError.write(Data("probe: status or reader could not be read\n".utf8))
@@ -78,7 +83,9 @@ enum WebProbe {
             return exportFixture(model(), out: out.appendingPathComponent("fixture"), indexFile: indexFile)
         }
         var lane = Lane(out: out, tag: tag)
-        if args.contains("--perf-only") { lane.perfOnly(model()) } else { lane.run(model: model, status: status, perf: args.contains("--perf")) }
+        // `--idle <seconds>` is how long the closed app idles in the perf lane (the spec's figure is 300).
+        lane.idleSecs = args.firstIndex(of: "--idle").flatMap { args[safe: $0 + 1] }.flatMap(Double.init) ?? 30
+        if args.contains("--perf-stress") { lane.stressOnly(model()) } else if args.contains("--perf-only") { lane.perfOnly(model()) } else { lane.run(model: model, status: status, perf: args.contains("--perf")) }
         return lane.finish()
     }
 
@@ -461,6 +468,8 @@ enum WebProbe {
         let out: URL
         let tag: String
         var lines: [String] = []
+        /// How long the perf lane lets the closed app idle.
+        var idleSecs: TimeInterval = 30
 
         init(out: URL, tag: String) { self.out = out; self.tag = tag }
 
@@ -522,6 +531,30 @@ enum WebProbe {
                 dash.retryButton?.performClick(nil)
                 let ready = WebProbe.waitUntil(10) { dash.ready }
                 check(ready && dash.coverHidden, "Retry loads the page and the cover goes", "events \(dash.events.suffix(4))")
+            }
+            // 1a. A dive that opened the window is not lost to a failed first fetch: Retry still lands it.
+            autoreleasepool { dash.requestClose() }
+            _ = WebProbe.waitUntil(1) { false }
+            autoreleasepool {
+                dash.failNextData = true
+                dash.open(Dive(pane: .ledger))
+                let failed = WebProbe.waitUntil(10) { dash.coverShowsRetry }
+                dash.retryButton?.performClick(nil)
+                let ready = WebProbe.waitUntil(10) { dash.ready }
+                let landed = WebProbe.waitUntil(3) { (WebProbe.js(dash.web, "return app.pane()") as? String) == "ledger" }
+                check(failed && ready && landed, "a dive that opened the window survives a failed first fetch: after Retry the pane is Ledger", "failed \(failed), ready \(ready), pane \(WebProbe.js(dash.web, "return app.pane()") ?? "?"), events \(dash.events.suffix(4))")
+            }
+            // 1b. A section that moves on between the manifest and its first fetch (404) is asked for again, and the page comes up with the dive.
+            autoreleasepool { dash.requestClose() }
+            _ = WebProbe.waitUntil(1) { false }
+            autoreleasepool {
+                dash.staleNextData = true
+                dash.open(Dive(pane: .reader))
+                let ready = WebProbe.waitUntil(10) { dash.ready }
+                let landed = WebProbe.waitUntil(3) { (WebProbe.js(dash.web, "return app.pane()") as? String) == "reader" }
+                check(ready && landed && !dash.coverShowsRetry, "a 404 on a first fetch is reconciled by the page: no Retry cover, and the dive lands on Reader", "ready \(ready), pane \(WebProbe.js(dash.web, "return app.pane()") ?? "?"), events \(dash.events.suffix(4))")
+                dash.open(Dive(pane: .flow))
+                _ = WebProbe.waitUntil(0.5) { false }
             }
             // A clean cold open, timed.
             autoreleasepool { dash.requestClose() }
@@ -1374,15 +1407,145 @@ enum WebProbe {
                 dash.show()
                 let ready = WebProbe.waitUntil(10) { dash.ready }
                 check(ready, "cold open: ready in \(dash.openMs ?? -1) ms", "first data \(Int(dash.pageTimes["firstData"] ?? -1)) ms after page t0")
+                info("perf look worn: \(WebProbe.js(dash.web, "return [app.looks.theme(), app.looks.palette(), app.looks.scheme()].join(' ')") ?? "?")")
             }
             var wc: pid_t?
             autoreleasepool { measure(dash, m); wc = WebProbe.contentPid(dash.web) }
+            autoreleasepool { patternsStill(dash, m) }
             autoreleasepool { hoverSweep(dash, m) }
+            autoreleasepool { hiddenPane(dash, m) }
+            autoreleasepool { stress(dash, m) }
+            if let last = WebProbe.contentPid(dash.web) { wc = last }
             autoreleasepool { dash.closeWindow() }
             _ = WebProbe.waitUntil(2) { false }
             check(dash.weakWeb == nil && dash.weakHost == nil, "web view and host released after close")
             if let wc { check(WebProbe.waitUntil(10) { kill(wc, 0) != 0 }, "content process \(wc) gone within 10 s of close") }
             afterClose(dash)
+            // Reopen after the idle: the page comes back, and the closed window cost nothing it keeps.
+            autoreleasepool {
+                dash.show()
+                let ready = WebProbe.waitUntil(10) { dash.ready }
+                check(ready, "reopen after idle: ready in \(dash.openMs ?? -1) ms", "first data \(Int(dash.pageTimes["firstData"] ?? -1)) ms after page t0")
+                _ = WebProbe.waitUntil(2) { false }
+                let wc2 = WebProbe.contentPid(dash.web)
+                info("perf reopened: app \(footprint(me)), WebContent \(wc2.map { "\($0) \(footprint($0))" } ?? "no pid")")
+            }
+            autoreleasepool { dash.closeWindow() }
+        }
+
+        /// Only the §4.5 step 7 stress, in a fresh process: the quick loop for a memory fix.
+        mutating func stressOnly(_ m: AppModel) {
+            guard let res = Bundle.main.resourceURL?.appendingPathComponent("web") else { return }
+            let dash = WebDashboard(model: m, root: res, offscreen: true)
+            dash.layoutDir = freshLayoutDir()
+            m.webOpen = { [weak dash] d in dash?.open(d) }
+            dash.show()
+            check(WebProbe.waitUntil(10) { dash.ready }, "cold open")
+            autoreleasepool { stress(dash, m) }
+            autoreleasepool { dash.closeWindow() }
+        }
+
+        /// Patterns with the index loaded, still for 60 s: the window's CPU and the memory limits of §4.2.
+        mutating func patternsStill(_ dash: WebDashboard, _ m: AppModel) {
+            guard let wc = WebProbe.contentPid(dash.web) else { note("patterns still: no content pid"); return }
+            let me = getpid()
+            m.open(Dive(pane: .patterns))
+            _ = WebProbe.waitUntil(5) { (WebProbe.js(dash.web, "return app.stats.layout?.key ?? null") as? String) != nil }
+            _ = WebProbe.js(dash.web, "app.patterns.settle(); return true")
+            _ = WebProbe.waitUntil(2) { false }
+            let f0 = (footprint(me), footprint(wc))
+            // The index, read once the way search reads it (a Swift re-read, one fetch, one parse), then search shut.
+            _ = WebProbe.js(dash.web, "app.searchOverlay.open({keepQuery: false}); app.search.setQuery('claim'); await app.search.ready(20000); app.searchOverlay.close(); return true", wait: 30)
+            _ = WebProbe.waitUntil(3) { false }
+            let idx = WebProbe.js(dash.web, "return JSON.stringify(app.stats.index)") as? String ?? "?"
+            let f1 = (footprint(me), footprint(wc))
+            info("perf index: WebContent before \(f0.1) -> with the index loaded \(f1.1); page stats \(idx)")
+            info("perf Patterns, index loaded, t0: app \(f1.0), WebContent \(f1.1)")
+            let d0 = WebProbe.js(dash.web, "return JSON.stringify([app.stats.frames, app.stats.draws])") as? String ?? ""
+            let c0 = (cpu(me), cpu(wc))
+            _ = WebProbe.waitUntil(60) { false }
+            let c1 = (cpu(me), cpu(wc))
+            let d1 = WebProbe.js(dash.web, "return JSON.stringify([app.stats.frames, app.stats.draws])") as? String ?? ""
+            let pct = { (a: Double?, b: Double?) in (a != nil && b != nil) ? (b! - a!) / 60 * 100 : -1 }
+            let f2 = (footprint(me), footprint(wc))
+            let appCPU = pct(c0.0, c1.0), wcCPU = pct(c0.1, c1.1)
+            info("perf Patterns still 60 s: app CPU \(String(format: "%.2f%%", appCPU)) (\(c0.0 ?? -1) -> \(c1.0 ?? -1) s), WebContent CPU \(String(format: "%.2f%%", wcCPU)) (\(c0.1 ?? -1) -> \(c1.1 ?? -1) s)")
+            info("perf Patterns still after 60 s: app \(f2.0), WebContent \(f2.1)")
+            check(d0 == d1, "Patterns still 60 s: frames and draws flat", "before \(d0), after \(d1)")
+            check(appCPU >= 0 && appCPU < 2 && wcCPU >= 0 && wcCPU < 0.5, "Patterns still 60 s: app CPU under 2%, WebContent CPU about 0", String(format: "app %.2f%%, WebContent %.2f%%", appCPU, wcCPU))
+            if let a = mb(footprint: f2.0), let w = mb(footprint: f2.1) {
+                check(a + w <= 250 && w <= 150, "Patterns, index loaded, 60 s: app + WebContent at most 250 MB, WebContent at most 150 MB", "app \(a) MB + WebContent \(w) MB = \(a + w) MB")
+            } else { check(false, "memory figures readable", "\(f2)") }
+        }
+
+        /// A pane that is not shown draws nothing and holds no animation, even while data lands.
+        mutating func hiddenPane(_ dash: WebDashboard, _ m: AppModel) {
+            _ = WebProbe.js(dash.web, "app.patterns.settle(); return true")
+            m.open(Dive(pane: .flow))
+            _ = WebProbe.waitUntil(1) { false }
+            let read = "return JSON.stringify([app.stats.draws.patterns ?? {}, app.stats.animations, app.stats.frames])"
+            let a = WebProbe.js(dash.web, read) as? String ?? ""
+            dash.refreshDoc()
+            _ = WebProbe.waitUntil(5) { false }
+            let b = WebProbe.js(dash.web, read) as? String ?? ""
+            check(a == b && a != "", "Patterns hidden behind Flow: no draws, no animations, no frames over 5 s and a refresh", "before \(a), after \(b)")
+        }
+
+        /// The §4.5 step 7 stress: the window at a large size, 20 filter changes and 20 look changes with the index loaded.
+        mutating func stress(_ dash: WebDashboard, _ m: AppModel) {
+            let me = getpid()
+            func post(_ action: String, _ args: Any) { _ = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: a, args: g})", ["a": action, "g": args], wait: 8) }
+            m.open(Dive(pane: .patterns))
+            _ = WebProbe.waitUntil(3) { false }
+            dash.window?.setContentSize(NSSize(width: 2560, height: 1440))
+            _ = WebProbe.waitUntil(2) { false }
+            let cats = WebProbe.js(dash.web, "return [...new Set(app.patterns.graph().nodes.map((n) => n.category))]") as? [String] ?? []
+            for i in 0..<20 {
+                let pick = cats.isEmpty ? [] : [cats[i % cats.count]]
+                _ = WebProbe.js(dash.web, "app.patterns.setFilter({cats: c, search: s}); return true", ["c": pick, "s": i % 3 == 0 ? "claim" : ""])
+                _ = WebProbe.waitUntil(0.15) { false }
+            }
+            _ = WebProbe.js(dash.web, "app.patterns.clear(); return true")
+            let bytes1 = WebProbe.js(dash.web, "return app.stats.canvasBytes ?? 0") as? Int ?? 0
+            let wc1 = WebProbe.contentPid(dash.web)
+            info("perf stress 2560x1440, 20 filter changes: canvas backing stores \(bytes1 / 1_000_000) MB, WebContent \(wc1.map { footprint($0) } ?? "no pid")")
+            let looks = Array(Looks.built.keys).sorted()
+            let start = Looks.theme(m.defaults)
+            let shape = "return JSON.stringify([document.querySelectorAll('*').length, document.querySelectorAll('canvas').length, document.querySelectorAll('.pane').length, app.watches()])"
+            var grown: [Int] = []
+            var shapes: [String] = []
+            for i in 0..<20 {
+                post("ui.set", ["key": "ui.theme", "value": looks[i % looks.count]])
+                _ = WebProbe.waitUntil(0.6) { false }
+                if i % 4 == 3, let w = WebProbe.contentPid(dash.web) {
+                    let fp = footprint(w)
+                    let sh = WebProbe.js(dash.web, shape) as? String ?? "?"
+                    info("perf stress look change \(i + 1): WebContent \(fp); page [nodes, canvases, panes, resize watches] \(sh)")
+                    if let n = mb(footprint: fp) { grown.append(n) }
+                    shapes.append(sh)
+                }
+            }
+            post("ui.set", ["key": "ui.theme", "value": start])
+            _ = WebProbe.waitUntil(2) { false }
+            let bytes2 = WebProbe.js(dash.web, "return app.stats.canvasBytes ?? 0") as? Int ?? 0
+            let wc2 = WebProbe.contentPid(dash.web)
+            let f = wc2.flatMap { mb(footprint: footprint($0)) }
+            info("perf stress after 20 look changes (\(looks.joined(separator: ", "))): canvas backing stores \(bytes2 / 1_000_000) MB, app \(footprint(me)), WebContent \(wc2.map { footprint($0) } ?? "no pid")")
+            check(bytes2 <= 72_000_000 && bytes1 <= 72_000_000, "canvas pixel memory within the 72 MB budget", "\(bytes1 / 1_000_000) MB after filters, \(bytes2 / 1_000_000) MB after look changes")
+            // A look change tears one set of panes down and builds another: what stands afterwards is one set.
+            let flat = shapes.count == 5 && Set(shapes.dropFirst()).count == 1
+            check(flat, "20 look changes leave one set of panes: nodes, canvases, panes and resize watches stop growing", "\(shapes)")
+            // Memory is read, not capped, here (§4.2 caps only the 60 s Patterns state); growth from change 5 to 20 must stay small.
+            if let a = grown.first, let z = grown.last { check(z - a <= 60, "WebContent grew at most 60 MB from the 4th to the 20th look change (same look each time)", "\(a) -> \(z) MB, final \(f ?? -1) MB") }
+            dash.window?.setContentSize(NSSize(width: 1240, height: 820))
+        }
+
+        /// phys_footprint in MB from `footprint(_:)`'s text.
+        func mb(footprint s: String) -> Int? {
+            guard let r = s.range(of: #"phys_footprint: (\d+) (KB|MB|GB)"#, options: .regularExpression) else { return nil }
+            let parts = s[r].split(separator: " ")
+            guard parts.count >= 3, let n = Int(parts[1]) else { return nil }
+            switch parts[2] { case "KB": return n / 1024; case "GB": return n * 1024; default: return n }
         }
 
         mutating func measure(_ dash: WebDashboard, _ m: AppModel) {
@@ -1478,9 +1641,21 @@ enum WebProbe {
             let me = getpid()
             info("perf closed t0: app \(footprint(me))")
             let c0 = cpu(me)
-            _ = WebProbe.waitUntil(30) { false }
+            // Wakeups over the first 10 s of the idle, as the spec reads them (`top` is its own process).
+            let top = Runner.run("/usr/bin/top", ["-l", "2", "-s", "10", "-stats", "pid,command,cpu,idlew", "-pid", String(me)], timeout: 40)
+            // `idlew` is a running count of idle wakeups: the second sample minus the first, over the 10 s between them.
+            let rows = String(decoding: top.out, as: UTF8.self).split(separator: "\n").filter { $0.hasPrefix("\(me) ") }.map(String.init)
+            let counts = rows.compactMap { $0.split(separator: " ").last.flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "+"))) } }
+            let perSec = counts.count == 2 ? Double(counts[1] - counts[0]) / 10 : nil
+            info("perf closed top, two samples 10 s apart (pid, command, CPU %, idle wakeups): \(rows.joined(separator: " | ")); wakeups per second \(perSec.map { String(format: "%.1f", $0) } ?? "unread")")
+            check(perSec.map { $0 <= 1 } ?? false, "closed: wakeups 1 per second or fewer", rows.joined(separator: " | "))
+            // The run loop is let sleep for a second at a time, so the probe adds one wakeup a second and the app's own timers fire as they would.
+            let end = Date().addingTimeInterval(max(0, idleSecs - 10))
+            while Date() < end { autoreleasepool { _ = RunLoop.current.run(mode: .default, before: min(end, Date().addingTimeInterval(1))) } }
             let c1 = cpu(me)
-            info("perf closed after 30 s: app \(footprint(me)), app CPU \(c0 != nil && c1 != nil ? String(format: "%.2f%%", (c1! - c0!) / 30 * 100) : "?")")
+            let pct = c0 != nil && c1 != nil ? (c1! - c0!) / idleSecs * 100 : -1
+            info("perf closed after \(Int(idleSecs)) s: app \(footprint(me)), app CPU \(pct >= 0 ? String(format: "%.2f%%", pct) : "?")")
+            check(pct >= 0 && pct < 0.1, "closed idle \(Int(idleSecs)) s: app CPU under 0.1%", String(format: "%.2f%%", pct))
         }
 
         func cpu(_ pid: pid_t) -> Double? {
