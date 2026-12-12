@@ -161,6 +161,9 @@ export function create(root, theme, api) {
       });
       fields.set(r.key, input);
     }
+    // A saved number moves on screen once Swift's reread brings it, unless the owner has typed something else since.
+    const was = input.dataset.saved;
+    if (was !== undefined && was !== String(r.value) && input.value === was) input.value = r.value;
     input.dataset.saved = r.value;
     input.disabled = off;
     return h("span", { class: "st-numwrap" }, input, h("span", { class: "st-unit" }, r.unit));

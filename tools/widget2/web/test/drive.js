@@ -668,6 +668,16 @@ window.__drive = async function (name, expected, opts = {}) {
       S.demo({ ...sec, revision: sec.revision + 1 });
       ok(S.field(num.key).value === num.value, "a new revision from Swift puts the field back to the saved value", S.field(num.key).value);
       S.demo(A.store.get("settings"));
+      // Swift moves the revision before its reread of the config ends: the page sees the revision with the old value, then the new value under the same revision.
+      const withValue = (v, revision) => ({ ...sec, revision, groups: sec.groups.map((g) => ({ ...g, rows: g.rows.map((r) => (r.key === num.key ? { ...r, value: v } : r)) })) });
+      const rev = sec.revision + 2;
+      S.demo(withValue(num.value, rev));
+      S.demo(withValue("77777", rev));
+      ok(S.field(num.key).value === "77777" && S.field(num.key).dataset.saved === "77777", "a saved number shows on screen once the reread lands, not the old value", S.field(num.key).value);
+      S.field(num.key).value = "123";
+      S.demo(withValue("88888", rev));
+      ok(S.field(num.key).value === "123" && S.field(num.key).dataset.saved === "88888", "text the owner is typing is kept when the reread lands", S.field(num.key).value);
+      S.demo(A.store.get("settings"));
     } else out.push("NOTE no number field in this report (the usage guard is off)");
 
     n = mark();
