@@ -339,6 +339,21 @@ window.__drive = async function (name, expected, opts = {}) {
         "return opens the cursor row; esc closes it, then clears the search and chip, and never leaves the list", JSON.stringify([opened, e1.search, e2.chip]));
     }
 
+    // Return on a row button the owner tabbed to is that button's own click: the pane's cursor stays where it was, and nothing opens under it.
+    {
+      const L = A.lists.proposals;
+      A.command("pane:proposals");
+      L.setFilter({});
+      body().focus();
+      const btn = document.querySelector(".pane-proposals .ls-row:not(.cursor)");
+      btn?.focus();
+      const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      btn?.dispatchEvent(ev);
+      ok(!!btn && !ev.defaultPrevented && L.state().expanded === null, "return on a focused row button is left to that button, and the cursor row does not open", `prevented ${ev.defaultPrevented}, expanded ${L.state().expanded}`);
+      btn?.blur();
+      L.setFilter({});
+    }
+
     // An opened row past the first 200, reached by a dive, is drawn first and in view.
     for (const x of states.filter((x) => x.expanded)) {
       const r = await A.dive({ pane: x.pane, scope: { kind: "item", value: x.expanded } });

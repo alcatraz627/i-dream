@@ -49,6 +49,8 @@ export function handle(e) {
     const g = groups.get(group);
     if (g && g(e)) { e.preventDefault(); return true; }
   }
+  // Return on a button or link the owner tabbed to is that control's own click: the pane's cursor may be on another row.
+  if (e.key === "Enter" && t?.closest?.("button, a[href]")) return false;
   const fn = paneKeys?.[e.key];
   if (fn && fn(e) !== false) { e.preventDefault(); return true; }
   return false;
