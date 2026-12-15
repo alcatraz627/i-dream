@@ -175,3 +175,17 @@ with EVENTS_FILE.open("a") as out:
 SEEN_FILE.write_text(json.dumps(seen))
 
 print(f"sessions-domain: {new_count} new session(s) extracted ({len(seen)} total seen)")
+
+# The per-day counts (days.jsonl) ride along. They must never break the extraction above, and
+# the daemon gives this script two minutes, so count-days gets a budget and finishes over later runs.
+try:
+    import subprocess
+    counted = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("count-days.py")), "run", "--budget", "60"],
+        capture_output=True, text=True, timeout=100,
+    )
+    if counted.returncode != 0:
+        print(f"warn: count-days failed (exit {counted.returncode}): {counted.stderr.strip()[-300:]}",
+              file=sys.stderr)
+except Exception as e:
+    print(f"warn: count-days did not run: {e}", file=sys.stderr)

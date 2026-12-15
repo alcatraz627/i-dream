@@ -1165,7 +1165,8 @@ mod tests {
         let up = listener.local_addr().unwrap();
         assert!(page_ready(script.path(), up, wait).is_ok());
         drop(listener);
-        let down = page_ready(script.path(), up, wait).unwrap_err();
+        // not the port just closed: a process another test is starting can hold it open a moment longer
+        let down = page_ready(script.path(), "127.0.0.1:9".parse().unwrap(), wait).unwrap_err();
         assert!(format!("{down:#}").contains("is not answering"), "{down:#}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
