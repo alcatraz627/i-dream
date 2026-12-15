@@ -29,6 +29,16 @@ struct PinEvent {
     tool_signatures: Vec<String>,
     #[serde(default = "default_decay")]
     decay: PinDecay,
+    /// Set when the pin marks a whole session rather than one insight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_tag: Option<SessionTag>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct SessionTag {
+    #[serde(default, rename = "trait")]
+    kind: Option<String>,
+    priority: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -91,6 +101,27 @@ pub fn handle(action: PinAction) -> Result<()> {
             tool_signatures,
             decay_cycles,
             from_json,
+            session,
+            session_trait,
+            priority,
+        } if session => {
+            debug_assert!(!from_json && framing.is_none());
+            let why = text.context("say why the session is worth a read, in one line")?;
+            let ev = session_pin(why, session_id, transcript, cwd, session_trait, priority)?;
+            let _ = (files, tool_signatures, decay_cycles);
+            append(&ev)
+        }
+        PinAction::Add {
+            text,
+            session_id,
+            transcript,
+            cwd,
+            files,
+            framing,
+            tool_signatures,
+            decay_cycles,
+            from_json,
+            ..
         } => add(
             text,
             session_id,
@@ -169,6 +200,7 @@ fn add(
                 first_seen_cycle: None,
                 archived_at: None,
             },
+            session_tag: None,
         }
     };
 
@@ -182,7 +214,61 @@ fn add(
             event.framing
         );
     }
+    append(&event)
+}
 
+/// A pin that marks a whole session. It needs a session to point at: the one named, or the one this runs in.
+fn session_pin(
+    why: String,
+    session_id: Option<String>,
+    transcript: Option<String>,
+    cwd: Option<String>,
+    kind: Option<String>,
+    priority: Option<String>,
+) -> Result<PinEvent> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let id = session_id
+        .or_else(|| env("CLAUDE_SESSION_ID"))
+        .or_else(|| env("CLAUDE_CODE_SESSION_ID"))
+        .context("no session to tag: run this inside one, or pass --session-id")?;
+    let transcript = match transcript.or_else(|| find_transcript(&id)) {
+        Some(t) => t,
+        None => bail!("no transcript found for session '{id}'"),
+    };
+    let ts = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    Ok(PinEvent {
+        id: mint_id(&why, &ts),
+        ts,
+        pinned_from: Some(PinnedFrom {
+            session_id: Some(id),
+            transcript_path: Some(transcript),
+            cwd: cwd.or_else(|| std::env::current_dir().ok().map(|d| d.display().to_string())),
+        }),
+        text: why,
+        context: None,
+        framing: "session".into(),
+        tool_signatures: vec![],
+        decay: default_decay(),
+        session_tag: Some(SessionTag { kind, priority: priority.unwrap_or_else(|| "normal".into()) }),
+    })
+}
+
+/// Where a session's transcript is, looked for in every project folder.
+fn find_transcript(id: &str) -> Option<String> {
+    if id.contains('/') {
+        return None;
+    }
+    let root = PathBuf::from(std::env::var("HOME").ok()?).join(".claude/projects");
+    fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .map(|d| d.path().join(format!("{id}.jsonl")))
+        .find(|p| p.is_file())
+        .map(|p| p.display().to_string())
+}
+
+/// Writes one pin at the end of the list and prints its id.
+fn append(event: &PinEvent) -> Result<()> {
     let events_path = pinned_dir()?.join("events.jsonl");
     if let Some(parent) = events_path.parent() {
         fs::create_dir_all(parent)?;
@@ -197,7 +283,7 @@ fn add(
     // POSIX flock — best-effort; if libc::flock unavailable we still
     // succeed (single-writer is the common case).
     lock_file(&f)?;
-    let line = serde_json::to_string(&event)?;
+    let line = serde_json::to_string(event)?;
     writeln!(f, "{line}")?;
     f.flush()?;
     unlock_file(&f)?;
@@ -429,4 +515,31 @@ fn lock_file(_: &fs::File) -> Result<()> {
 #[cfg(not(unix))]
 fn unlock_file(_: &fs::File) -> Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_tag_names_its_session_and_older_pins_still_read() {
+        let pin = session_pin(
+            "three corrections on one point".into(),
+            Some("abc".into()),
+            Some("/t/abc.jsonl".into()),
+            None,
+            Some("correction-loop".into()),
+            None,
+        )
+        .unwrap();
+        let line = serde_json::to_string(&pin).unwrap();
+        let back: PinEvent = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.framing, "session");
+        assert_eq!(back.pinned_from.unwrap().session_id.as_deref(), Some("abc"));
+        assert_eq!(back.session_tag, Some(SessionTag { kind: Some("correction-loop".into()), priority: "normal".into() }));
+        // a session that has no transcript is refused, never written half pointed at
+        assert!(session_pin("why".into(), Some("no-such-session".into()), None, None, None, None).is_err());
+        let old: PinEvent = serde_json::from_str(r#"{"id":"p","ts":"t","text":"x"}"#).unwrap();
+        assert!(old.session_tag.is_none() && !serde_json::to_string(&old).unwrap().contains("session_tag"));
+    }
 }

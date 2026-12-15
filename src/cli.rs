@@ -556,6 +556,16 @@ pub enum PinAction {
         /// Read full PinEvent JSON from stdin (skill mode).
         #[arg(long = "from-json")]
         from_json: bool,
+        /// Mark the whole session as worth a read; the text says why, in one line.
+        /// The session is the one this runs in unless --session-id names another.
+        #[arg(long, conflicts_with_all = ["from_json", "framing"])]
+        session: bool,
+        /// With --session: what kind of session it was, e.g. "correction-loop".
+        #[arg(long = "trait", requires = "session")]
+        session_trait: Option<String>,
+        /// With --session: how soon it should be read.
+        #[arg(long, requires = "session", value_parser = ["low", "normal", "high"])]
+        priority: Option<String>,
     },
     /// List active pins. With --include-archived, also shows archived count.
     List {
