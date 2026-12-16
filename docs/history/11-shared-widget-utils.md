@@ -5,7 +5,7 @@
 This doc captures the **reusable patterns** for macOS menubar/dashboard widgets that have proven their worth across two projects so far:
 
 - [`~/.claude/widgets/claude-instances/`](https://github.com/) — original
-- [`~/.claude/widgets/i-dream/`](../) (symlink target: this repo) — current
+- [`~/.claude/widgets/i-dream/`](../..) (symlink target: this repo) — current
 
 These patterns are documented here so a future macOS-widget Claude project can copy them straight in instead of re-discovering each one.
 

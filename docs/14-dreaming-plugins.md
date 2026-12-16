@@ -6,7 +6,7 @@
 > **Author:** claude (design session)
 > **Companion / structural template:**
 > `~/.claude/assets/reports/20260514-1610-atone-system-design/BUILD.md`
-> **Related:** [`13-widget-plugins.md`](./13-widget-plugins.md) (separate
+> **Related:** [`13-widget-plugins.md`](history/13-widget-plugins.md) (separate
 > axis — menu-bar UI plugins, complementary not overlapping).
 > **Sibling system to integrate with:** the **atone** mistake-tracking system at
 > `~/.claude/atone/`. Atone is the *canonical first plugin* — its existing
@@ -965,13 +965,13 @@ taxonomy before Stage 3 closes.
     hardcoded list)
   - `src/cli.rs` — adds `domain` subcommand
 - **Orthogonal pluggability axis:**
-  [`13-widget-plugins.md`](./13-widget-plugins.md) — menu-bar UI plugins.
+  [`13-widget-plugins.md`](history/13-widget-plugins.md) — menu-bar UI plugins.
   Most domains will eventually have both: a dream-domain plugin (this doc)
   producing content, and a widget plugin (doc 13) rendering it.
 - **Sibling hinter pipeline (consumer of trigger contributions):**
   `~/.claude/features/hinter-pipeline.md` — the existing fan-out machinery
   this design feeds into.
-- **Related project doc:** [`03-implementation-details.md`](./03-implementation-details.md)
+- **Related project doc:** [`03-implementation-details.md`](history/03-implementation-details.md)
   — current daemon + module architecture.
 
 ---

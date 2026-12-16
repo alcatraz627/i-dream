@@ -254,7 +254,7 @@ i-dream prune --dry-run                   # Preview without changes
 
 ### Commands shipped in v0.4+ — dream-domain plugins, the reader
 
-The `dream-pass`, `digest`, `board`, `audit run`, `cron` and `briefing` commands were retired on 2026-09-18 and `i-dream --help` no longer lists them. Dreaming now runs inside the reader's daily recon, which also runs the paid extractors, usage-gated ([`docs/32-reader-spec.md`](docs/32-reader-spec.md)). The `dream-pass` and `cron` commands the older guide taught are gone, so there is no chain to schedule by hand.
+The `dream-pass`, `digest`, `board`, `audit run`, `cron` and `briefing` commands were retired on 2026-09-18 and `i-dream --help` no longer lists them. Dreaming now runs inside the reader's daily recon, which also runs the paid extractors, usage-gated ([`docs/32-reader-spec.md`](32-reader-spec.md)). The `dream-pass` and `cron` commands the older guide taught are gone, so there is no chain to schedule by hand.
 
 ```bash
 # The reader

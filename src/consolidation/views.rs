@@ -6,7 +6,7 @@
 //! and every file states its real total. Consumers (widget, digest, audit)
 //! read these instead of the raw stores, so ten re-worded copies of one
 //! lesson render as one row and a 76-day-old item can never masquerade as
-//! fresh. Design: docs/23-widget-v3-plan.md Stage 1.
+//! fresh. Design: docs/history/23-widget-v3-plan.md Stage 1.
 //!
 //! Deterministic and LLM-free: same inputs produce the same view bytes,
 //! modulo the `generated_at` stamp. Rebuilt nightly by the dream-pass cron

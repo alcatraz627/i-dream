@@ -187,7 +187,7 @@ the whole effort)?
 
 ## Cross-references
 
-- docs/25-wave3-plan-and-validation.md — per-item Health/Kill lines, standing
+- docs/history/25-wave3-plan-and-validation.md — per-item Health/Kill lines, standing
   metrics, keep-criteria, the shrink doctrine (source of truth for every bar
   here)
 - docs/26-code-conventions.md — env-access convention (context for the item-12

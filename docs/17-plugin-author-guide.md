@@ -2,10 +2,10 @@
 
 > **Updated:** 2026-05-16
 > **Audience:** anyone writing a new dream-domain plugin for i-dream.
-> **Reference:** full design at [`14-dreaming-plugins.md`](./14-dreaming-plugins.md). This
+> **Reference:** full design at [`14-dreaming-plugins.md`](14-dreaming-plugins.md). This
 > doc is the *how-to* — read the design once for context, then live here.
 > **Integrating from another system?** Read the agent-facing
-> [`20-ingestion-contract.md`](./20-ingestion-contract.md) (or run
+> [`20-ingestion-contract.md`](20-ingestion-contract.md) (or run
 > `i-dream contract`) — it's the self-serve contract + handshake. This guide is
 > the hands-on companion.
 
@@ -317,9 +317,9 @@ Five domains are registered today; read any of their manifests for a pattern:
 
 ## 7. Pointers
 
-- Full design + schemas: [`14-dreaming-plugins.md`](./14-dreaming-plugins.md)
+- Full design + schemas: [`14-dreaming-plugins.md`](14-dreaming-plugins.md)
 - BUILD doc for the consolidation pipeline this feeds:
-  [`16-consolidation-build.md`](./16-consolidation-build.md)
-- Roadmap + capability map: [`15-roadmap.md`](./15-roadmap.md)
+  [`16-consolidation-build.md`](history/16-consolidation-build.md)
+- Roadmap + capability map: [`15-roadmap.md`](history/15-roadmap.md)
 - CLI surface: `i-dream domain --help`, `i-dream dream-pass --help`,
   `i-dream digest --help`

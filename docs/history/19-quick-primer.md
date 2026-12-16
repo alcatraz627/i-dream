@@ -3,9 +3,9 @@
 > **Status 2026-11-02.** The scheduled dream jobs (dream-pass, daily digest, weekly audit, weekly review, smell panel) were retired on 2026-09-18. Dreaming now runs in the reader's daily recon, once a day and behind the usage gate, and that recon also runs the paid extractors (see docs/29 and docs/32). Behavioural rules now reach Claude with the prompt they are about, not at session start. Sections below that describe the retired jobs as live are historical.
 
 > **Audience:** anyone using i-dream day-to-day. 5-minute read.
-> Companion: [`15-roadmap.md`](./15-roadmap.md) for current state,
-> [`17-plugin-author-guide.md`](./17-plugin-author-guide.md) for writing
-> new plugins, [`14-`](./14-dreaming-plugins.md)/[`16-`](./16-consolidation-build.md)/[`18-…-build.md`](./18-pinned-insights-build.md)
+> Companion: [`15-roadmap.md`](15-roadmap.md) for current state,
+> [`17-plugin-author-guide.md`](../17-plugin-author-guide.md) for writing
+> new plugins, [`14-`](../14-dreaming-plugins.md)/[`16-`](16-consolidation-build.md)/[`18-…-build.md`](../18-pinned-insights-build.md)
 > for design depth.
 
 ## The mental model
@@ -223,10 +223,10 @@ near-zero on quiet ones.
 
 ## Pointers (deeper reading)
 
-- Plugin substrate: [`14-dreaming-plugins.md`](./14-dreaming-plugins.md)
-- Consolidation pipeline: [`16-consolidation-build.md`](./16-consolidation-build.md)
-- Plugin author guide: [`17-plugin-author-guide.md`](./17-plugin-author-guide.md)
-- Pinned-insights spec: [`18-pinned-insights-build.md`](./18-pinned-insights-build.md)
-- Roadmap + status: [`15-roadmap.md`](./15-roadmap.md)
+- Plugin substrate: [`14-dreaming-plugins.md`](../14-dreaming-plugins.md)
+- Consolidation pipeline: [`16-consolidation-build.md`](16-consolidation-build.md)
+- Plugin author guide: [`17-plugin-author-guide.md`](../17-plugin-author-guide.md)
+- Pinned-insights spec: [`18-pinned-insights-build.md`](../18-pinned-insights-build.md)
+- Roadmap + status: [`15-roadmap.md`](15-roadmap.md)
 - Architecture diagrams + RCAs: `docs/04-…`, `docs/rcas/`
-- CHANGELOG: [`../CHANGELOG.md`](../CHANGELOG.md)
+- CHANGELOG: [`../CHANGELOG.md`](../../CHANGELOG.md)

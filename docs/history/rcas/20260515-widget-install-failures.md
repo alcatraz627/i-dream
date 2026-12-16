@@ -240,7 +240,7 @@ bug from recurring.
    protect against the next refactor.
 
 4. **Document the BTM cache gotcha.**
-   `docs/06-menubar-widget.md` should mention that if a user upgrades
+   `docs/history/06-menubar-widget.md` should mention that if a user upgrades
    from an earlier (bare-binary) install and still sees the gear icon,
    the recipe is `launchctl bootout` + `rm plist` + reinstall.
 

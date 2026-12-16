@@ -19,12 +19,12 @@
 
 | # | Item | Status | Owner of next step | Design doc |
 |---|------|--------|--------------------|------------|
-| 1 | Dreaming-plugin system | ✅ done | — | [`14-dreaming-plugins.md`](./14-dreaming-plugins.md) |
-| 2 | Three-layer consolidation cadence | ✅ done | — | [`16-consolidation-build.md`](./16-consolidation-build.md) |
-| 3 | Consolidated info surfaces | ✅ done (folded into #2) | — | [`16-consolidation-build.md`](./16-consolidation-build.md) |
-| 4 | Session-pinned insights for next dream cycle | ✅ done | — | [`18-pinned-insights-build.md`](./18-pinned-insights-build.md) |
+| 1 | Dreaming-plugin system | ✅ done | — | [`14-dreaming-plugins.md`](../14-dreaming-plugins.md) |
+| 2 | Three-layer consolidation cadence | ✅ done | — | [`16-consolidation-build.md`](16-consolidation-build.md) |
+| 3 | Consolidated info surfaces | ✅ done (folded into #2) | — | [`16-consolidation-build.md`](16-consolidation-build.md) |
+| 4 | Session-pinned insights for next dream cycle | ✅ done | — | [`18-pinned-insights-build.md`](../18-pinned-insights-build.md) |
 | 5 | Memory + session-log dream-domains (cross-domain input gap) | ✅ done (2026-05-17) | — | — (adapters live in user repo) |
-| 6 | External-system ingestion contract + first cross-system handoff | ✅ done (2026-05-22) | claude-audit (build its system) | [`20-ingestion-contract.md`](./20-ingestion-contract.md) |
+| 6 | External-system ingestion contract + first cross-system handoff | ✅ done (2026-05-22) | claude-audit (build its system) | [`20-ingestion-contract.md`](../20-ingestion-contract.md) |
 
 **All 6 roadmap items shipped.** Items 1–5 by 2026-05-19; item 6 (the ingestion
 contract enabling any local system to self-serve a dream integration) on
@@ -53,7 +53,7 @@ cross-domain severity-weighted join (hook-friction ↔ atone mistake slugs).
 
 | Item | Owner | Notes |
 |------|-------|-------|
-| Widget graph-view dedup | i-dream | The one deferred piece of the widget rebuild — collapse PatternGraphView + AssociationGraphView (~1100 lines) into a shared base. Untestable without live dashboard interaction; deferred from the 2026-05-31 rebuild. [`docs/22`](./22-widget-audit.md). |
+| Widget graph-view dedup | i-dream | The one deferred piece of the widget rebuild — collapse PatternGraphView + AssociationGraphView (~1100 lines) into a shared base. Untestable without live dashboard interaction; deferred from the 2026-05-31 rebuild. [`docs/22`](22-widget-audit.md). |
 | Literal multi-Agent audit dispatch | i-dream | V2 — audit runs today as one richer prompt structured as 7 voices; literal fan-out is the refinement. |
 | Union top-N severity weighting | i-dream | Optional — high-severity TLDR lines can be crowded out of the digest top-5 by equal-weight domains. |
 | Fully-interactive `board` TUI | i-dream | Optional — current board is a static snapshot; ratatui scroll/nav is the upgrade (deferred: needs interactive testing). |
@@ -93,7 +93,7 @@ cross-domain severity-weighted join (hook-friction ↔ atone mistake slugs).
 
 | Stage | Effort | User capability when shipped |
 |-------|--------|------------------------------|
-| spec | ✅ done (2026-05-17) | BUILD doc at [`18-pinned-insights-build.md`](./18-pinned-insights-build.md). Locked: skill + CLI invocation (both write through CLI), new `pinned` domain plugin at `~/.claude/pinned/`, auto-decay after 2 dream cycles. |
+| spec | ✅ done (2026-05-17) | BUILD doc at [`18-pinned-insights-build.md`](../18-pinned-insights-build.md). Locked: skill + CLI invocation (both write through CLI), new `pinned` domain plugin at `~/.claude/pinned/`, auto-decay after 2 dream cycles. |
 | 1 — plugin scaffold | ~2h | `pinned` registers as 10th domain. consolidate.sh runs decay daily. |
 | 2 — CLI surface | ~3h | `i-dream pin {add,list,show,resolve,archived}` works end-to-end. |
 | 3 — skill | ~1h | `/pin-for-dream <text>` auto-captures session context + invokes the CLI. |
@@ -126,7 +126,7 @@ Total remaining: ~50h across all 4 roadmap items.
 ## 1. Dreaming-plugin system
 
 **Status:** `spec-complete` — design landed `2026-05-15` at
-[`docs/14-dreaming-plugins.md`](./14-dreaming-plugins.md). Six-stage
+[`docs/14-dreaming-plugins.md`](../14-dreaming-plugins.md). Six-stage
 build plan inside. Stage 1 (trait extraction, ~3h) is the natural first
 move.
 
@@ -267,7 +267,7 @@ OR resolved during BUILD-doc drafting):
   approval, does it require a second pass to confirm wording? Or
   apply-and-show?
 
-**Next step:** claude drafts `docs/16-consolidation-build.md` in the
+**Next step:** claude drafts `docs/history/16-consolidation-build.md` in the
 shape of `~/.claude/assets/reports/.../atone-system-design/BUILD.md`
 (structured stages + acceptance criteria). The four operational
 decisions above either land as design choices in the build doc or
@@ -431,8 +431,8 @@ After every status transition, also update:
 | Date | Change |
 |------|--------|
 | 2026-05-15 | Created. 4 items captured (1 spec-complete, 3 spec-pending). |
-| 2026-05-15 | Items #2 + #3 joint spec conversation, 4 architecture decisions landed: markdown-canonical daily digest + 7-section schema + coordinator-dispatched audit + per-domain widget cadence. Status both → `spec-architecture-locked`. Next: claude drafts BUILD doc at `docs/16-consolidation-build.md`. |
-| 2026-05-15 | BUILD doc drafted at `docs/16-consolidation-build.md`. 4 operational decisions (catch-up / open-threads / rejection fingerprint / apply-time confirm) resolved as design choices in §3.7–3.10. Status #2 + #3 → `spec-complete`. ~26h estimated total across 7 stages. Stage 1 (L1 cadence plumbing, ~3h) ready to start. |
+| 2026-05-15 | Items #2 + #3 joint spec conversation, 4 architecture decisions landed: markdown-canonical daily digest + 7-section schema + coordinator-dispatched audit + per-domain widget cadence. Status both → `spec-architecture-locked`. Next: claude drafts BUILD doc at `docs/history/16-consolidation-build.md`. |
+| 2026-05-15 | BUILD doc drafted at `docs/history/16-consolidation-build.md`. 4 operational decisions (catch-up / open-threads / rejection fingerprint / apply-time confirm) resolved as design choices in §3.7–3.10. Status #2 + #3 → `spec-complete`. ~26h estimated total across 7 stages. Stage 1 (L1 cadence plumbing, ~3h) ready to start. |
 | 2026-05-15 | Item #1 Stage 1 COMPLETE. Subtasks 1.1 (trait+9 types in `src/modules/mod.rs`), 1.2 (NativeAdapter, 2 tests), 1.3 (`src/modules/registry.rs` w/ 5 tests), 1.4 (daemon enumerates registry per cycle, observation-only). 296 tests pass, 0 regressions. Architectural seam noted in docs/14 §3.3: only 5 of 8 native modules implement `Module` trait — decision needed before Stage 2. |
 | 2026-05-15 | Architectural-seam audit → resolution: **A-with-carve-out**. `insight_digest` converted to `impl Module` (signatures already matched). `weekly_briefing` got `impl Module` adapter (delegates to `should_run_now`, flattens Option-tuple return). `project_briefs` stays out as per-project-regeneration shape needing a future companion trait. Registry now covers 7 of 8 native modules. 296 tests still pass. |
 | 2026-05-16 | B Stage 1 partial shipped: `i-dream domain list [--json]` CLI subcommand + widget bar "Dream Domains (N) →" submenu (`src/cli.rs`, `src/domain.rs` new, `src/main.rs`, `tools/menubar/i-dream-bar.swift`). Widget enumerates registered domains by shelling out to the CLI on menu open — stateless about the domain set; Stage 2 of A picks up automatically. Deferred from B Stage 1: cadence override write-back, FSEvents reload, `_all_` reset. |
@@ -444,7 +444,7 @@ After every status transition, also update:
 | ~2026-05-19/21 | v0.4.1 line: D8/D11 widget polish (auto-promoted intentions in HUD), M17 daemon-side auto-snapshot, clippy/fmt sweep, daemon test coverage. See CHANGELOG. |
 | 2026-05-21 | **Grounded external dream prompts.** Found the external-domain dream prompt only sent event id+ts — the LLM was asked to find patterns in content it never received (insights plausible but ungrounded). Added manifest `prompt_fields` (atone exposes slug/severity/issue/cause/fix) + per-field truncation. Verified live: a 4-event atone delta produced insights citing real event ids, replacing synthetic-evidence output. Also: severity→confidence calibration (prompt-side weighting + cross-domain severity threading); dropped a deterministic per-domain confidence floor as inert (no consumer reads it). TLDR de-dup investigated → already single-sourced, no change. Pushed. |
 | 2026-05-31 | **Widget rebuild SHIPPED** (Tier 0+1+2, merged `fdc527d`). The owner's biggest pain, on a new Mac. Non-blocking `DataStore` (menu-open does zero sync disk reads), menu re-topped with reflect/review **outcome** (not vanity activity), ~560 lines dead code removed + 6 menu items cut + frequency 12→4 presets + insight rows wrapped + fonts unified + plan-ref comments stripped. Added `i-dream reflect --json`. Skeptical-review caught 5 missed sync reads + a trend-drift risk + a pipe-deadlock — all fixed. Graph-view dedup deferred (untestable refactor). Process note: a parallel session sharing the git checkout commingled branches; resolved by merging the combined line (incl. 2 audit/dream-pass fixes) to master. |
-| 2026-05-25 | **Widget audit** — 3 parallel grounded passes (UX, fault-tolerance, architecture+perf) on the 9,554-line `i-dream-bar.swift`. Convergent: it shows *activity* not *outcome* (reflect/review unwired, 0 calls); clunk + freeze share one root cause (a blocking subprocess on the main thread, `:5800`); accretion is structural (450-line hard-coded menu + duplicated load); blast radius is contained (safe). Full plan + pickup context in [`docs/22`](./22-widget-audit.md): tiered, felt-value-first, **rewire+subtract not rewrite**. Recommended: Tier 0+1+2 (wire reflect/review + non-blocking DataStore + cut ~1500 lines), defer decomposition. **Not started.** Also wrote `~/.claude/i-dream/MIGRATION.md` (bring the dreaming data to a new Mac). |
-| 2026-05-24/25 | **Felt-value pivot** (user: "claude keeps adding features without a felt improvement; I have no idea how the dreamt stuff helps"). Reframed around closing the dream→behavior loop, value-first not feature-first. Shipped: (1) sharpened the SessionStart injection — actionable prechecks instead of bare slugs, filtered out i-dream's self-referential rules, 🔴 blind-spot escalation for patterns recurring despite warnings (in `~/.claude/scripts/dream/dream-insights.sh`); (2) `i-dream reflect` — audits whether guidance lands (recurrence trend per pattern); (3) `i-dream review` + Monday-09:00 cron + Calendar event — the weekly review comes TO the user (push, since they never log out). `#1`+`#2` of the felt-value goals now whole. Hook-graduation ("better option") explored + designed in [`docs/21`](./21-hook-graduation.md) but **gated, not built** — awaits real-data validation that the soft escalation isn't enough. |
+| 2026-05-25 | **Widget audit** — 3 parallel grounded passes (UX, fault-tolerance, architecture+perf) on the 9,554-line `i-dream-bar.swift`. Convergent: it shows *activity* not *outcome* (reflect/review unwired, 0 calls); clunk + freeze share one root cause (a blocking subprocess on the main thread, `:5800`); accretion is structural (450-line hard-coded menu + duplicated load); blast radius is contained (safe). Full plan + pickup context in [`docs/22`](22-widget-audit.md): tiered, felt-value-first, **rewire+subtract not rewrite**. Recommended: Tier 0+1+2 (wire reflect/review + non-blocking DataStore + cut ~1500 lines), defer decomposition. **Not started.** Also wrote `~/.claude/i-dream/MIGRATION.md` (bring the dreaming data to a new Mac). |
+| 2026-05-24/25 | **Felt-value pivot** (user: "claude keeps adding features without a felt improvement; I have no idea how the dreamt stuff helps"). Reframed around closing the dream→behavior loop, value-first not feature-first. Shipped: (1) sharpened the SessionStart injection — actionable prechecks instead of bare slugs, filtered out i-dream's self-referential rules, 🔴 blind-spot escalation for patterns recurring despite warnings (in `~/.claude/scripts/dream/dream-insights.sh`); (2) `i-dream reflect` — audits whether guidance lands (recurrence trend per pattern); (3) `i-dream review` + Monday-09:00 cron + Calendar event — the weekly review comes TO the user (push, since they never log out). `#1`+`#2` of the felt-value goals now whole. Hook-graduation ("better option") explored + designed in [`docs/21`](21-hook-graduation.md) but **gated, not built** — awaits real-data validation that the soft escalation isn't enough. |
 | 2026-05-23 | **V2 batch** (4 features, all reviewed + fixed): scheduled dream-pass cron + weekly-audit cron (cron.rs generalized to a JOBS registry; `audit run --non-interactive` stages proposals); `i-dream thread {add,list,resolve,reopen}` (B Stage 7, digest "Open threads" now live); `i-dream board` static 2×2 dashboard (B Stage 4 half). **claude-audit went live** — its agent built + activated the hook-feedback system since the 05-22 staging; the board surfaced it, validation passed (grounded insights + first live cross-domain severity-weighted join: hook slugs ↔ atone mistake slugs). 350 tests. |
 | 2026-05-22 | **Item #6: ingestion contract.** `docs/20-ingestion-contract.md` + `i-dream contract [--install]` (embedded via include_str!, single source → `~/.claude/i-dream/CONTRACT.md`). Generalized severity ranking via manifest `severity_order` so domains own their scale (atone S1/S2/S3 default unchanged) — surfaced by dogfooding the contract. **First cross-system handoff:** claude-audit (hook-usage feedback) filled the integration request; key finding = its data isn't built yet, so staged-not-live per contract §8. Manifest+prompt+ACTIVATION staged. Two focused skeptical-reviews, all findings fixed (incl. a cross-domain prompt legend that stayed atone-specific after the rank generalization). 340 tests. Pushed. |

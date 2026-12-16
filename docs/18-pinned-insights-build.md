@@ -5,17 +5,17 @@
 > **Status:** spec, ready to build · **Date:** 2026-05-17
 > **Author:** claude (spec session)
 > **Companions:**
-> - [`14-dreaming-plugins.md`](./14-dreaming-plugins.md) — substrate. Pinned
+> - [`14-dreaming-plugins.md`](14-dreaming-plugins.md) — substrate. Pinned
 >   insights ship as a dream-domain plugin called `pinned`.
-> - [`15-roadmap.md`](./15-roadmap.md) — roadmap item #4.
-> - [`16-consolidation-build.md`](./16-consolidation-build.md) — Section 3
+> - [`15-roadmap.md`](history/15-roadmap.md) — roadmap item #4.
+> - [`16-consolidation-build.md`](history/16-consolidation-build.md) — Section 3
 >   ("Pinned from sessions") of the daily digest consumes this.
-> - [`17-plugin-author-guide.md`](./17-plugin-author-guide.md) — the general
+> - [`17-plugin-author-guide.md`](17-plugin-author-guide.md) — the general
 >   how-to that this design instantiates.
 
 This doc tells you **what to build, in what order, with acceptance checks.**
 Spec decisions were locked in a 2-question conversation on 2026-05-17 (after
-3 earlier framing questions in `docs/15-roadmap.md` C section).
+3 earlier framing questions in `docs/history/15-roadmap.md` C section).
 
 ---
 
@@ -540,10 +540,10 @@ see the active.md → digest mapping with real content).
 
 ## 9. Pointers
 
-- Companion: [`14-dreaming-plugins.md`](./14-dreaming-plugins.md) (substrate)
-- Companion: [`16-consolidation-build.md`](./16-consolidation-build.md) §3.4
+- Companion: [`14-dreaming-plugins.md`](14-dreaming-plugins.md) (substrate)
+- Companion: [`16-consolidation-build.md`](history/16-consolidation-build.md) §3.4
   (where Section 3 lives in the digest schema)
-- Author guide: [`17-plugin-author-guide.md`](./17-plugin-author-guide.md)
+- Author guide: [`17-plugin-author-guide.md`](17-plugin-author-guide.md)
 - Worked-example plugins: atone at `~/.claude/atone/`, affirm at
   `~/.claude/affirm/`
 - Sibling pattern (sub-agent rule for skill output):

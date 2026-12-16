@@ -96,9 +96,9 @@ Both modes record `tokens_used` per cycle into `dreams/journal.jsonl` and the in
 
 - [`src/api.rs`](../src/api.rs) — `ClaudeClient::new()` (API), `ClaudeClient::new_subprocess(path)` (CLI), `analyze(...)` (the dispatch)
 - [`src/config.rs`](../src/config.rs) — `BudgetConfig` struct
-- [`src/daemon.rs`](../src/daemon.rs:127) — module init that picks the mode
+- [`src/daemon.rs`](../src/daemon.rs) — module init that picks the mode
 
 ## See also
 
-- [Menubar widget](06-menubar-widget.md) — the About tab shows mode + token totals
+- [Menubar widget](history/06-menubar-widget.md) — the About tab shows mode + token totals
 - [.env.example](../.env.example) — every env var documented

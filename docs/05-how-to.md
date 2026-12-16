@@ -1,8 +1,7 @@
 # i-dream — How-To Guide
 
-i-dream is a background daemon that processes your Claude Code sessions while you sleep.
-It runs 3-phase dream cycles (SWS → REM → Wake) to extract patterns, form associations,
-and promote insights about your work style.
+Common tasks with the command line and the menu bar app. For what i-dream is, read the
+[README](../README.md).
 
 ---
 
@@ -24,7 +23,7 @@ i-dream service start
 # OR: use "Restart daemon" in the widget's Settings pane
 ```
 
-After a few sessions with Claude Code, the daemon will automatically process them overnight.
+From then on it reads your finished sessions by itself. The first weekly page needs about a week of them.
 
 ---
 
@@ -67,7 +66,6 @@ i-dream dream                    # manually trigger a full dream cycle (sws+rem+
 i-dream dream sws                # run only the SWS phase (cheap, frequent)
 i-dream dashboard --no-open      # regenerate ~/.claude/subconscious/dashboard.html only
 i-dream brief-projects           # generate per-project SessionStart briefs (D6)
-i-dream briefing --force         # synthesize the Sunday morning briefing now (D4)
 i-dream graph-metrics --snapshot # write dreams/graph-metrics.json + snapshot
 i-dream widget start             # launch the installed menu bar widget
 i-dream widget logs              # tail ~/Library/Logs/i-dream-bar/i-dream-bar.log
