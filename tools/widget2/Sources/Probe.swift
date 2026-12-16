@@ -64,7 +64,8 @@ enum Probe {
             guard FileManager.default.isExecutableFile(atPath: lm) else { log.append("NOTE dropdown 540 \(name): lm not installed, You not read"); return }
             let res = Runner.run(lm, ["see", file.path, "--ocr"], timeout: 90)
             let text = String(decoding: res.out, as: UTF8.self).lowercased()
-            let seen = text.contains("waits on you") || text.contains("nothing waits")
+            // The section holds a waiting page, a mistake that needs a hook, or neither.
+            let seen = text.contains("waits on you") || text.contains("nothing waits") || text.contains("needs a hook")
             log.append(seen ? "PASS dropdown 540 \(name): the You section is on screen without scrolling"
                             : "FAIL dropdown 540 \(name): no You section in the first 540 pt (read: \(text.replacingOccurrences(of: "\n", with: " ").prefix(160)))")
         }

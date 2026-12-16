@@ -49,6 +49,18 @@ struct ConfigDoc: Decodable {
     }
     struct Fixed: Decodable { var name: String; var value: Double; var unit: String }
     struct Settable: Decodable { var key: String; var applies: String }
+    /// The gcc daily run, when it is in charge of when i-dream's jobs start.
+    struct DailyRun: Decodable {
+        struct Settings: Decodable {
+            var first_at: String; var second_at: String; var tuesday_at: String
+            var usage_limit: Int; var triage_cap: Int; var snooze_until: String
+        }
+        struct Job: Decodable { var name: String; var says: String; var state: String; var reason: String? }
+        var settings: Settings
+        var held: String?
+        var next: String
+        var jobs: [Job]
+    }
     var schema: Int
     var config_path: String
     var settings_path: String
@@ -58,6 +70,7 @@ struct ConfigDoc: Decodable {
     var schedules: [Schedule]
     var fixed: [Fixed]
     var settable: [Settable]
+    var daily_run: DailyRun?
 
     func applies(_ key: String) -> String? { settable.first { $0.key == key }?.applies }
 }
@@ -331,7 +344,8 @@ struct ControlsTab: View {
                 .labelsHidden().frame(width: 90)
             }
             Divider()
-            ForEach(d.schedules, id: \.name) { sc in
+            if let run = d.daily_run { dailyRun(run, d) }
+            ForEach(d.daily_run == nil ? d.schedules : [], id: \.name) { sc in
                 ControlRow(title: scheduleTitle(sc), detail: scheduleDetail(sc)) {
                     Toggle("", isOn: Binding(get: { s.isOn(sc, jobs: jobs) }, set: { s.setSchedule(sc.name, on: $0) }))
                         .toggleStyle(.switch).labelsHidden()
@@ -340,6 +354,80 @@ struct ControlsTab: View {
                 }
             }
         }
+    }
+
+    // The gcc daily run: when it starts, when it holds back, and a pause.
+
+    private static let halfHours = (0..<48).map { String(format: "%02d:%02d", $0 / 2, $0 % 2 * 30) }
+
+    @ViewBuilder private func dailyRun(_ run: ConfigDoc.DailyRun, _ d: ConfigDoc) -> some View {
+        let c = run.settings
+        ControlRow(title: "Daily run", detail: todayText(run), applies: d.applies("daily_run.first_at")) {
+            timePicker("daily_run.first_at", c.first_at, Self.halfHours.filter { $0 < c.second_at })
+        }
+        ControlRow(title: "Second try", detail: "Runs only what the first run did not finish", applies: d.applies("daily_run.second_at")) {
+            timePicker("daily_run.second_at", c.second_at, Self.halfHours.filter { $0 > c.first_at })
+        }
+        ControlRow(title: "Tuesday run", detail: "Weekly and monthly jobs, ready for your review", applies: d.applies("daily_run.tuesday_at")) {
+            timePicker("daily_run.tuesday_at", c.tuesday_at, Self.halfHours)
+        }
+        Divider()
+        ControlRow(title: "Weekly usage limit", detail: run.held.map { "Holding now: \($0)" } ?? "Jobs that use Claude wait above this",
+                   applies: d.applies("daily_run.usage_limit")) {
+            choice("daily_run.usage_limit", c.usage_limit, [50, 60, 70, 80, 85, 90, 95, 100]) { "\($0)%" }
+        }
+        ControlRow(title: "Sessions triaged a day", detail: "Three times as many when catching up", applies: d.applies("daily_run.triage_cap")) {
+            choice("daily_run.triage_cap", c.triage_cap, [0, 5, 10, 15, 20, 30]) { $0 == 0 ? "none" : "\($0)" }
+        }
+        let paused = !c.snooze_until.isEmpty && c.snooze_until > Self.dayStamp(Date())
+        ControlRow(title: "Pause", detail: paused ? "Paused until \(Self.dayName(c.snooze_until)). Backups still run" : "Backups still run while paused",
+                   applies: d.applies("daily_run.snooze")) {
+            if paused {
+                Button("Resume") { s.set("daily_run.snooze", "0") }
+            } else {
+                Menu("Pause for") {
+                    ForEach([(1, "1 day"), (3, "3 days"), (7, "1 week"), (14, "2 weeks")], id: \.0) { days, label in
+                        Button(label) { s.set("daily_run.snooze", String(days)) }
+                    }
+                }
+                .frame(width: 110)
+            }
+        }
+    }
+
+    private func timePicker(_ key: String, _ now: String, _ times: [String]) -> some View {
+        Picker("", selection: Binding(get: { now }, set: { s.set(key, $0) })) {
+            ForEach(times.contains(now) ? times : (times + [now]).sorted(), id: \.self) { Text($0).tag($0) }
+        }
+        .labelsHidden().frame(width: 90)
+    }
+
+    private func choice(_ key: String, _ now: Int, _ values: [Int], _ label: @escaping (Int) -> String) -> some View {
+        Picker("", selection: Binding(get: { now }, set: { s.set(key, String($0)) })) {
+            ForEach(values.contains(now) ? values : (values + [now]).sorted(), id: \.self) { Text(label($0)).tag($0) }
+        }
+        .labelsHidden().frame(width: 90)
+    }
+
+    /// Today's results in counts, then the next start: "9 done, 2 held · next today at 19:00".
+    private func todayText(_ run: ConfigDoc.DailyRun) -> String {
+        let counts = ["done", "failed", "held", "waiting", "running"].compactMap { state -> String? in
+            let n = run.jobs.filter { $0.state == state }.count
+            return n == 0 ? nil : "\(n) \(state)"
+        }
+        return (counts.isEmpty ? "" : "Today: " + counts.joined(separator: ", ") + " · ") + "next \(run.next)"
+    }
+
+    private static func dayStamp(_ d: Date) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: d)
+    }
+
+    private static func dayName(_ stamp: String) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: stamp) else { return stamp }
+        f.dateFormat = "EEE d MMM"
+        return f.string(from: d)
     }
 
     private func scheduleTitle(_ sc: ConfigDoc.Schedule) -> String {
@@ -529,6 +617,10 @@ struct AllSettingsTab: View {
         "match_threshold": "Match threshold", "output_tokens_5h": "5-hour limit", "output_tokens_7d": "7-day limit",
         "warn_pct": "Warn at",
     ]
+    private static let scheduleNames: [String: String] = [
+        "i-dream-reader-daily": "Daily recon", "i-dream-reader-weekly": "Weekly reader run",
+        "gcc-daily": "Daily run", "gcc-daily-second": "Second try", "gcc-tuesday": "Tuesday run",
+    ]
     private static let fixedNames: [String: String] = [
         "reader_items_per_page": "Reader items per page", "reader_refile_after": "A filed item may return after",
         "pattern_store_cap": "Patterns kept at most", "nudge_decay_window": "Nudge effect window",
@@ -565,7 +657,7 @@ struct AllSettingsTab: View {
                     row("From settings.json", d.idle.override_hours.map(hoursText) ?? "not set")
                     rows(d.config["idle"], skip: [])
                     ForEach(d.schedules, id: \.name) { sc in
-                        row(sc.name.hasSuffix("daily") ? "Daily recon" : "Weekly reader run",
+                        row(Self.scheduleNames[sc.name] ?? sc.name,
                             humanSchedule(sc.fire_at) + (s.isOn(sc, jobs: jobs) ? "" : " (paused)"))
                     }
                 }

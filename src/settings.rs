@@ -50,7 +50,7 @@ pub const SETTABLE: [(&str, Applies); 9] = [
 
 /// Settings of the gcc daily run, which now starts i-dream's jobs. It owns them
 /// and the schedule behind them, so a change is handed to its own command.
-const DAILY_RUN: [&str; 5] = ["first_at", "second_at", "tuesday_at", "usage_limit", "triage_cap"];
+const DAILY_RUN: [&str; 6] = ["first_at", "second_at", "tuesday_at", "usage_limit", "triage_cap", "snooze"];
 
 /// The reader's scheduled jobs, by their gcc-schedule names: the daily run's
 /// three slots once it is on, the reader's own two before that.
@@ -74,16 +74,40 @@ pub fn daily_run_is_on() -> bool {
     daily_run_settings().get("on").and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn set_daily_run(field: &str, value: &str) -> Result<()> {
+/// The old jobs the daily run switched off, which it would switch back on if turned off.
+pub fn replaced_by_daily_run() -> Vec<String> {
+    let s = daily_run_settings();
+    if s.get("on").and_then(Value::as_bool) != Some(true) {
+        return vec![];
+    }
+    let names = s.get("switched_off").and_then(Value::as_array).cloned().unwrap_or_default();
+    names.iter().filter_map(|n| n.as_str().map(String::from)).collect()
+}
+
+fn daily_run(args: &[&str]) -> Result<String> {
     let tool = expand_tilde(Path::new("~/.claude/scripts/daily-run/gcc-daily"));
-    let out = Command::new(&tool)
-        .args(["set", field, value])
-        .output()
-        .with_context(|| format!("run {}", tool.display()))?;
+    let out = Command::new(&tool).args(args).output().with_context(|| format!("run {}", tool.display()))?;
     if !out.status.success() {
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// The daily run's settings and today's results, or null when it is not in charge here.
+fn daily_run_report() -> Value {
+    if !daily_run_is_on() {
+        return Value::Null;
+    }
+    daily_run(&["status", "--json"]).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+}
+
+/// The gcc-daily command behind one setting. Snoozing for 0 days ends a snooze.
+fn daily_run_args<'a>(field: &'a str, value: &'a str) -> Vec<&'a str> {
+    match (field, value) {
+        ("snooze", "0") => vec!["resume"],
+        ("snooze", v) => vec!["snooze", v],
+        (f, v) => vec!["set", f, v],
+    }
 }
 
 /// Change one allowlisted setting. The idle threshold goes to settings.json,
@@ -94,7 +118,7 @@ pub fn set(config_path: &Path, key: &str, value: &str) -> Result<Applies> {
     if let Some(field) = key.strip_prefix("daily_run.")
         && DAILY_RUN.contains(&field)
     {
-        set_daily_run(field, value)?;
+        daily_run(&daily_run_args(field, value))?;
         return Ok(Applies::Live);
     }
     let Some((_, applies)) = SETTABLE.iter().find(|(k, _)| *k == key) else {
@@ -247,7 +271,7 @@ pub fn report(config: &Config, config_path: &Path) -> Result<Value> {
             "effective_hours": user.effective_threshold_hours(config.idle.threshold_hours),
         },
         "hooks_installed": hooks,
-        "daily_run": daily_run_settings(),
+        "daily_run": daily_run_report(),
         "schedules": schedules,
         "fixed": fixed,
         "settable": settable,
@@ -309,6 +333,13 @@ mod tests {
     fn rejects_keys_outside_the_allowlist() {
         let err = set(Path::new("/nonexistent.toml"), "hooks.stop", "false").unwrap_err();
         assert!(err.to_string().contains("not settable"));
+    }
+
+    #[test]
+    fn a_snooze_of_zero_days_resumes_the_daily_run() {
+        assert_eq!(daily_run_args("snooze", "0"), ["resume"]);
+        assert_eq!(daily_run_args("snooze", "3"), ["snooze", "3"]);
+        assert_eq!(daily_run_args("first_at", "10:30"), ["set", "first_at", "10:30"]);
     }
 
     #[test]

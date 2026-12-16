@@ -784,6 +784,14 @@ fn atone_weeks(log: &str, now: chrono::DateTime<chrono::Utc>, n: usize) -> Vec<(
 /// the i-dream repo; the daily recon is a plain command.
 fn manual_run(name: &str) -> Option<(String, String)> {
     match name {
+        "gcc-daily" | "gcc-daily-second" => Some((
+            "~/.claude/scripts/daily-run/gcc-daily run".into(),
+            "Runs whatever today still owes, one job at a time, and prints each result.".into(),
+        )),
+        "gcc-tuesday" => Some((
+            "~/.claude/scripts/daily-run/gcc-daily run --tuesday".into(),
+            "Runs whatever today and this week still owe, one job at a time.".into(),
+        )),
         "i-dream-reader-daily" => Some((
             "i-dream reader recon".into(),
             "Joins every signal stream and runs the extractors; their Claude calls are headless and logged here.".into(),

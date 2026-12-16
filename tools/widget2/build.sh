@@ -54,6 +54,7 @@ mkdir -p "$HERE/build"
 [[ -d "$STAGE" ]] && trash "$STAGE"
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 
+source "$HERE/sdk.sh"
 /usr/bin/swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
   "${SOURCES[@]}" -o "$STAGE/Contents/MacOS/$APP_NAME"
 

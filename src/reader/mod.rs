@@ -997,11 +997,13 @@ pub fn scheduled_jobs() -> Vec<ScheduledJob> {
         return vec![];
     };
     let Some(map) = v.as_object() else { return vec![] };
+    let replaced = crate::settings::replaced_by_daily_run();
     let mut out: Vec<ScheduledJob> = map
         .values()
         .filter_map(|j| {
             let name = j.get("name")?.as_str()?.to_string();
-            if !(name.starts_with("i-dream") || name.starts_with("idream")) {
+            let ours = ["i-dream", "idream", "gcc-daily", "gcc-tuesday"].iter().any(|p| name.starts_with(p));
+            if !ours || replaced.contains(&name) {
                 return None;
             }
             let s = |k: &str| j.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();

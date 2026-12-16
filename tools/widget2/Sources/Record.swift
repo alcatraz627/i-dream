@@ -159,12 +159,21 @@ struct JobRow: Identifiable {
 
     /// Every job here spends model tokens, so running one early asks first and
     /// says what it costs.
-    var asksFirst: Bool { name.hasSuffix("reader-weekly") || name.hasSuffix("audit-monthly") || name.hasSuffix("reader-daily") }
+    var asksFirst: Bool { name.hasSuffix("reader-weekly") || name.hasSuffix("audit-monthly") || name.hasSuffix("reader-daily") || isDailyRun }
+
+    /// One of the gcc daily run's slots, which now start i-dream's jobs.
+    var isDailyRun: Bool { name.hasPrefix("gcc-daily") || name == "gcc-tuesday" }
 
     /// What running a review early does and what it costs, in the owner's terms.
     var runEarlyWarning: String {
         if name.hasSuffix("audit-monthly") {
             return "Raises the monthly audit card now, even outside the first week. Nothing spends until you start it from the card; the audit itself is an Opus session that costs about $10 to $20 of your Claude usage."
+        }
+        if isDailyRun {
+            let cost = name == "gcc-tuesday"
+                ? "Before Tuesday this is only the daily jobs. On a Tuesday it adds the weekly page and the review, which cost about $1 and $5.50 of your Claude usage. The review alone takes about 490,000 tokens."
+                : "i-dream's read used 48,477 tokens of your Claude usage on 16 December. Triage and the mistake review add to that."
+            return "Runs what is still owed and skips what is done. \(cost) Over your weekly limit, those jobs wait."
         }
         if name.hasSuffix("reader-daily") {
             return "Starts the daily recon now. It runs the paid pattern extractors, and a run has measured 47,000 to 67,000 tokens of your Claude usage."
@@ -381,7 +390,7 @@ struct Record {
     /// When failing outcomes are next re-judged: the daily reader run. Saying
     /// when keeps a red row from reading as a chore for the owner.
     var nextRecheck: Date? {
-        jobs.first { $0.name.hasSuffix("reader-daily") }.flatMap { $0.held ?? $0.next }
+        jobs.first { $0.name.hasSuffix("reader-daily") || $0.isDailyRun }.flatMap { $0.held ?? $0.next }
     }
 
     /// Why effect is not measured, in numbers from the atone log rather than a
@@ -792,7 +801,10 @@ enum RecordBuilder {
         s.jobs.compactMap { j in
             guard let name = j.name else { return nil }
             let (title, what): (String, String) =
-                name.hasSuffix("reader-daily") ? ("Daily recon", "reads every signal, runs the pattern extractors, picks up your answers")
+                name == "gcc-daily" ? ("Daily run", "backups, i-dream's daily read, triage and the mistake review, one at a time")
+                : name == "gcc-daily-second" ? ("Second try", "runs only what the first run did not finish")
+                : name == "gcc-tuesday" ? ("Tuesday run", "weekly and monthly jobs, ready for your review")
+                : name.hasSuffix("reader-daily") ? ("Daily recon", "reads every signal, runs the pattern extractors, picks up your answers")
                 : name.hasSuffix("reader-weekly") ? ("Weekly review", "names this week's strongest findings on a page for you")
                 : name.hasSuffix("audit-monthly") ? ("Monthly audit", "raises the audit card; acts only in the first week of a month")
                 : (name, j.desc ?? "")
