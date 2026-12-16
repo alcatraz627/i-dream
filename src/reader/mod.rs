@@ -909,6 +909,8 @@ pub async fn daily(
     state.extractors_retry = next_extractor_retry(state.extractors_retry.take(), &extracted, Utc::now());
     state.save()?;
     let retry = match state.weekly_pending_since {
+        // The gcc daily run keeps the weekly run due until it is done.
+        _ if crate::settings::daily_run_is_on() => None,
         Some(t) if now - t < chrono::Duration::hours(48) => {
             Some(run_weekly(config, store, now, since, false, false).await?)
         }

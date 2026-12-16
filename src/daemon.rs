@@ -1748,6 +1748,10 @@ const EXTRACTOR_RETRY_SPACING: Duration = Duration::from_secs(20 * 60);
 /// truly awake. The child is the full nightly job, which updates or clears the
 /// retry record itself.
 fn retry_extractors_if_due(last_spawn: &mut Option<tokio::time::Instant>) {
+    // The gcc daily run retries this job itself; a second retry here would pay twice.
+    if crate::settings::daily_run_is_on() {
+        return;
+    }
     let Some(retry) = crate::reader::ReaderState::load().extractors_retry else {
         return;
     };

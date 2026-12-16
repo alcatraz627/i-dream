@@ -48,16 +48,58 @@ pub const SETTABLE: [(&str, Applies); 9] = [
     ("limits.warn_pct", Applies::Restart),
 ];
 
-/// The reader's two scheduled jobs, by their gcc-schedule names.
-const SCHEDULES: [&str; 2] = ["i-dream-reader-daily", "i-dream-reader-weekly"];
+/// Settings of the gcc daily run, which now starts i-dream's jobs. It owns them
+/// and the schedule behind them, so a change is handed to its own command.
+const DAILY_RUN: [&str; 5] = ["first_at", "second_at", "tuesday_at", "usage_limit", "triage_cap"];
+
+/// The reader's scheduled jobs, by their gcc-schedule names: the daily run's
+/// three slots once it is on, the reader's own two before that.
+fn schedules() -> &'static [&'static str] {
+    if daily_run_is_on() {
+        &["gcc-daily", "gcc-daily-second", "gcc-tuesday"]
+    } else {
+        &["i-dream-reader-daily", "i-dream-reader-weekly"]
+    }
+}
+
+fn daily_run_settings() -> Value {
+    std::fs::read_to_string(expand_tilde(Path::new("~/.claude/state/daily-run/settings.json")))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// Whether the gcc daily run has taken over the reader's schedule and retries.
+pub fn daily_run_is_on() -> bool {
+    daily_run_settings().get("on").and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn set_daily_run(field: &str, value: &str) -> Result<()> {
+    let tool = expand_tilde(Path::new("~/.claude/scripts/daily-run/gcc-daily"));
+    let out = Command::new(&tool)
+        .args(["set", field, value])
+        .output()
+        .with_context(|| format!("run {}", tool.display()))?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
 
 /// Change one allowlisted setting. The idle threshold goes to settings.json,
 /// which the daemon re-reads live; everything else is edited in place in
 /// config.toml so comments survive, and the result is parsed before it is
 /// written.
 pub fn set(config_path: &Path, key: &str, value: &str) -> Result<Applies> {
+    if let Some(field) = key.strip_prefix("daily_run.")
+        && DAILY_RUN.contains(&field)
+    {
+        set_daily_run(field, value)?;
+        return Ok(Applies::Live);
+    }
     let Some((_, applies)) = SETTABLE.iter().find(|(k, _)| *k == key) else {
-        let keys: Vec<&str> = SETTABLE.iter().map(|(k, _)| *k).collect();
+        let mut keys: Vec<String> = SETTABLE.iter().map(|(k, _)| k.to_string()).collect();
+        keys.extend(DAILY_RUN.iter().map(|k| format!("daily_run.{k}")));
         bail!("{key} is not settable here; settable: {}", keys.join(", "));
     };
     // Two sets at once would each read the old file and one write would be lost.
@@ -175,7 +217,7 @@ pub fn report(config: &Config, config_path: &Path) -> Result<Value> {
     let hooks = crate::hooks::installed(config)?
         .map(|rows| rows.into_iter().map(|(e, on)| json!({ "event": e, "installed": on })).collect::<Vec<_>>());
 
-    let schedules: Vec<Value> = SCHEDULES.iter().map(|name| schedule(name)).collect();
+    let schedules: Vec<Value> = schedules().iter().map(|name| schedule(name)).collect();
 
     let fixed = json!([
         { "name": "reader_items_per_page", "value": crate::reader::land::MAX_ITEMS, "unit": "items" },
@@ -189,6 +231,8 @@ pub fn report(config: &Config, config_path: &Path) -> Result<Value> {
 
     let settable: Vec<Value> = SETTABLE
         .iter()
+        .map(|(k, a)| (k.to_string(), *a))
+        .chain(DAILY_RUN.iter().map(|k| (format!("daily_run.{k}"), Applies::Live)))
         .map(|(k, a)| json!({ "key": k, "applies": a.word() }))
         .collect();
 
@@ -203,6 +247,7 @@ pub fn report(config: &Config, config_path: &Path) -> Result<Value> {
             "effective_hours": user.effective_threshold_hours(config.idle.threshold_hours),
         },
         "hooks_installed": hooks,
+        "daily_run": daily_run_settings(),
         "schedules": schedules,
         "fixed": fixed,
         "settable": settable,

@@ -15,6 +15,10 @@
 # Billing: same lane as i-dream's own spawns (src/api.rs) — OAuth subscription,
 # ANTHROPIC_API_KEY removed from the env, cwd /tmp, no window.
 #
+# The daily run sets RR_DAYS=N: the sessions then come from the last N days' counts,
+# the five with the most signs of trouble, whether or not they are still open. They
+# are filed but not messaged, since most have ended.
+#
 # Test overrides: RR_PEERS_JSON (file with claude-ipc peers output) · RR_WINDOW_START
 # (epoch) · RR_MODEL · RR_MAX_CHARS · RR_DRY=1 (build prompts, spawn nothing) ·
 # RR_STATE · RR_LOG.
@@ -44,11 +48,24 @@ gate=$(bash "$HOME/.claude/scripts/cron/usage-gate.sh" 2>/dev/null) || {
 midnight=$(date -j -f '%H:%M:%S' '00:00:00' '+%s' 2>/dev/null || date -d 'today 00:00' '+%s')
 last=$(cat "$STATE" 2>/dev/null || echo 0)
 WINDOW_START="${RR_WINDOW_START:-$(( last > midnight ? last : midnight ))}"
+DAYS="${RR_DAYS:-}"
+DAYS_FILE="${RR_DAYS_FILE:-$HOME/.claude/sessions-domain/days.jsonl}"
+[ -n "$DAYS" ] && WINDOW_START="${RR_WINDOW_START:-$(( $(date +%s) - DAYS * 86400 ))}"
+meta() { [ -n "${GCC_SCHED_META:-}" ] && printf 'outcome=%s\nreason=%s\ndetail=%s\n' "$1" "$2" "$3" > "$GCC_SCHED_META"; return 0; }
 
 # Active sessions, cap 5. cli-* sessionIds are service registrations, not sessions.
 peers_json() {
   if [ -n "${RR_PEERS_JSON:-}" ]; then cat "$RR_PEERS_JSON"; else claude-ipc peers 2>/dev/null; fi
 }
+if [ -n "$DAYS" ]; then
+  from=$(date -j -f %s "$WINDOW_START" +%F)
+  # One row per session; the project column is already the transcript folder's name.
+  candidates=$(jq -rs --arg from "$from" '
+    map(select(.date >= $from and .owner_turns >= 3)) | group_by(.session)
+    | map({s: .[0].session, p: .[0].project,
+           w: (map(3*.corrections + 2*.repeats + .interrupts) | add), t: (map(.owner_turns) | add)})
+    | sort_by(-.w, -.t) | .[] | [.s[0:8], .s, .p] | @tsv' "$DAYS_FILE") || { meta failed counts "the session counts could not be read"; exit 1; }
+else
 candidates=$(peers_json | jq -r '
   [ .peers[]
     | select(.status != "offline" or ((now - (.lastSeen // 0)) < 7200))
@@ -56,6 +73,7 @@ candidates=$(peers_json | jq -r '
     | select(.sessionId != null and .cwd != null) ]
   | unique_by(.sessionId) | .[]
   | [ ((.sessionAliases // [.alias]) | last), .sessionId, .cwd ] | @tsv')
+fi
 # Apply the cap only to sessions that have a Claude transcript; peers without
 # one (Codex sessions) used to take slots and then be skipped.
 sessions=""
@@ -65,7 +83,7 @@ while IFS=$'\t' read -r a s c; do
   sessions+="$a"$'\t'"$s"$'\t'"$c"$'\n'
 done <<< "$candidates"
 sessions=$(printf '%s' "$sessions" | head -5)
-[ -z "$sessions" ] && { log "no active sessions; nothing to audit"; date +%s > "$STATE"; exit 0; }
+[ -z "$sessions" ] && { log "no active sessions; nothing to audit"; date +%s > "$STATE"; meta ok quiet "no sessions to read"; exit 0; }
 
 # The slugs already in use, most frequent first, so a nomination reuses one
 # instead of minting a near-twin.
@@ -134,16 +152,24 @@ $digest"
   fi
 
   local raw findings
-  raw=$(printf '%s' "$prompt" | env -u ANTHROPIC_API_KEY claude --print --model "$MODEL" \
-    --append-system-prompt "$OVERRIDE" --no-session-persistence 2>>"$LOG" || true)
+  if [ -n "${GCC_DAILY_RUN:-}" ] && ! wait=$("$HOME/.claude/scripts/daily-run/gcc-daily" may-spend); then
+    log "$alias: held, $wait"; HELD="$wait"; return 0
+  fi
+  if ! raw=$(printf '%s' "$prompt" | env -u ANTHROPIC_API_KEY "${RR_CLAUDE:-claude}" --print --model "$MODEL" \
+    --append-system-prompt "$OVERRIDE" --no-session-persistence 2>>"$LOG"); then
+    FAILED=$((FAILED+1)); log "$alias: the model call failed: $(printf '%s' "$raw" | head -c 120)"
+  fi
   findings=$(printf '%s' "$raw" | sed 's/^```json//; s/^```//; s/```$//' | jq -c '.[]?' 2>/dev/null)
   if [ -z "$findings" ]; then
     if printf '%s' "$raw" | rg -q "Not logged in|Please run /login|Invalid API key"; then
+      meta failed login "headless Claude is not logged in"
       log "$alias: AUTH-FAIL — headless claude cannot authenticate; aborting run LOUDLY (a login failure must never read as a quiet night)"; exit 1
     fi
     log "$alias: 0 findings (or unparseable output: $(printf '%s' "$raw" | head -c 120))"
+    READ=$((READ+1))
     return 0
   fi
+  READ=$((READ+1))
 
   # Owner ruling D7a (2026-09-18): file S3 only, and key the row by the session
   # uuid, not the lane alias. Alias-keyed rows were inherited by every successor
@@ -158,9 +184,10 @@ $digest"
       --cite "$(printf '%s' "$f" | jq -r '.cite // "-"')" \
       --run "$RUN_ID" >/dev/null && n=$((n+1))
   done <<< "$findings"
+  FOUND=$((FOUND+n))
   log "$alias: $n speculative atone(s) filed"
 
-  if [ "$n" -gt 0 ]; then
+  if [ "$n" -gt 0 ] && [ -z "$DAYS" ]; then
     claude-ipc register residue-review --service >/dev/null 2>&1 || true
     claude-ipc send --from residue-review --to "$alias" \
       "$n speculative S3 atone(s) from tonight's residue review ($RUN_ID). Resolve each: confirm (file the real /atone, then atone-speculative.sh confirm <id> --atone <mist-id>), agree with cited evidence (terminal), or refute with cited evidence. List: bash ~/.claude/scripts/atone-speculative.sh pending --session $sid" \
@@ -168,9 +195,14 @@ $digest"
   fi
 }
 
+READ=0 FOUND=0 FAILED=0 HELD=""
 while IFS=$'\t' read -r alias sid cwd; do
+  [ -n "$HELD" ] && break
   audit_one "$alias" "$sid" "$cwd"
 done <<< "$sessions"
 
+if [ -n "$HELD" ]; then meta ok held "$HELD"; exit 0; fi
+if [ "$FAILED" -gt 0 ]; then meta failed model_error "$FAILED of $(printf '%s\n' "$sessions" | rg -c .) model calls failed"; exit 1; fi
 date +%s > "$STATE"
+meta ok read "$READ sessions read, $FOUND serious mistakes put forward"
 log "run $RUN_ID complete"
