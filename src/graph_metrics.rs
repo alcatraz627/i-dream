@@ -367,6 +367,7 @@ mod tests {
             dismissed: false,
             auto_intention_id: None,
             patterns_linked_stable: Vec::new(),
+            last_seen: None,
         }
     }
 

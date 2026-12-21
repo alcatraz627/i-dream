@@ -1017,6 +1017,7 @@ mod tests {
             dismissed: false,
             auto_intention_id: None,
             patterns_linked_stable: Vec::new(),
+            last_seen: None,
         }
     }
 
@@ -1639,6 +1640,7 @@ mod relink_tests {
             dismissed: false,
             auto_intention_id: None,
             patterns_linked_stable: stable.iter().map(|s| s.to_string()).collect(),
+            last_seen: None,
         }
     }
 
@@ -1724,6 +1726,7 @@ mod relink_guard_tests {
             dismissed: false,
             auto_intention_id: None,
             patterns_linked_stable: stable.iter().map(|s| s.to_string()).collect(),
+            last_seen: None,
         }
     }
 
