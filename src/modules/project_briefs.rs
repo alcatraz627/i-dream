@@ -59,15 +59,34 @@ impl<'a> ProjectBriefsModule<'a> {
     /// Recover the directory behind an encoded id by walking the filesystem:
     /// at each level, pick the entry whose own encoding prefixes what is left.
     /// Returns `None` when no path on disk encodes to the id.
+    ///
+    /// It never lists a folder macOS guards, such as `~/Documents`: the read
+    /// can wait on a permission prompt nobody is there to answer. A project in
+    /// one is found by its transcript instead.
     pub fn decode_project_id(id: &str) -> Option<String> {
+        Self::decode_under(id, dirs::home_dir().as_deref())
+    }
+
+    fn decode_under(id: &str, home: Option<&std::path::Path>) -> Option<String> {
+        const GUARDED: [&str; 6] = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"];
+        let guarded: Vec<std::path::PathBuf> =
+            home.map(|h| GUARDED.iter().map(|g| h.join(g)).collect()).unwrap_or_default();
         // `/a/b-c`, `/a/b/c` and `/a/b.c` encode alike, so every match is
         // collected and a real project wins over a stray directory.
-        fn walk(dir: &std::path::Path, rest: &str, out: &mut Vec<std::path::PathBuf>) {
+        fn walk(
+            dir: &std::path::Path,
+            rest: &str,
+            guarded: &[std::path::PathBuf],
+            out: &mut Vec<std::path::PathBuf>,
+        ) {
             if out.len() >= 8 {
                 return;
             }
             if rest.is_empty() {
                 out.push(dir.to_path_buf());
+                return;
+            }
+            if guarded.iter().any(|g| g == dir) {
                 return;
             }
             let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -79,13 +98,13 @@ impl<'a> ProjectBriefsModule<'a> {
                 if rest == enc {
                     out.push(e.path());
                 } else if let Some(tail) = rest.strip_prefix(&format!("{enc}-")) {
-                    walk(&e.path(), tail, out);
+                    walk(&e.path(), tail, guarded, out);
                 }
             }
         }
         let rest = id.strip_prefix('-')?;
         let mut found = vec![];
-        walk(std::path::Path::new("/"), rest, &mut found);
+        walk(std::path::Path::new("/"), rest, &guarded, &mut found);
         let pick = found
             .iter()
             .find(|p| Self::is_real_project_dir(&p.to_string_lossy()))
@@ -635,6 +654,19 @@ mod real_dir_tests {
             Some(deep.to_str().unwrap())
         );
         assert_eq!(ProjectBriefsModule::decode_project_id("-no-such-place-here"), None);
+    }
+
+    #[test]
+    fn decode_never_lists_a_folder_macos_guards() {
+        let home = tempfile::tempdir().unwrap();
+        let find = |rel: &str| {
+            let dir = home.path().join(rel);
+            std::fs::create_dir_all(&dir).unwrap();
+            let id = ProjectBriefsModule::encode_cwd(dir.to_str().unwrap());
+            ProjectBriefsModule::decode_under(&id, Some(home.path()))
+        };
+        assert_eq!(find("Documents/app"), None);
+        assert!(find("Code/app").is_some());
     }
 
     #[test]
