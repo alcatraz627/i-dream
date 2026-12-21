@@ -5,7 +5,7 @@ call in the engine routes through one method, `ClaudeClient::analyze`
 (api.rs:210), so the nine call sites listed at the bottom are the complete set.
 Line references are as of commit `42eae64` (2026-07-17).
 
-> **Status 2026-11-02.** This page describes the 2026-07-17 engine. Since then `insight_digest.rs`, `weekly_briefing.rs`, `consolidation/dream_pass.rs` and `audit.rs` have been removed, and the dream-pass, digest, audit and briefing jobs are retired. The extractors (dreaming, metacognition, introspection) now run in the reader's daily recon ([`docs/32-reader-spec.md`](docs/32-reader-spec.md)), which also runs the paid extractors, usage-gated. The diagrams below still show the old flow, and the line references are not current.
+> **Status 2026-11-02.** This page describes the 2026-07-17 engine. Since then `insight_digest.rs`, `weekly_briefing.rs`, `consolidation/dream_pass.rs` and `audit.rs` have been removed, and the dream-pass, digest, audit and briefing jobs are retired. The extractors (dreaming, metacognition, introspection) now run in the reader's daily recon ([`docs/32-reader-spec.md`](../32-reader-spec.md)), which also runs the paid extractors, usage-gated. The diagrams below still show the old flow, and the line references are not current.
 
 Legend: **✦ = LLM call site** · everything unmarked is mechanical code.
 

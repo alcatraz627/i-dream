@@ -909,6 +909,8 @@ pub async fn daily(
     state.extractors_retry = next_extractor_retry(state.extractors_retry.take(), &extracted, Utc::now());
     state.save()?;
     let retry = match state.weekly_pending_since {
+        // The gcc daily run keeps the weekly run due until it is done.
+        _ if crate::settings::daily_run_is_on() => None,
         Some(t) if now - t < chrono::Duration::hours(48) => {
             Some(run_weekly(config, store, now, since, false, false).await?)
         }
@@ -995,11 +997,13 @@ pub fn scheduled_jobs() -> Vec<ScheduledJob> {
         return vec![];
     };
     let Some(map) = v.as_object() else { return vec![] };
+    let replaced = crate::settings::replaced_by_daily_run();
     let mut out: Vec<ScheduledJob> = map
         .values()
         .filter_map(|j| {
             let name = j.get("name")?.as_str()?.to_string();
-            if !(name.starts_with("i-dream") || name.starts_with("idream")) {
+            let ours = ["i-dream", "idream", "gcc-daily", "gcc-tuesday"].iter().any(|p| name.starts_with(p));
+            if !ours || replaced.contains(&name) {
                 return None;
             }
             let s = |k: &str| j.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
@@ -1165,7 +1169,8 @@ mod tests {
         let up = listener.local_addr().unwrap();
         assert!(page_ready(script.path(), up, wait).is_ok());
         drop(listener);
-        let down = page_ready(script.path(), up, wait).unwrap_err();
+        // not the port just closed: a process another test is starting can hold it open a moment longer
+        let down = page_ready(script.path(), "127.0.0.1:9".parse().unwrap(), wait).unwrap_err();
         assert!(format!("{down:#}").contains("is not answering"), "{down:#}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }

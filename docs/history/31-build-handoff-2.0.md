@@ -10,9 +10,9 @@ Read this first, then docs/29 (plan, rulings), docs/30 (model), and open the moc
 |---|---|
 | Plan, rulings D1–D14, M1–M4, Phase 1 table with row 1.0 done | `docs/29-i-dream-2.0-plan.md` |
 | Model, including §9 binding corrections from the gripe | `docs/30-widget-2.0-model.md` |
-| Final mock (round 4), one state record, every surface derived | `docs/mocks/widget-2.0-mock.html` (also served at `http://localhost:5106/dp/idream-2-0-r3/mocks-r4.html` while the kanban server runs) |
-| The 23 scripted checks, one or two per callout; run them against the served page | `docs/mocks/widget-2.0-checks.py` (`uv run --with playwright python3 <script> <out-dir> <url>`) |
-| The product gripe the mock answers (15 findings, 60 dead ends) | `docs/mocks/widget-2.0-round3-gripe.md` |
+| Final mock (round 4), one state record, every surface derived | `docs/history/mocks/widget-2.0-mock.html` (also served at `http://localhost:5106/dp/idream-2-0-r3/mocks-r4.html` while the kanban server runs) |
+| The 23 scripted checks, one or two per callout; run them against the served page | `docs/history/mocks/widget-2.0-checks.py` (`uv run --with playwright python3 <script> <out-dir> <url>`) |
+| The product gripe the mock answers (15 findings, 60 dead ends) | `docs/history/mocks/widget-2.0-round3-gripe.md` |
 | Owner callouts on the widget (15, open·claimed, gate clean on 2026-10-06) | `.claude/callouts.jsonl`; `bash ~/.claude/scripts/callouts/callouts.sh gate widget-2.0` |
 | Skeptical review of the plan, dispositions in docs/29 §10 | `.claude/output/20261006-1145-skeptical-review/review.md` |
 | Sibling UI recon (switchboard-mac, sys-monitor) with borrow/avoid table | `.claude/output/20261006-plan-2.0/ui-siblings-recon.md` |

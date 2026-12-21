@@ -35,6 +35,11 @@
       "type": "array",
       "items": { "type": "object", "required": ["name", "label", "registered", "loaded", "kind", "fire_at", "command"] }
     },
+    "daily_run": {
+      "type": ["object", "null"],
+      "description": "The gcc daily run's settings and today's results. Null or absent when it is not in charge of the schedule.",
+      "required": ["settings", "next", "jobs"]
+    },
     "fixed": {
       "type": "array",
       "items": { "type": "object", "required": ["name", "value", "unit"] }

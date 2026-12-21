@@ -18,7 +18,7 @@ everything before it. The governing rule for the whole wave is **reversible-only
 audited action**. Nothing here deletes, nothing here is unlogged, and every
 automatic action carries the token that undoes it.
 
-Plan of record: `docs/24-metabolism-plan.md` (items 12-16, the standing metrics,
+Plan of record: `docs/history/24-metabolism-plan.md` (items 12-16, the standing metrics,
 the keep-criteria, and the binding wrong-directions). This doc expands those
 into buildable steps and a validation contract; where the two disagree, docs/24
 wins and this doc is stale.

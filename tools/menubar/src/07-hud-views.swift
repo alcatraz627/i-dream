@@ -278,4 +278,4 @@ private class CalendarHeatMapView: NSView {
 // data layer, not per-tab formatting. SwiftUI lives ONLY inside the
 // dashboard window — menus stay pure AppKit (the sibling widget's A-3
 // lesson: hosting SwiftUI in NSMenuItem views crashes).
-// Design: docs/23-widget-v3-plan.md Stage 2.
+// Design: docs/history/23-widget-v3-plan.md Stage 2.

@@ -6,7 +6,7 @@ The first build of widget 2.0 (merge of branch `phase4-widget` into master, `too
 
 Owner, verbatim: "This dashboard and widget is a fucking joke the way this has been built." Then: "If there was specific fixing to be done I'd say that, but this is straight up so bad." Earlier the same day, of the reader decision page: "another failure signal".
 
-The next session rebuilds the widget from the approved mock (`docs/mocks/widget-2.0-mock.html`) and docs/30. The main agent does the work itself; it does not delegate the UI again.
+The next session rebuilds the widget from the approved mock (`docs/history/mocks/widget-2.0-mock.html`) and docs/30. The main agent does the work itself; it does not delegate the UI again.
 
 ## What the owner named
 

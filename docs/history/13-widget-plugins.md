@@ -7,11 +7,11 @@
 > **Scope:** This is the **secondary** pluggability axis — extending the
 > menu-bar UI. The **primary** axis (extending the core dreaming module
 > with new domains like atone, affirm, etc.) lives in
-> [`14-dreaming-plugins.md`](./14-dreaming-plugins.md). The two are
+> [`14-dreaming-plugins.md`](../14-dreaming-plugins.md). The two are
 > orthogonal: a dreaming-domain plugin produces consolidated content; a
 > widget plugin renders glanceable UI. A given domain may have both.
-> **Related:** [`06-menubar-widget.md`](./06-menubar-widget.md) — current widget
-> architecture. [`docs/rcas/20260515-widget-install-failures.md`](./rcas/20260515-widget-install-failures.md)
+> **Related:** [`06-menubar-widget.md`](06-menubar-widget.md) — current widget
+> architecture. [`docs/history/rcas/20260515-widget-install-failures.md`](rcas/20260515-widget-install-failures.md)
 > — the install/icon work that preceded this design.
 
 This doc tells you **what to build, in what order, with acceptance checks**.
@@ -166,7 +166,7 @@ output as code; the plugin never draws its own UI. JSON is the contract.*
 | `src/plugin.rs` | NEW — `i-dream plugin <subcommand>` impl. |
 | `src/cli.rs` | edit — add `Plugin(PluginAction)` to the top-level CLI enum. |
 | **DOCS** | |
-| `docs/13-widget-plugins.md` | this doc. |
+| `docs/history/13-widget-plugins.md` | this doc. |
 | `docs/14-plugin-author-guide.md` | NEW (Stage 5) — author-facing how-to. |
 
 **Legacy / unchanged:**
@@ -593,8 +593,8 @@ Goal: at least three real plugins ship, validating the protocol.
 | 5.2 | Build `claude-sessions` plugin — show count of active Claude Code sessions via WAL scan. | Visible in menu. |
 | 5.3 | Build `anthropic-spend` plugin — read API spend from `~/.claude/stats/` or `ccusage` CLI. | Visible in menu. |
 | 5.4 | Build `linear-inbox` plugin — Linear MCP query for unread issues assigned to user. | Visible in menu; updates on refresh. |
-| 5.5 | Write `docs/13-widget-plugins.md` (this doc) → graduate from "design" to "spec" status. | Doc updated. |
-| 5.6 | Update `docs/06-menubar-widget.md` to link the plugin system. | Reference present. |
+| 5.5 | Write `docs/history/13-widget-plugins.md` (this doc) → graduate from "design" to "spec" status. | Doc updated. |
+| 5.6 | Update `docs/history/06-menubar-widget.md` to link the plugin system. | Reference present. |
 
 ---
 
@@ -709,7 +709,7 @@ expensive. Spend extra design time on §3.2 before Stage 1 closes.
     metadata-in-comment-header pattern is simpler than ours but
     less structured. We deliberately diverge by using TOML.
   - xbar / bitbar — same lineage; same lessons.
-- Related RCA: `docs/rcas/20260515-widget-install-failures.md` — the
+- Related RCA: `docs/history/rcas/20260515-widget-install-failures.md` — the
   install/bundle/icon work that precedes this design. Read first
   if you're new to the widget.
 

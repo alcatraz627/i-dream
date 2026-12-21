@@ -381,10 +381,12 @@ pub(super) fn notes(answer: &str) -> HashMap<String, String> {
 }
 
 /// `T12b` into (`T12`, `b`). `T` marks a backlog card and `R` a re-check card.
+/// `W` marks a question the gcc's Tuesday review added to the page; it shares the
+/// line, and the review acts on it, so it is read here and then left alone.
 fn split_token(tok: &str) -> Option<(String, char)> {
     let code = tok.chars().last()?;
     let key = &tok[..tok.len() - code.len_utf8()];
-    let digits = key.strip_prefix(['T', 'R'])?;
+    let digits = key.strip_prefix(['T', 'R', 'W'])?;
     (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) && code.is_ascii_lowercase())
         .then(|| (key.to_string(), code))
 }
@@ -709,7 +711,7 @@ mod tests {
     #[test]
     fn answer_parsing_reads_the_pick_line_and_ignores_look_alikes() {
         let rows = rows();
-        let a = "idream reader 2026w48:\nT1c T4a\nT4 note: keep for the gallery work\n1: DISAGREE\nnotes:\nT2c in free text\n";
+        let a = "idream reader 2026w48:\nW1b T1c T4a\nT4 note: keep for the gallery work\n1: DISAGREE\nnotes:\nT2c in free text\n";
         let c = choices(a, &rows);
         assert_eq!((c["T1"].pick, c["T1"].explicit), (Pick::Reject, true));
         assert_eq!((c["T4"].pick, c["T4"].explicit), (Pick::Keep, true));

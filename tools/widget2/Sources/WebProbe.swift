@@ -1079,6 +1079,38 @@ enum WebProbe {
             _ = WebProbe.waitUntil(0.5) { false }
         }
 
+        /// Without the gcc daily run, i-dream's own schedules are switches: each says why it is off when the
+        /// scheduler tool is missing, and switching one runs gcc-schedule for it.
+        mutating func scheduleSwitchChecks(_ dash: WebDashboard, _ m: AppModel, _ cfg: ConfigDoc, _ rec: SettingsRecorder) {
+            func post(_ action: String, _ args: Any) -> [String: Any]? {
+                WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: a, args: g})", ["a": action, "g": args], wait: 8) as? [String: Any]
+            }
+            func page(_ body: String) -> Any? { WebProbe.js(dash.web, body) }
+            func idle() { _ = WebProbe.waitUntil(6) { m.settings.busy == nil }; _ = WebProbe.waitUntil(0.4) { false } }
+            let tool = m.settings.scheduleToolPath
+            m.settings.scheduleToolPath = { nil }
+            dash.refreshDoc()
+            _ = WebProbe.waitUntil(0.6) { false }
+            let sched = page("return app.settings.state().rows.filter((r) => r.kind === 'schedule').map((r) => [r.enabled, r.reason, document.querySelector('.st-row[data-key=\"' + r.key + '\"] [data-st=reason]')?.textContent ?? null])") as? [[Any]] ?? []
+            let name = cfg.schedules.first?.name ?? "none"
+            let e0 = rec.calls.count
+            let refusedSched = post("settings.schedule", ["name": name, "on": false])
+            check(!sched.isEmpty && sched.allSatisfy { ($0[safe: 0] as? Bool) == false && ($0[safe: 1] as? String) == "The gcc-schedule tool was not found" && ($0[safe: 2] as? String) == "The gcc-schedule tool was not found" }
+                  && refusedSched?["error"] as? String == "refused" && rec.calls.count == e0,
+                  "with no scheduler tool each schedule is off and says why, and the bridge refuses to switch it", "\(sched), reply \(refusedSched ?? [:])")
+            snapshot(dash, "native-settings-no-tool-\(tag).png")
+            m.settings.scheduleToolPath = tool
+            dash.refreshDoc()
+            _ = WebProbe.waitUntil(0.4) { false }
+            // With the tool: the page's switch pauses the schedule through gcc-schedule (recorded).
+            let t0 = rec.calls.count
+            let wasOn = (page("return app.settings.state().rows.find((r) => r.kind === 'schedule')?.value ?? null") as? Bool) ?? false
+            _ = page("document.querySelector('.st-row[data-kind=schedule] .st-switch')?.click(); return true")
+            idle()
+            let want = [["schedule.sh", wasOn ? "disable" : "enable", name]]
+            check(Array(rec.calls.dropFirst(t0)) == want, "a schedule's switch runs gcc-schedule for that schedule (recorded)", "\(rec.calls.dropFirst(t0)), want \(want)")
+        }
+
         /// Settings on the page, through the real bridge and Swift's SettingsModel, with every command
         /// it runs going to `SettingsRecorder`: a change saves and says so, a value the CLI turns down
         /// puts the field back, the usage guard's one switch sends two writes and names the one that
@@ -1191,29 +1223,21 @@ enum WebProbe {
                   "a restart-needing change shows Restart daemon; it runs service start (recorded) and the card goes",
                   "card \(pending), calls \(rec.calls.dropFirst(s0)), gone \(gone)")
 
-            // e. No scheduler tool: each schedule is off with its reason, in words, and the bridge refuses to switch it.
-            let tool = m.settings.scheduleToolPath
-            m.settings.scheduleToolPath = { nil }
-            dash.refreshDoc()
-            _ = WebProbe.waitUntil(0.6) { false }
-            let sched = page("return app.settings.state().rows.filter((r) => r.kind === 'schedule').map((r) => [r.enabled, r.reason, document.querySelector('.st-row[data-key=\"' + r.key + '\"] [data-st=reason]')?.textContent ?? null])") as? [[Any]] ?? []
-            let name = cfg.schedules.first?.name ?? "none"
-            let e0 = rec.calls.count
-            let refusedSched = post("settings.schedule", ["name": name, "on": false])
-            check(!sched.isEmpty && sched.allSatisfy { ($0[safe: 0] as? Bool) == false && ($0[safe: 1] as? String) == "The gcc-schedule tool was not found" && ($0[safe: 2] as? String) == "The gcc-schedule tool was not found" }
-                  && refusedSched?["error"] as? String == "refused" && rec.calls.count == e0,
-                  "with no scheduler tool each schedule is off and says why, and the bridge refuses to switch it", "\(sched), reply \(refusedSched ?? [:])")
-            snapshot(dash, "native-settings-no-tool-\(tag).png")
-            m.settings.scheduleToolPath = tool
-            dash.refreshDoc()
-            _ = WebProbe.waitUntil(0.4) { false }
-            // With the tool: the page's switch pauses the schedule through gcc-schedule (recorded).
-            let t0 = rec.calls.count
-            let wasOn = (page("return app.settings.state().rows.find((r) => r.kind === 'schedule')?.value ?? null") as? Bool) ?? false
-            _ = page("document.querySelector('.st-row[data-kind=schedule] .st-switch')?.click(); return true")
-            idle()
-            let want = [["schedule.sh", wasOn ? "disable" : "enable", name]]
-            check(Array(rec.calls.dropFirst(t0)) == want, "a schedule's switch runs gcc-schedule for that schedule (recorded)", "\(rec.calls.dropFirst(t0)), want \(want)")
+            // e. With the gcc daily run in charge, its card changes a time through `config set` and refuses a bad one.
+            if cfg.daily_run != nil {
+                let keys = ["first_at", "second_at", "tuesday_at", "usage_limit", "triage_cap", "snooze"].map { "daily_run.\($0)" }
+                let shown = page("return app.settings.state().rows.map((r) => r.key)") as? [String] ?? []
+                check(keys.allSatisfy(shown.contains) && !shown.contains { $0.hasPrefix("gcc-") }, "the daily run's six settings are on the page, its slots are not switches", "\(shown)")
+                let d0 = rec.calls.count
+                _ = page("const s = document.querySelector('.st-select[data-key=\"daily_run.first_at\"]'); s.value = '10:30'; s.dispatchEvent(new Event('change', {bubbles: true})); return true")
+                idle()
+                check(rec.calls.dropFirst(d0).map { Array($0.dropFirst()) } == [["config", "set", "daily_run.first_at", "10:30"]],
+                      "picking a time for the daily run runs one config set (recorded)", "\(rec.calls.dropFirst(d0))")
+                let d1 = rec.calls.count
+                let bad = [("first_at", "25:00"), ("second_at", "soon"), ("usage_limit", "101"), ("triage_cap", "-1"), ("snooze", "paused")]
+                    .map { post("settings.set", ["key": "daily_run.\($0.0)", "value": $0.1])?["error"] as? String }
+                check(bad.allSatisfy { $0 == "refused" } && rec.calls.count == d1, "a time or number the daily run cannot take is refused, and nothing runs", "\(bad)")
+            } else { scheduleSwitchChecks(dash, m, cfg, rec) }
 
             // f. Refusals: a key the report cannot set, a value of the wrong type, an unknown schedule, an unbuilt look, a palette of the other scheme.
             let f0 = rec.calls.count, d0 = sr(dash)

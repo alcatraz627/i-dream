@@ -405,7 +405,10 @@ fn write_report(dir: &Path, report_md: &str) -> Result<()> {
     let md = dir.join("page.md");
     std::fs::write(&md, report_md)?;
     let kit = crate::config::expand_tilde(Path::new("~/.claude/scripts/pages/pagekit.py"));
-    let out = std::process::Command::new("uv")
+    // The scheduler's search path leaves out ~/.local/bin, where uv installs itself.
+    let installed = crate::config::expand_tilde(Path::new("~/.local/bin/uv"));
+    let uv = if installed.is_file() { installed } else { PathBuf::from("uv") };
+    let out = std::process::Command::new(uv)
         .args(["run", "--with", "markdown", "python3"])
         .arg(&kit)
         .arg(&md)

@@ -421,8 +421,10 @@ pub const LANES: &[Lane] = &[
         consumer: "intuition backfill",
         store: ".claude/subconscious/dreams/insight-feedback.jsonl",
         cadence_hours: 72,
+        // Votes only arrive when an insight is used, so a quiet week is normal.
+        // The scan that looks for them rewrites its state on every pass; that is what must stay fresh.
         check: LaneCheck::Freshness {
-            signal: ".claude/subconscious/dreams/insight-feedback.jsonl",
+            signal: ".claude/i-dream/derived/firings-state.json",
         },
         consumed: Consumed::By(".claude/subconscious/dreams/reinforce-state.json"),
     },
@@ -1949,6 +1951,25 @@ mod consumer_tests {
     fn affirm_is_human_paced_so_its_age_is_never_a_fault() {
         let affirm = LANES.iter().find(|l| l.name == "affirm").unwrap();
         assert!(matches!(affirm.check, LaneCheck::Existence));
+    }
+
+    #[test]
+    fn a_quiet_feedback_lane_is_healthy_while_its_scan_keeps_running() {
+        let home = tempfile::tempdir().unwrap();
+        let age = |rel: &str, days: u64| {
+            let p = home.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "{}").unwrap();
+            let t = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        };
+        let feedback = LANES.iter().find(|l| l.name == "feedback").unwrap();
+        age(".claude/subconscious/dreams/insight-feedback.jsonl", 24);
+        age(".claude/subconscious/dreams/reinforce-state.json", 0);
+        age(".claude/i-dream/derived/firings-state.json", 0);
+        assert_eq!(feedback.evaluate(home.path()).status, LaneStatus::Green, "no votes is not a fault");
+        age(".claude/i-dream/derived/firings-state.json", 10);
+        assert_eq!(feedback.evaluate(home.path()).status, LaneStatus::Red, "a scan that stopped is");
     }
 
     #[test]

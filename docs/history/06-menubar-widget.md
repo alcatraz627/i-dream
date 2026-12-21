@@ -34,8 +34,8 @@ tools/menubar/
 | File | Purpose |
 |---|---|
 | [`i-dream-bar.swift`](../tools/menubar/i-dream-bar.swift) | Single-file Swift app. `BarDelegate` is the NSApplicationDelegate. Defines `DashboardWindowController`, `PatternGraphView`, `AssociationGraphView`, `MiniBarChartView`, `HUDContentView`, `HoverButton`, `NavSidebarButton`, the menu builders, and every selector wired up below. |
-| [`build.sh`](../tools/menubar/build.sh) | `swiftc -O` build, ad-hoc code signing, kills any running instance, relaunches. Logs to `/tmp/i-dream-bar.log`. |
-| [`build-info.swift`](../tools/menubar/build-info.swift) | Regenerated on every build with the git commit hash + a content hash of the swift source. Visible at `BuildInfo.commitHash` / `BuildInfo.sourceHash` and surfaced in the About tab. |
+| [`build.sh`](../../tools/menubar/build.sh) | `swiftc -O` build, ad-hoc code signing, kills any running instance, relaunches. Logs to `/tmp/i-dream-bar.log`. |
+| [`build-info.swift`](../../tools/menubar/build-info.swift) | Regenerated on every build with the git commit hash + a content hash of the swift source. Visible at `BuildInfo.commitHash` / `BuildInfo.sourceHash` and surfaced in the About tab. |
 
 Build: `bash tools/menubar/build.sh`. Stops any running instance, recompiles, ad-hoc signs, relaunches.
 
@@ -151,5 +151,5 @@ Cycles through the available menubar glyphs (`changeIcon(_:)`). Persisted to Use
 
 - [Floating HUD widget](07-floating-hud.md) — the always-on ambient surface
 - [Native dashboard app](08-native-dashboard.md) — the deep-dive panel
-- [USAGE.md](../USAGE.md) — CLI reference
-- [05-how-to.md](05-how-to.md) — common workflows
+- [USAGE.md](../setup.md) — CLI reference
+- [05-how-to.md](../05-how-to.md) — common workflows

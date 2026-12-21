@@ -5,8 +5,8 @@
 > **Status:** spec, ready to build · **Date:** 2026-05-15
 > **Author:** claude (spec session)
 > **Companions:**
-> - [`14-dreaming-plugins.md`](./14-dreaming-plugins.md) — dependency. L2 + L3 design assumes domains are plugins.
-> - [`15-roadmap.md`](./15-roadmap.md) — tracks this item as roadmap #2 + #3.
+> - [`14-dreaming-plugins.md`](../14-dreaming-plugins.md) — dependency. L2 + L3 design assumes domains are plugins.
+> - [`15-roadmap.md`](15-roadmap.md) — tracks this item as roadmap #2 + #3.
 > - `~/.claude/assets/reports/20260514-1610-atone-system-design/BUILD.md` — structural template.
 >
 > This doc tells you **what to build, in what order, with acceptance checks**.
@@ -191,7 +191,7 @@ i-dream + the user do weekly. Each layer reads only the layer below it.*
 | `~/Library/LaunchAgents/com.alcatraz.i-dream-daily.plist` | NEW | StartCalendarInterval Hour=3 Minute=0 |
 | `~/Library/LaunchAgents/com.alcatraz.i-dream-weekly.plist` | NEW | StartCalendarInterval Weekday=0 Hour=9 Minute=0 |
 | **Docs** | | |
-| `docs/16-consolidation-build.md` | this doc | |
+| `docs/history/16-consolidation-build.md` | this doc | |
 | `docs/17-audit-author-guide.md` | NEW (Stage 7) | how to add an analysis-lens sub-agent |
 
 ---
@@ -849,15 +849,15 @@ each section can evolve.
 
 ## 9. Pointers
 
-- **Roadmap entry:** [`15-roadmap.md`](./15-roadmap.md) items #2 + #3.
-- **Dependency:** [`14-dreaming-plugins.md`](./14-dreaming-plugins.md)
+- **Roadmap entry:** [`15-roadmap.md`](15-roadmap.md) items #2 + #3.
+- **Dependency:** [`14-dreaming-plugins.md`](../14-dreaming-plugins.md)
   — L2 + L3 assume domains are registered via the plugin contract.
   L1 cadence widget submenu depends on `DomainRegistry`.
 - **Feeds into:** roadmap item #4 (pinned insights) populates daily
   digest section 3. Build #4 after this; #4 plugs into section 3
   via the pinned-insights domain plugin.
 - **Sibling design (orthogonal axis):**
-  [`13-widget-plugins.md`](./13-widget-plugins.md) — UI plugins.
+  [`13-widget-plugins.md`](13-widget-plugins.md) — UI plugins.
   Widget Today panel is part of i-dream's native UI, not a widget
   plugin.
 - **Structural template:**

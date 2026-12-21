@@ -35,18 +35,33 @@ const MAX_REFUSALS: u32 = 3;
 /// The sessions whose every sampled unit went into the call. A session with
 /// no sampled units has nothing to read and counts as read; one with a unit
 /// left out of the call stays queued for the next run.
+///
+/// When no session fits whole, the sessions that had any unit in the call
+/// count as read instead. Without that, a queue of long sessions never moves:
+/// each run re-reads the same sessions and none is ever retired.
 fn sessions_read(
     seen: &[(String, u64)],
     units: &[ExecutionUnit],
     sent: &[&ExecutionUnit],
 ) -> Vec<(String, u64)> {
     let sent_ids: std::collections::HashSet<&str> = sent.iter().map(|u| u.unit_id.as_str()).collect();
+    // Per session: (units sampled, units sent).
+    let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+    for u in units {
+        let c = counts.entry(u.session_id.as_str()).or_default();
+        c.0 += 1;
+        c.1 += usize::from(sent_ids.contains(u.unit_id.as_str()));
+    }
+    let count = |sid: &str| counts.get(sid).copied().unwrap_or((0, 0));
+    let whole_with_units = seen.iter().any(|(sid, _)| {
+        let (total, sent_n) = count(sid);
+        total > 0 && sent_n == total
+    });
+    let partial_ok = !whole_with_units && !sent.is_empty();
     seen.iter()
         .filter(|(sid, _)| {
-            units
-                .iter()
-                .filter(|u| &u.session_id == sid)
-                .all(|u| sent_ids.contains(u.unit_id.as_str()))
+            let (total, sent_n) = count(sid);
+            sent_n == total || (partial_ok && sent_n > 0)
         })
         .cloned()
         .collect()
@@ -1346,6 +1361,24 @@ mod tests {
         let read = sessions_read(&seen, &units, &sent);
         let ids: Vec<&str> = read.iter().map(|(s, _)| s.as_str()).collect();
         assert_eq!(ids, vec!["s-new", "s-empty"], "s-old had a unit left out, so it stays queued");
+    }
+
+    #[test]
+    fn a_queue_of_sessions_too_long_to_send_whole_still_moves() {
+        let units = vec![
+            unit_in("s-a", "a1"),
+            unit_in("s-a", "a2"),
+            unit_in("s-b", "b1"),
+            unit_in("s-b", "b2"),
+            unit_in("s-c", "c1"),
+            unit_in("s-c", "c2"),
+        ];
+        let seen = vec![("s-a".to_string(), 1), ("s-b".to_string(), 2), ("s-c".to_string(), 3)];
+        // One unit from each of s-a and s-b fits; no session fits whole.
+        let sent = vec![&units[0], &units[2]];
+        let read = sessions_read(&seen, &units, &sent);
+        let ids: Vec<&str> = read.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(ids, vec!["s-a", "s-b"], "the sessions read in part retire; s-c waits");
     }
 
     #[test]

@@ -75,7 +75,7 @@ split:
 3. The **weekly review** (`i-dream review`) is where you approve them — the push
    surface that already delivers audit proposals to you.
 4. Approved hook proposals land in **claude-audit's registry** via the ingestion
-   contract's return channel ([docs/20](./20-ingestion-contract.md)) — a
+   contract's return channel ([docs/20](../20-ingestion-contract.md)) — a
    cross-system handoff, like the original claude-audit integration.
 5. claude-audit's hook fires PreToolUse, logs `heeded`, which flows back into
    `reflect`. Loop closed.
@@ -115,4 +115,4 @@ If those don't hold, the soft channel was enough and this stays a design.
 - Soft channel + escalation: `~/.claude/scripts/dream/dream-insights.sh`
 - Controller: `src/reflect.rs`
 - Approval + delivery: `src/audit.rs`, `src/review.rs`
-- Cross-system contract: [docs/20](./20-ingestion-contract.md)
+- Cross-system contract: [docs/20](../20-ingestion-contract.md)

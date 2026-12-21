@@ -59,6 +59,12 @@ pub fn gather(home: &Path) -> IndexDoc {
     sessions_at(home, &firings, &transcripts, &mut entries);
     fill_from_evidence(&firings, &transcripts, &mut entries);
     add_feedback(home, &firings, &transcripts, &mut entries);
+    // A rule outlives the association it came from; a link to one that is gone opens nothing.
+    let known: std::collections::HashSet<String> =
+        entries.iter().filter(|e| e.kind == "association").map(|e| e.id.clone()).collect();
+    for e in entries.iter_mut().filter(|e| e.kind == "intention") {
+        e.related.retain(|r| known.contains(r));
+    }
     let mut counts = BTreeMap::new();
     for e in &entries {
         *counts.entry(e.kind).or_insert(0) += 1;
@@ -476,7 +482,10 @@ fn runs(home: &Path, jobs: &[crate::status::JobStatus], out: &mut Vec<Entry>) {
         let log_path = job.map(|j| j.log_path.clone()).unwrap_or_else(|| logs.join(format!("{name}.out.log")).display().to_string());
         let segs = segments.entry(name.clone()).or_insert_with(|| log_segments(Path::new(&log_path)));
         let at = parse_ts(&s("ts"));
-        let lines = at.and_then(|t| segs.iter().rev().find(|(start, _)| *start <= t)).map(|(_, l)| l.clone());
+        // A run that logged elsewhere has no part of this log; the part before it is another run's.
+        let lines = at
+            .and_then(|t| segs.iter().rev().find(|(start, _)| *start <= t && t - *start < LONGEST_RUN))
+            .map(|(_, l)| l.clone());
         let failed_because = [s("reason"), s("stage")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" at ");
         let mut e = entry(
             "run",
@@ -508,6 +517,7 @@ fn runs(home: &Path, jobs: &[crate::status::JobStatus], out: &mut Vec<Entry>) {
         }
         out.push(e);
     }
+    daily_runs(home, out);
     // The journal records each consolidation pass; a pass that read nothing
     // is not journaled, so this is fewer than the daemon's cycle count.
     for c in jsonl(&home.join(".claude/subconscious/dreams/journal.jsonl")) {
@@ -535,16 +545,75 @@ fn runs(home: &Path, jobs: &[crate::status::JobStatus], out: &mut Vec<Entry>) {
     }
 }
 
-/// A job's log split into its runs. Each run opens with a
-/// `[YYYY-MM-DD HH:MM:SS] running scheduled command` line in local time;
-/// only the last 80 lines of a run are kept.
+/// No i-dream job is allowed to run longer than this.
+const LONGEST_RUN: chrono::Duration = chrono::Duration::hours(2);
+
+/// i-dream's jobs inside the gcc daily run, which has started them since
+/// December 2026 and keeps its own record of each try.
+fn daily_runs(home: &Path, out: &mut Vec<Entry>) {
+    let local = |s: &str| {
+        chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
+            .ok()
+            .and_then(|t| t.and_local_timezone(chrono::Local).single())
+            .map(|t| t.with_timezone(&Utc))
+    };
+    let mut segments: BTreeMap<String, Vec<(DateTime<Utc>, Vec<String>)>> = BTreeMap::new();
+    for r in jsonl(&home.join(".claude/state/daily-run/history.jsonl")) {
+        let s = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let (name, state) = (s("job"), s("state"));
+        // A row that never started has nothing to show; its next try will.
+        if !name.starts_with("idream") || !matches!(state.as_str(), "done" | "failed" | "held") {
+            continue;
+        }
+        let at = local(&s("started"));
+        let log_path = s("log");
+        let segs = segments.entry(name.clone()).or_insert_with(|| log_segments(Path::new(&log_path)));
+        let lines = at
+            .and_then(|t| segs.iter().find(|(start, _)| *start >= t && *start - t < chrono::Duration::minutes(5)))
+            .map(|(_, l)| l.clone());
+        let outcome = if state == "done" { "ok".to_string() } else { state.clone() };
+        let secs = r.get("seconds").and_then(|v| v.as_u64()).unwrap_or(0);
+        let took = if secs >= 120 { format!("{} min", secs / 60) } else { format!("{secs} s") };
+        let mut e = entry(
+            "run",
+            format!("run:{name}@{}", s("started")),
+            match state.as_str() {
+                "done" => format!("{name} ran"),
+                "failed" => format!("{name} failed"),
+                _ => format!("{name} was held"),
+            },
+            format!(
+                "{outcome} · took {took}{} · started by the daily run · log {log_path}",
+                if s("reason").is_empty() { String::new() } else { format!(" · {}", s("reason")) },
+            ),
+        );
+        e.at = at;
+        e.fields.insert("job", name.clone());
+        e.fields.insert("outcome", outcome);
+        e.fields.insert("exit", String::new());
+        if !s("reason").is_empty() {
+            e.fields.insert("reason", s("reason"));
+        }
+        if let Some(l) = lines {
+            e.fields.insert("log", l.join("\n"));
+        }
+        out.push(e);
+    }
+}
+
+/// A job's log split into its runs. Each run opens with a line in local time:
+/// `[YYYY-MM-DD HH:MM:SS] running scheduled command` from the scheduler, or
+/// `== YYYY-MM-DD HH:MM:SS  <command>` from the daily run. Only the last 80
+/// lines of a run are kept.
 fn log_segments(path: &Path) -> Vec<(DateTime<Utc>, Vec<String>)> {
     let mut out: Vec<(DateTime<Utc>, Vec<String>)> = vec![];
     for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
         let start = line
             .strip_prefix('[')
             .and_then(|r| r.split_once("] running scheduled command"))
-            .and_then(|(t, _)| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S").ok())
+            .map(|(t, _)| t)
+            .or_else(|| line.strip_prefix("== ").and_then(|r| r.get(..19)))
+            .and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S").ok())
             .and_then(|t| t.and_local_timezone(chrono::Local).single())
             .map(|t| t.with_timezone(&Utc));
         match (start, out.last_mut()) {
@@ -785,6 +854,32 @@ mod tests {
         let s4 = out.iter().find(|e| e.id == "s4").expect("a session only shown a reminder is listed");
         assert_eq!(s4.fields["corrections"], "none");
         assert!(s2.detail.contains("nothing live"), "{}", s2.detail);
+    }
+
+    #[test]
+    fn the_daily_runs_tries_are_listed_each_with_its_own_log() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join(".claude/state/daily-run");
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("idream-daily.log");
+        std::fs::write(&log, "\n== 2026-12-18 11:00:40  recon\nread 9 events\n\n== 2026-12-19 11:01:18  recon\n").unwrap();
+        let row = |job: &str, state: &str, started: &str, reason: &str| {
+            serde_json::json!({"job": job, "state": state, "started": started, "reason": reason, "seconds": 80, "log": log}).to_string()
+        };
+        let rows = [
+            row("idream-daily", "done", "2026-12-18T11:00:33", ""),
+            row("idream-daily", "failed", "2026-12-19T11:00:58", "stopped after its 60 min limit"),
+            row("idream-daily", "waiting", "2026-12-20T11:00:09", "needs session counts first"),
+            row("triage", "done", "2026-12-18T11:05:00", ""),
+        ];
+        std::fs::write(dir.join("history.jsonl"), rows.join("\n")).unwrap();
+        let mut out = vec![];
+        daily_runs(d.path(), &mut out);
+        let seen: Vec<_> = out.iter().map(|e| (e.title.as_str(), e.fields["outcome"].as_str())).collect();
+        assert_eq!(seen, [("idream-daily ran", "ok"), ("idream-daily failed", "failed")]);
+        assert!(out[0].fields["log"].contains("read 9 events"));
+        assert!(!out[1].fields["log"].contains("read 9 events"), "a hung run must not borrow the last one's lines");
+        assert_eq!(out[1].fields["reason"], "stopped after its 60 min limit");
     }
 
     #[test]

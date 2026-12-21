@@ -10,7 +10,7 @@ introspection, and prospective memory — while the IDE is idle.
 
 Canonical copy lives at `~/.claude/assets/diagrams/` so it survives
 project deletion and is discoverable from other agents. The project's
-own copy is at `docs/04-architecture-diagram.md`.
+own copy is at `docs/history/04-architecture-diagram.md`.
 
 ## End-to-end system flow
 

@@ -749,9 +749,11 @@ window.__drive = async function (name, expected, opts = {}) {
         "inactive: the guard says the account-wide gate is in charge and its controls are off with that reason", `${gr.length} controls`);
       S.demo(demo.noTool);
       const sc = st().rows.filter((r) => r.kind === "schedule");
-      ok(sc.length > 0 && sc.every((r) => !r.enabled && r.reason === "The gcc-schedule tool was not found")
+      // With the gcc daily run in charge there are no schedule switches: its card holds the times.
+      const daily = st().rows.some((r) => r.key.startsWith("daily_run."));
+      ok((daily ? !sc.length : sc.length > 0) && sc.every((r) => !r.enabled && r.reason === "The gcc-schedule tool was not found")
         && [...document.querySelectorAll('.st-row[data-kind="schedule"] [data-st="reason"]')].every((e) => e.textContent === "The gcc-schedule tool was not found"),
-        "no scheduler tool: each schedule is off and says why in words", `${sc.length} schedules`);
+        "no scheduler tool: each schedule is off and says why in words, or the daily run's card stands in", `${sc.length} schedules, daily run ${daily}`);
       S.demo(demo.loadFailed);
       n = mark();
       ok(document.querySelector('[data-st="failed"]')?.textContent.startsWith(demo.loadFailed.error) && !st().rows.length && click('[data-act="settings-retry"]') && since(n).some((a) => a.action === "settings.load"),

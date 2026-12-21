@@ -106,11 +106,11 @@ The HTML version is the source-of-truth for headless / SSH / shareable use.
 | File | Purpose |
 |---|---|
 | [`tools/menubar/i-dream-bar.swift`](../tools/menubar/i-dream-bar.swift) | Native dashboard (`DashboardWindowController`, all tab builders, `PatternGraphView`, `AssociationGraphView`). |
-| [`src/dashboard.rs`](../src/dashboard.rs) | HTML dashboard renderer. `Snapshot::collect` reads the store; `render_html` emits the page. New: `render_patterns_graph_section` + `build_patterns_graph_payload` for the inline bipartite graph. |
-| [`src/graph_metrics.rs`](../src/graph_metrics.rs) | Shared metrics computation (degree centrality, top-10 hubs, isolated count). Single source of truth for both renderers. |
+| [`src/dashboard.rs`](../../src/dashboard.rs) | HTML dashboard renderer. `Snapshot::collect` reads the store; `render_html` emits the page. New: `render_patterns_graph_section` + `build_patterns_graph_payload` for the inline bipartite graph. |
+| [`src/graph_metrics.rs`](../../src/graph_metrics.rs) | Shared metrics computation (degree centrality, top-10 hubs, isolated count). Single source of truth for both renderers. |
 
 ## See also
 
 - [Menubar widget](06-menubar-widget.md) — status surface
 - [Floating HUD widget](07-floating-hud.md) — ambient surface
-- [How to](05-how-to.md) — common workflows
+- [How to](../05-how-to.md) — common workflows

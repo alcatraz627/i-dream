@@ -49,6 +49,18 @@ struct ConfigDoc: Decodable {
     }
     struct Fixed: Decodable { var name: String; var value: Double; var unit: String }
     struct Settable: Decodable { var key: String; var applies: String }
+    /// The gcc daily run, when it is in charge of when i-dream's jobs start.
+    struct DailyRun: Decodable {
+        struct Settings: Decodable {
+            var first_at: String; var second_at: String; var tuesday_at: String
+            var usage_limit: Int; var triage_cap: Int; var snooze_until: String
+        }
+        struct Job: Decodable { var name: String; var says: String; var state: String; var reason: String? }
+        var settings: Settings
+        var held: String?
+        var next: String
+        var jobs: [Job]
+    }
     var schema: Int
     var config_path: String
     var settings_path: String
@@ -58,6 +70,7 @@ struct ConfigDoc: Decodable {
     var schedules: [Schedule]
     var fixed: [Fixed]
     var settable: [Settable]
+    var daily_run: DailyRun?
 
     func applies(_ key: String) -> String? { settable.first { $0.key == key }?.applies }
 }
@@ -278,7 +291,8 @@ enum SettingsExport {
             "enabled": !busy, "reason": busy ? busyWhy as Any : NSNull(),
         ]]
         let tool = s.scheduleToolPath()
-        for sc in d.schedules {
+        // With the gcc daily run in charge its own card holds the times, so the slots are not listed as switches.
+        for sc in d.daily_run == nil ? d.schedules : [] {
             let on = s.isOn(sc, jobs: jobs)
             let why: String? = !sc.registered ? "Not registered in gcc-schedule" : tool == nil ? "The gcc-schedule tool was not found" : busy ? busyWhy : nil
             let what = sc.name.hasSuffix("daily") ? "joins every signal stream and runs the paid pattern extractors"
@@ -324,14 +338,76 @@ enum SettingsExport {
                     "value": d.config["modules"]?[m.key]?["enabled"]?.bool ?? false, "enabled": !busy, "reason": busy ? busyWhy as Any : NSNull()]
         }
 
-        out["groups"] = [
-            ["id": "when", "icon": "clock", "title": "When it runs", "rows": whenRows],
+        var groups: [[String: Any]] = [["id": "when", "icon": "clock", "title": "When it runs", "rows": whenRows]]
+        if let run = d.daily_run {
+            groups.append(["id": "daily", "icon": "runs", "title": "Daily run", "rows": dailyRunRows(run, d, busy: busy ? busyWhy : nil)])
+        }
+        groups += [
             ["id": "guard", "icon": "gauge", "title": "Usage guard", "rows": guardRows,
              "inactive": inactive ? "This guard is inactive. Your account-wide usage gate is in charge of holding automatic cycles, and these limits are only used when that gate script is missing. The controls stay here so you can see what they would be." as Any : NSNull()],
             ["id": "modules", "icon": "stack", "title": "Modules", "rows": moduleRows],
         ]
+        out["groups"] = groups
         out["all"] = allSettings(d, s, jobs: jobs)
         return out
+    }
+
+    // The gcc daily run: when it starts, when it holds back, and a pause.
+
+    private static let halfHours = (0..<48).map { String(format: "%02d:%02d", $0 / 2, $0 % 2 * 30) }
+
+    private static func dailyRunRows(_ run: ConfigDoc.DailyRun, _ d: ConfigDoc, busy: String?) -> [[String: Any]] {
+        let c = run.settings
+        func row(_ key: String, _ title: String, _ detail: String, _ now: String, _ choices: [(String, String)]) -> [String: Any] {
+            // A value set elsewhere, such as 10:45, is listed too, so the control never shows a wrong one.
+            let all = choices.contains { $0.0 == now } ? choices : [(now, now)] + choices
+            return ["kind": "choice", "key": "daily_run.\(key)", "title": title, "detail": detail, "value": now,
+                    "applies": d.applies("daily_run.\(key)") ?? NSNull(), "enabled": busy == nil, "reason": busy ?? NSNull(),
+                    "choices": all.map { ["value": $0.0, "label": $0.1] }]
+        }
+        func times(_ keep: (String) -> Bool = { _ in true }) -> [(String, String)] { halfHours.filter(keep).map { ($0, $0) } }
+        let paused = !c.snooze_until.isEmpty && c.snooze_until > dayStamp(Date())
+        let pauses = [("1", "1 day"), ("3", "3 days"), ("7", "1 week"), ("14", "2 weeks")]
+        return [
+            row("first_at", "First run", todayText(run), c.first_at, times { $0 < c.second_at }),
+            row("second_at", "Second try", "Only what the first run did not finish", c.second_at, times { $0 > c.first_at }),
+            row("tuesday_at", "Tuesday run", "Weekly and monthly jobs, ready for your review", c.tuesday_at, times()),
+            row("usage_limit", "Weekly usage limit", run.held.map { "Holding now: \($0)" } ?? "Jobs that use Claude wait above this",
+                String(c.usage_limit), [50, 60, 70, 80, 85, 90, 95, 100].map { (String($0), "\($0)%") }),
+            row("triage_cap", "Sessions triaged a day", "Three times as many when catching up",
+                String(c.triage_cap), [0, 5, 10, 15, 20, 30].map { (String($0), $0 == 0 ? "none" : String($0)) }),
+            row("snooze", "Pause", "Backups still run while paused", paused ? "paused" : "0",
+                paused ? [("paused", "until \(dayName(c.snooze_until))"), ("0", "resume now")] + pauses : [("0", "not paused")] + pauses),
+        ]
+    }
+
+    /// Today's results in counts, then the next start: "Today: 9 done, 2 held · next today at 19:00".
+    private static func todayText(_ run: ConfigDoc.DailyRun) -> String {
+        let counts = ["done", "failed", "held", "waiting", "running"].compactMap { state -> String? in
+            let n = run.jobs.filter { $0.state == state }.count
+            return n == 0 ? nil : "\(n) \(state)"
+        }
+        return (counts.isEmpty ? "" : "Today: " + counts.joined(separator: ", ") + " · ") + "next \(run.next)"
+    }
+
+    private static func dayStamp(_ day: Date) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: day)
+    }
+
+    private static func dayName(_ stamp: String) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        guard let day = f.date(from: stamp) else { return stamp }
+        f.dateFormat = "EEE d MMM"
+        return f.string(from: day)
+    }
+
+    /// Whether the daily run can take this value. Its own command checks again before it saves.
+    private static func validDailyRun(_ field: String, _ value: String) -> Bool {
+        if field.hasSuffix("_at") { return value.range(of: "^([01][0-9]|2[0-3]):[0-5][0-9]$", options: .regularExpression) != nil }
+        let ranges = ["usage_limit": 10...100, "triage_cap": 0...50, "snooze": 0...30]
+        guard let n = Int(value), let range = ranges[field] else { return false }
+        return range.contains(n)
     }
 
     /// The All settings tab: two columns of titled sections, each a list of name and value.
@@ -345,7 +421,7 @@ enum SettingsExport {
         }
         var when = [["Idle threshold in effect", hoursText(d.idle.effective_hours)], ["From settings.json", d.idle.override_hours.map(hoursText) ?? "not set"]]
         when += rows(d.config["idle"])
-        when += d.schedules.map { [$0.name.hasSuffix("daily") ? "Daily recon" : "Weekly reader run", humanSchedule($0.fire_at) + (s.isOn($0, jobs: jobs) ? "" : " (paused)")] }
+        when += d.schedules.map { [SettingsText.scheduleNames[$0.name] ?? $0.name, humanSchedule($0.fire_at) + (s.isOn($0, jobs: jobs) ? "" : " (paused)")] }
         var left = [section("clock", "When it runs", when), section("gauge", "Usage guard", rows(d.config["limits"]))]
         for m in ["dreaming", "metacog", "intuition", "introspection", "prospective"] {
             let on = d.config["modules"]?[m]?["enabled"]?.bool ?? false
@@ -369,6 +445,7 @@ enum SettingsExport {
     /// Whether a value is one the key can take: true or false for a switch, a number of zero or more otherwise.
     static func valid(_ key: String, _ value: String, in d: ConfigDoc) -> Bool {
         guard d.settable.contains(where: { $0.key == key }) else { return false }
+        if key.hasPrefix("daily_run.") { return validDailyRun(String(key.dropFirst("daily_run.".count)), value) }
         var v: JSONValue? = d.config
         for part in key.split(separator: ".") { v = v?[String(part)] }
         if case .bool = v { return value == "true" || value == "false" }
@@ -400,6 +477,10 @@ enum SettingsText {
         "max_active_intentions": "Active intentions at most", "default_expiry_days": "Intentions expire after",
         "match_threshold": "Match threshold", "output_tokens_5h": "5-hour limit", "output_tokens_7d": "7-day limit",
         "warn_pct": "Warn at",
+    ]
+    static let scheduleNames: [String: String] = [
+        "i-dream-reader-daily": "Daily recon", "i-dream-reader-weekly": "Weekly reader run",
+        "gcc-daily": "Daily run", "gcc-daily-second": "Second try", "gcc-tuesday": "Tuesday run",
     ]
     static let fixedNames: [String: String] = [
         "reader_items_per_page": "Reader items per page", "reader_refile_after": "A filed item may return after",
