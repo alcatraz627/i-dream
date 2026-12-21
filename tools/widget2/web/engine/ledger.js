@@ -67,6 +67,8 @@ export function create(root, theme, api) {
 
   // ---- render ----
   function render() {
+    // Drawn on show, from the latest data.
+    if (el.hidden) return;
     if (!sec) { renderEmpty(); return; }
     clearTimeout(waitTimer);
     waitSince = null;
@@ -253,10 +255,10 @@ export function create(root, theme, api) {
       if ("copy" in next) copy = next.copy;
       if ("meta" in next) meta = next.meta;
       if ("ledger" in next) sec = next.ledger;
-      if (!el.hidden || "ledger" in next) render();
+      render();
     },
     show() { el.hidden = false; setShown("ledger", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("ledger", false); api.hover(""); },
+    hide() { el.hidden = true; setShown("ledger", false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({
       search: st.search, states: [...st.states], kinds: [...st.kinds], cursor: rows[st.cursor]?.id ?? null,
       expanded: st.expanded, terms: hdr.isOpen(), scroll: scroll.scrollTop,

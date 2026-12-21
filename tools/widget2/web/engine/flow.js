@@ -83,6 +83,8 @@ export function create(root, theme, api) {
 
   function render() {
     clearTimeout(emptyTimer);
+    // Drawn on show, from the latest data; geometry measured while hidden is zero.
+    if (el.hidden) return;
     if (!flow) { renderEmpty(); return; }
     waitSince = null;
     empty.hidden = true;
@@ -199,9 +201,8 @@ export function create(root, theme, api) {
       if ("copy" in next) copy = next.copy;
       render();
     },
-    // Drawn again on show: geometry measured while hidden is zero.
     show() { el.hidden = false; setShown("flow", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("flow", false); },
+    hide() { el.hidden = true; setShown("flow", false); clearTimeout(emptyTimer); },
     capture: () => ({ range: st.range, picked: st.picked, cursor: st.cursor, terms: hdr.isOpen() }),
     restore(s) {
       if (!s) return;

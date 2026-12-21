@@ -57,8 +57,11 @@ struct Constellation: View {
             let size = geo.size
             let byId = Dictionary(patterns.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let lit: Set<String> = {
-                guard let f = focus ?? hover ?? cursor, let n = byId[f] else { return [] }
-                return Set(n.links + [f])
+                guard let f = focus ?? hover ?? cursor, byId[f] != nil else { return [] }
+                // Only stars joined by a line drawn here: a larger group has members with no line between them.
+                return associations.reduce(into: [f]) { s, a in
+                    if a.a == f { s.insert(a.b) } else if a.b == f { s.insert(a.a) }
+                }
             }()
             Canvas { ctx, _ in
                 if big {

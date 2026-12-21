@@ -629,6 +629,7 @@ enum Looks {
 extension Record {
     /// A dot beside a place only when something there is not green.
     func attention(_ p: Pane) -> Sev? {
+        if !brokenRows(p).isEmpty { return .bad }
         switch p {
         case .ledger: return !dead.isEmpty ? .bad : count(.stale) > 0 ? .warn : nil
         case .reader: return awaitingItems > 0 ? .wait : nil
@@ -638,8 +639,16 @@ extension Record {
         }
     }
 
+    /// Broken things this pane explains: the same rows the menu lists in red,
+    /// so a click there and the sidebar here point at one place.
+    func brokenRows(_ p: Pane) -> [Row] {
+        system.filter { $0.sev == .bad && $0.dive.pane == p && !$0.id.hasPrefix("src-") }
+    }
+
     /// What a sidebar dot counts, in words.
     func attentionPhrase(_ p: Pane) -> String {
+        let broken = brokenRows(p)
+        if !broken.isEmpty { return broken.map(\.title).joined(separator: ", ") }
         switch p {
         case .ledger: return !dead.isEmpty ? plural(dead.count, "dead source") : "\(plural(count(.stale), "stale source"))"
         case .reader: return "\(plural(awaitingItems, "item")) waiting on you"

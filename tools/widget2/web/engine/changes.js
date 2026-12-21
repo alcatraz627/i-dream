@@ -26,6 +26,8 @@ export function create(root, theme, api) {
   const hdr = header.mount(head, "changes", { changed: api.changed });
 
   function render() {
+    // Drawn on show, from the latest data.
+    if (el.hidden) return;
     hdr.update({ copy, chips: [], status: "" });
     if (!sec) { renderEmpty(); return; }
     clearTimeout(waitTimer);
@@ -78,10 +80,10 @@ export function create(root, theme, api) {
       if ("copy" in next) copy = next.copy;
       if ("meta" in next) meta = next.meta;
       if ("changes" in next) sec = next.changes;
-      if (!el.hidden || "changes" in next) render();
+      render();
     },
     show() { el.hidden = false; setShown("changes", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("changes", false); api.hover(""); },
+    hide() { el.hidden = true; setShown("changes", false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({ terms: hdr.isOpen(), scroll: scroll.scrollTop }),
     restore(s) {
       if (!s) return;

@@ -39,6 +39,8 @@ export function create(root, theme, api) {
 
   // ---- render ----
   function render() {
+    // Drawn on show, from the latest data.
+    if (el.hidden) return;
     hdr.update({ copy, chips: [], status: "" });
     renderTabs();
     renderStatus();
@@ -257,7 +259,7 @@ export function create(root, theme, api) {
       if ("settings" in next) sec = next.settings;
       if (!el.hidden && sec && !sec.loaded && !sec.error && !asked) { asked = true; post("settings.load"); }
       if (sec?.loaded) asked = false;
-      if (!el.hidden || "settings" in next) render();
+      render();
     },
     show() {
       el.hidden = false; setShown("settings", true); keys.setPaneKeys(paneKeys);

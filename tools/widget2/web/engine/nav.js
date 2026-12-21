@@ -9,19 +9,49 @@ import * as store from "./store.js";
 const panes = {};
 let current = null;
 let back = [];
+const BACK_KEPT = 50;
+/** The state each pane was left in, by id, so a reopened window finds every pane as it was. */
+const left = {};
+/** States handed back by a reopen that their panes have not taken yet: each does when first shown. */
+const waiting = {};
 let onChange = () => {};
 
 export const register = (id, pane) => { panes[id] = pane; };
 export const pane = () => current;
 export const ported = (id) => (store.get("meta")?.ported ?? Object.keys(panes)).includes(id) && !!panes[id];
 export const backStack = () => back.slice();
-export function setBackStack(b) { back = Array.isArray(b) ? b.slice(-50) : []; }
+export function setBackStack(b) { back = Array.isArray(b) ? b.slice(-BACK_KEPT) : []; }
+function remember() {
+  back.push({ pane: current, state: panes[current].capture() });
+  if (back.length > BACK_KEPT) back.shift();
+}
+
+/** Every visited pane's filters, selection and scroll: the one on screen as it is now, the rest as they were left. */
+export function places() {
+  return { ...left, ...(current ? { [current]: panes[current].capture() } : {}) };
+}
+export function setPlaces(states) {
+  for (const [id, s] of Object.entries(states || {})) if (panes[id] && s) left[id] = waiting[id] = s;
+}
 export function onNavigate(fn) { onChange = fn; }
 
-function show(id) {
-  if (current && current !== id) panes[current]?.hide();
-  current = id;
+function leave(next) {
+  if (!current || current === next) return;
+  left[current] = panes[current].capture();
+  panes[current].hide();
+}
+
+function arrive(id) {
   panes[id].show();
+  const s = waiting[id];
+  delete waiting[id];
+  if (s) panes[id].restore(s);
+}
+
+function show(id) {
+  leave(id);
+  current = id;
+  arrive(id);
   bridge.post("nav.pane", { pane: id });
   onChange(id);
 }
@@ -29,7 +59,7 @@ function show(id) {
 /** Opens a pane by id; an id the page has no pane for does nothing. */
 export function go(id) {
   if (!ported(id)) return;
-  if (current && current !== id) back.push({ pane: current, state: panes[current].capture() });
+  if (current && current !== id) remember();
   show(id);
 }
 
@@ -65,7 +95,7 @@ export async function dive(d) {
     return lastDive;
   }
   if (current && (current !== d.pane || (d.scope && d.scope.kind !== "none"))) {
-    back.push({ pane: current, state: panes[current].capture() });
+    remember();
   }
   show(d.pane);
   const target = panes[d.pane].applyScope?.(d.scope) ?? d.pane;
@@ -82,7 +112,7 @@ export function goBack() {
   const prev = back.pop();
   if (!prev || prev.native) { bridge.post("nav.backOut"); return; }
   // Swift hears where Back landed, as with any other step, so the View menu's zoom follows the pane.
-  if (current !== prev.pane) { panes[current]?.hide(); current = prev.pane; panes[prev.pane].show(); bridge.post("nav.pane", { pane: prev.pane }); onChange(prev.pane); }
+  if (current !== prev.pane) { leave(prev.pane); current = prev.pane; arrive(prev.pane); bridge.post("nav.pane", { pane: prev.pane }); onChange(prev.pane); }
   panes[prev.pane].restore(prev.state);
 }
 

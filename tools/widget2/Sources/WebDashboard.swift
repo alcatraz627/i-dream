@@ -366,10 +366,12 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     private func send(_ d: Dive) {
         let dict = WindowDoc.diveDict(d)
         web?.callAsyncJavaScript("return await app.dive(d)", arguments: ["d": dict], in: nil, in: .page) { [weak self] r in
+            // Only the offscreen checks read the replies.
+            guard let self, self.offscreen else { return }
             if case .success(let v) = r, let o = v as? [String: Any] {
-                self?.diveReplies.append(o)
+                self.diveReplies.append(o)
             } else {
-                self?.diveReplies.append(["error": "\(r)"])
+                self.diveReplies.append(["error": "\(r)"])
             }
         }
     }
@@ -438,7 +440,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             handedDives = pending.isEmpty ? 0 : 1
             // Any later dive waits for the page to be ready, then goes in order.
             replyHandler(["versions": doc?.versions.merging(extraSections.mapValues(\.seq)) { x, _ in x } ?? extraSections.mapValues(\.seq),
-                          "snapshot": snapshot ?? NSNull(), "dive": dive], nil)
+                          "snapshot": snapshot ?? NSNull(), "dive": dive, "checking": offscreen], nil)
         case "ready":
             readyCount += 1
             ready = true

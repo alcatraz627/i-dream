@@ -1,14 +1,15 @@
 // The page's only link to Swift: actions go out through the reply-capable
 // message handler, and sections come back from idream://app/data/. In a
 // plain browser with #fixture=<dir>, a test bridge answers from a fixture
-// instead (it is not shipped in the app). Every action is recorded in
-// window.__ACTIONS__ so a drive can check what the page asked for.
+// instead (it is not shipped in the app). A check reads what the page asked
+// for in window.__ACTIONS__; the owner's window keeps no such list.
 
 import * as store from "./store.js";
 import { stats } from "./scheduler.js";
 
 let backend = null;
 let dry = false;
+let recording = true;
 export const actions = [];
 window.__ACTIONS__ = actions;
 
@@ -34,8 +35,11 @@ export async function init() {
 /** In a dry drive, navigation actions (and an id chip's openId, which navigates), links, promotions and settings commands are recorded and not sent, so no state is written; ui.set still goes, to the probe's own defaults. */
 export function setDry(on) { dry = on; }
 
+/** Off in the owner's window, where the list would only grow. */
+export function setRecording(on) { recording = on; if (!on) actions.length = 0; }
+
 export function post(action, args) {
-  actions.push({ action, args: args ?? null });
+  if (recording) actions.push({ action, args: args ?? null });
   if (dry && action.startsWith("nav.") && action !== "nav.state" && action !== "nav.pane") return Promise.resolve({ ok: true, dry: true });
   // A promotion or a setting writes real state: a dry drive records the click and sends nothing.
   if (dry && (action === "openURL" || action === "openId" || action === "flip" || action.startsWith("settings.") || action === "lastLook.forget")) {

@@ -8,8 +8,7 @@ import * as nav from "./nav.js";
 let timer = 0;
 
 export function capture() {
-  const id = nav.pane();
-  return { v: 1, pane: id, panes: { [id]: nav.paneApi(id)?.capture() ?? null }, back: nav.backStack() };
+  return { v: 1, pane: nav.pane(), panes: nav.places(), back: nav.backStack() };
 }
 
 /** Called after any change to the owner's place. */
@@ -21,7 +20,7 @@ export function changed() {
 export function restore(s) {
   if (!s || s.v !== 1) return false;
   nav.setBackStack(s.back);
-  for (const [id, st] of Object.entries(s.panes || {})) if (nav.paneApi(id) && st) nav.paneApi(id).restore(st);
+  nav.setPlaces(s.panes);
   if (s.pane && nav.ported(s.pane)) nav.go(s.pane);
   return true;
 }

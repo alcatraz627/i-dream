@@ -1185,6 +1185,23 @@ window.__drive = async function (name, expected, opts = {}) {
     const restored = A.restore(snap);
     const got = L.state();
     ok(restored && got.expanded === want.expanded && same(got.kinds, want.kinds), "capture and restore keep the open row and the filters", `${want.expanded} ${JSON.stringify(want.kinds)} -> ${got.expanded} ${JSON.stringify(got.kinds)}`);
+
+    // A pane left behind keeps its place too, and draws nothing until it is shown again.
+    L.clear(); L.setFilter({ kinds: want.kinds });
+    A.command("pane:flow");
+    const away = A.snapshot();
+    let drawn = 0;
+    const seen = new MutationObserver((m) => { drawn += m.length; });
+    seen.observe(document.querySelector(".pane-ledger"), { childList: true, subtree: true, characterData: true });
+    A.store.apply("ledger", A.store.seqOf("ledger") + 1, structuredClone(sec));
+    await wait(30);
+    seen.disconnect();
+    ok(drawn === 0, "a hidden pane draws nothing when its data arrives", `${drawn} changes`);
+    A.command("pane:ledger"); L.clear(); A.command("pane:flow");
+    A.restore(away);
+    ok(A.pane() === "flow", "a reopen lands on the pane that was open", A.pane());
+    A.command("pane:ledger");
+    ok(same(L.state().kinds, want.kinds), "a pane visited before the last one keeps its filters through a reopen", `${JSON.stringify(want.kinds)} -> ${JSON.stringify(L.state().kinds)}`);
     L.clear();
   }
   /**

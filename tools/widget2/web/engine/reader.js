@@ -53,6 +53,8 @@ export function create(root, theme, api) {
   }
 
   function render() {
+    // Drawn on show, from the latest data.
+    if (el.hidden) return;
     if (!sec) { renderEmpty(); return; }
     clearTimeout(waitTimer);
     waitSince = null;
@@ -263,10 +265,10 @@ export function create(root, theme, api) {
       if ("copy" in next) copy = next.copy;
       if ("meta" in next) meta = next.meta;
       if ("reader" in next) sec = next.reader;
-      if (!el.hidden || "reader" in next) render();
+      render();
     },
     show() { el.hidden = false; setShown("reader", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("reader", false); api.hover(""); },
+    hide() { el.hidden = true; setShown("reader", false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({
       run: st.run, search: st.search, kinds: [...st.kinds], domains: [...st.domains], cursor: cards[st.cursor]?.cluster ?? null,
       expanded: st.expanded, terms: hdr.isOpen(), scroll: scroll.scrollTop,

@@ -234,6 +234,7 @@ async function boot() {
   // The owner's stored look decides which look's files load, so the preferences come first.
   // A stored look that is not built, or did not load, falls back to Librarium.
   const man = await bridge.post("manifest");
+  if (mode === "native") bridge.setRecording(!!man?.checking);
   if (man?.versions?.prefs) await bridge.load("prefs", man.versions.prefs).catch(() => {});
   const stored = themeFor(store.get("prefs")?.theme);
   const mod = (await stored.load().catch(() => themeFor(null).load())).default;
