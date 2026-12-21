@@ -81,6 +81,46 @@ impl FixEffect {
     }
 }
 
+/// How often a mistake nobody fixed fell back on its own: the figure a fixed
+/// mistake's drop has to beat before it means anything.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Unfixed {
+    /// Fortnights that opened on a mistake recorded at least `MIN_BEFORE` times.
+    pub judged: usize,
+    /// Those where it was recorded less in the fortnight after.
+    pub dropped: usize,
+}
+
+/// The same before-and-after test as a fix gets, over the last sixteen weeks,
+/// for each mistake in any fortnight no built fix touched.
+pub fn unfixed(effects: &[FixEffect], atone_log: &str, now: DateTime<Utc>) -> Unfixed {
+    let window = Duration::days(WINDOW_DAYS);
+    let mut recorded: HashMap<String, Vec<DateTime<Utc>>> = HashMap::new();
+    for v in atone_log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
+        let text = |k: &str| v.get(k).and_then(|x| x.as_str());
+        if let (Some(slug), Some(ts)) = (text("slug"), text("ts").and_then(|t| t.parse().ok())) {
+            recorded.entry(slug.to_string()).or_default().push(ts);
+        }
+    }
+    let mut out = Unfixed::default();
+    for (slug, times) in &recorded {
+        for step in 1..=7 {
+            let at = now - window * step;
+            let touched = effects.iter().filter(|f| f.slugs.contains(slug)).filter_map(|f| f.built);
+            if touched.into_iter().any(|b| b - window < at + window && b + window > at - window) {
+                continue;
+            }
+            let count = |from: DateTime<Utc>, to: DateTime<Utc>| times.iter().filter(|t| **t >= from && **t < to).count();
+            let before = count(at - window, at);
+            if before >= MIN_BEFORE {
+                out.judged += 1;
+                out.dropped += usize::from(count(at, at + window) < before);
+            }
+        }
+    }
+    out
+}
+
 /// Every accepted fix across `runs`, oldest acceptance first. A problem
 /// accepted again in a later week counts once, from its first acceptance.
 /// `proposals` is the body of the proposals file, which says what was built.
@@ -184,6 +224,21 @@ mod tests {
     /// A proposals-file row for the fix filed from `cluster`.
     fn proposal(cluster: &str, status: &str, decided: &str) -> String {
         format!(r#"{{"id":"p-{cluster}","ts":"2026-10-01T00:00:00Z","status":"{status}","decided_ts":"{decided}"}}"#)
+    }
+
+    #[test]
+    fn an_unfixed_mistake_is_judged_by_the_same_test_and_a_fixed_one_is_left_out() {
+        let now: DateTime<Utc> = "2026-11-20T00:00:00Z".parse().unwrap();
+        let ago = |d: i64| (now - Duration::days(d)).to_rfc3339();
+        let row = |slug: &str, d: i64| serde_json::json!({"id": format!("{slug}{d}"), "slug": slug, "ts": ago(d)}).to_string();
+        // Twice, then once: a drop. Twice, then twice: not one.
+        let log = [row("a", 20), row("a", 21), row("a", 5), row("b", 20), row("b", 21), row("b", 5), row("b", 6)].join("\n");
+        assert_eq!(unfixed(&[], &log, now), Unfixed { judged: 2, dropped: 1 });
+        let fixed = FixEffect {
+            title: "t".into(), slugs: vec!["a".into()], accepted: now - Duration::days(15),
+            built: Some(now - Duration::days(15)), before: 2, after: Some(1),
+        };
+        assert_eq!(unfixed(&[fixed], &log, now), Unfixed { judged: 1, dropped: 0 });
     }
 
     #[test]

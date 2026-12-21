@@ -325,8 +325,8 @@ final class WindowDoc {
                   age(r.armed.compactMap { parseDate($0.ts) }.max().map { r.now.timeIntervalSince($0) }, "latest gate armed"),
                   ["gates armed from your answers", "\(r.interventions.live) live nudges overall"],
                   Dive(pane: .landing)),
-            stage("effect", "Effect", r.effects.filter { $0.delta != 0 }.count, "moved, not measured", false, [:],
-                  [r.recordingShort, "a real measure waits on the before/after design"],
+            stage("effect", "Effect", r.fixes.dropped, "of \(r.fixes.judged) fixes", false, [:],
+                  [r.fixVerdict.word, r.fixVerdict.detail, r.recordingShort],
                   Dive(pane: .landing)),
         ]
     }
@@ -500,8 +500,8 @@ final class WindowDoc {
             ]
         }
         return [
-            "note": "The " + r.recordingNote + ".",
-            "interventions": "\(i.live) live nudges · \(i.candidate) candidates · \(i.shadow) in shadow · \(i.fired_7d) fired in the last 7 days · heed is not measured yet",
+            "note": "\(r.fixVerdict.word). \(r.fixVerdict.detail). Below, \(r.recordingNote).",
+            "interventions": "\(i.live) live nudges · \(i.candidate) candidates · \(i.shadow) in shadow · \(i.fired_7d) matched in the last 7 days",
             "armed": r.armed.count,
             "filed": r.filed.count,
             "filedLine": r.filed.isEmpty ? NSNull() : "Filed proposals now: \(r.filedStatusLine)",

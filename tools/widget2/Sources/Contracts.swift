@@ -78,6 +78,19 @@ struct StatusDoc: Decodable {
         var weekly_held_since: String?
         var weekly_failure: WeeklyFailure?
         var weekly_overdue: Bool?
+        /// Absent from older CLIs, as is `unfixed`.
+        var fix_effects: [FixEffect]?
+        var unfixed: Unfixed?
+    }
+    /// One accepted fix: its mistake's recordings in the fortnight before it was built and after.
+    struct FixEffect: Decodable { var title: String; var built: String?; var before: Int; var after: Int? }
+    /// The same test on mistakes without a fix.
+    struct Unfixed: Decodable { var judged: Int; var dropped: Int }
+    /// The gcc daily run's newest try of each job, while it starts i-dream's jobs.
+    struct DailyRun: Decodable {
+        struct Job: Decodable { var name: String; var state: String; var started: String?; var seconds: Int; var reason: String }
+        var ours: [Job]
+        var failed: [String]
     }
     struct Domain: Decodable { var name: String; var events_in_window: Int; var newest: String? }
     struct Interventions: Decodable { var live: Int; var candidate: Int; var shadow: Int; var fired_7d: Int; var live_items: [LiveItem]? }
@@ -142,6 +155,7 @@ struct StatusDoc: Decodable {
     var lanes: Lanes
     var queue: Queue
     var jobs: [Job]
+    var daily_run: DailyRun?
     var log: Log?
     var build: Build?
     var reader: Reader

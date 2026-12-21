@@ -66,6 +66,15 @@
     "modules": {
       "type": "array"
     },
+    "daily_run": {
+      "description": "Present while the gcc daily run starts i-dream's jobs: its newest try of each.",
+      "type": "object",
+      "required": ["ours", "failed"],
+      "properties": {
+        "ours": { "type": "array", "items": { "type": "object", "required": ["name", "state", "seconds", "reason"] } },
+        "failed": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "jobs": {
       "type": "array",
       "items": {

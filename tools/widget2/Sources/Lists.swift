@@ -50,11 +50,12 @@ extension AppModel {
         guard let spec = ListSpec.of(p), let doc = index else { return [] }
         let st = lists[p] ?? ListState()
         let words = st.search.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        return doc.entries
-            .filter { spec.kinds.contains($0.kind) }
+        let sorted = sortedLists[p] ?? doc.entries.filter { spec.kinds.contains($0.kind) }.sorted { ($0.at ?? "") > ($1.at ?? "") }
+        sortedLists[p] = sorted
+        if st.chip == nil && words.isEmpty { return sorted }
+        return sorted
             .filter { e in st.chip.map { c in spec.chipColumn.map { e.fields?[$0] ?? "?" } == c } ?? true }
             .filter { e in let h = e.haystack; return words.allSatisfy { h.contains($0) } }
-            .sorted { ($0.at ?? "") > ($1.at ?? "") }
     }
 
     /// Open whatever an id names: its home pane, its list row, or the search's

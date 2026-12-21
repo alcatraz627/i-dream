@@ -171,8 +171,10 @@ struct JobRow: Identifiable {
         }
         if isDailyRun {
             let cost = name == "gcc-tuesday"
-                ? "Before Tuesday this is only the daily jobs. On a Tuesday it adds the weekly page and the review, which cost about $1 and $5.50 of your Claude usage. The review alone takes about 490,000 tokens."
-                : "i-dream's read used 48,477 tokens of your Claude usage on 16 December. Triage and the mistake review add to that."
+                ? (Calendar.current.component(.weekday, from: Date()) == 3
+                    ? "The weekly page and the review cost about $1 and $5.50 of your Claude usage. The review alone takes about 490,000 tokens."
+                    : "Before Tuesday this is only the daily jobs.")
+                : "i-dream's read takes about 45,000 to 70,000 tokens of your Claude usage. Triage and the mistake review add to that."
             return "Runs what is still owed and skips what is done. \(cost) Over your weekly limit, those jobs wait."
         }
         if name.hasSuffix("reader-daily") {
@@ -396,16 +398,33 @@ struct Record {
         jobs.first { $0.name.hasSuffix("reader-daily") || $0.isDailyRun }.flatMap { $0.held ?? $0.next }
     }
 
-    /// Why effect is not measured, in numbers from the atone log rather than a
-    /// date written into the source.
+    /// Fixes built long enough ago to judge, and how many saw their mistake recorded less.
+    var fixes: (judged: Int, dropped: Int) = (0, 0)
+    /// The same test on mistakes without a fix.
+    var unfixed: (judged: Int, dropped: Int) = (0, 0)
+    /// i-dream's own jobs inside the gcc daily run, newest try of each.
+    var ownRuns: [StatusDoc.DailyRun.Job] = []
+
+    /// Did the fixes work? Mistakes fall back without help, so a drop only
+    /// counts for a fix when it beats the mistakes that had none.
+    var fixVerdict: (word: String, detail: String, sev: Sev) {
+        guard fixes.judged > 0 else { return ("No fix to judge yet", "judged two weeks after each is built", .none) }
+        let fixed = "Fixed: \(fixes.dropped) of \(fixes.judged) came up less"
+        guard unfixed.judged > 0 else { return ("Too early to tell", fixed, .none) }
+        let gain = Double(fixes.dropped) / Double(fixes.judged) - Double(unfixed.dropped) / Double(unfixed.judged)
+        let detail = "\(fixed). Unfixed: \(unfixed.dropped) of \(unfixed.judged)"
+        return gain >= 0.15 ? ("Fixes are working", detail, .ok) : gain <= -0.15 ? ("Fixes are not working", detail, .warn) : ("No clear effect yet", detail, .none)
+    }
+
+    /// What the weekly moves on Landing count, in numbers from the atone log.
     var recordingNote: String {
         guard let lo = atoneWeeks.map(\.count).min(), let hi = atoneWeeks.map(\.count).max(), !atoneWeeks.isEmpty else {
-            return "effect is not measured: weekly moves count atone recordings, not mistakes"
+            return "weekly moves count atone recordings, not mistakes"
         }
         let span = "\(atoneWeeks.first!.week) to \(atoneWeeks.last!.week)"
-        return "effect is not measured: weekly moves count atone recordings, which ranged from \(lo) to \(hi) a week over \(span) (\(atoneWeeks.map { String($0.count) }.joined(separator: " · ")))"
+        return "weekly moves count atone recordings, which ranged from \(lo) to \(hi) a week over \(span) (\(atoneWeeks.map { String($0.count) }.joined(separator: " · ")))"
     }
-    /// The same reason in one short line, for places too small for the numbers.
+    /// The same in one short line, for places too small for the numbers.
     var recordingShort: String {
         guard let lo = atoneWeeks.map(\.count).min(), let hi = atoneWeeks.map(\.count).max() else {
             return "weekly moves count atone recordings, not mistakes"
@@ -457,14 +476,18 @@ struct Record {
     }
     /// "16 done · 7 open · 4 rejected", or empty when nothing was filed.
     var filedStatusLine: String { filedByStatus.map { "\($0.count) \($0.status)" }.joined(separator: " · ") }
+    /// i-dream's health in one word. Everything that says how it is doing (the
+    /// word, its dot, the menu bar dot, the tide) comes from here, so two of
+    /// them can never disagree.
+    var broken: Int { system.filter { $0.sev == .bad }.count }
     var mood: (word: String, sentence: String, sev: Sev) {
-        let n = (awaitingItems > 0 ? 2 : 0) + count(.stale) + dead.count * 3 + (daemonRunning ? 0 : 3)
+        let n = (awaitingItems > 0 ? 2 : 0) + count(.stale) + broken * 3
         let w = n >= 6 ? "troubled" : n >= 3 ? "restless" : n >= 1 ? "settled" : "calm"
-        let s = "\(plural(awaitingItems, "item")) waiting on you · \(plural(count(.stale), "stale source")) · \(plural(dead.count, "dead source")) · \(plural(retired.count, "retired source"))"
-        return (w, s, dead.isEmpty && daemonRunning ? (awaitingItems > 0 ? .wait : .ok) : .bad)
+        let s = "\(broken) broken · \(plural(awaitingItems, "item")) waiting on you · \(plural(count(.stale), "stale source")) · \(plural(retired.count, "retired source"))"
+        return (w, s, broken > 0 ? .bad : awaitingItems > 0 ? .wait : count(.stale) > 0 ? .warn : .ok)
     }
     var failingOutcomes: [VerifyDoc.Check] { (outcomes ?? []).filter { $0.verdict == "fail" } }
-    var statusSev: Sev { (!daemonRunning || !dead.isEmpty || !failingOutcomes.isEmpty) ? .bad : awaitingItems > 0 ? .wait : .none }
+    var statusSev: Sev { broken > 0 ? .bad : awaitingItems > 0 ? .wait : .none }
 }
 
 func plural(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
@@ -618,12 +641,17 @@ enum RecordBuilder {
                 let status = proposalStatus[fd.cluster]
                 let inPlace = o == "armed" || status == "done"
                 if !inPlace { recent = "proposal \(status ?? "status unknown"), nothing built yet, not credited" }
-                else if let at, now.timeIntervalSince(at) >= 7 * 86400 { landing = "\(o == "armed" ? "armed" : "built"): \(fd.title)" }
+                else if let at, now.timeIntervalSince(at) >= 7 * 86400 {
+                    let fix = "\(o == "armed" ? "armed" : "built"): \(fd.title)"
+                    // Only a mistake that came up less can be a credit to its fix.
+                    if sl.delta7 < 0 { landing = fix } else { recent = fix + (sl.delta7 > 0 ? ", up since" : ", no change") }
+                }
                 else { recent = "\(o) \(ageText(at.map { now.timeIntervalSince($0) })) ago, too soon to credit" }
             }
             return Effect(slug: sl.slug, total: sl.total, last7: sl.last7, prior7: sl.prior7, delta: sl.delta7,
                           last: parseDate(sl.last), landing: landing, recentLanding: recent, finding: f?.id,
-                          gateCandidate: sl.delta7 > 0 && sl.total > 20)
+                          // One recording is not a trend, and a mistake whose fix is in place has its gate.
+                          gateCandidate: sl.delta7 > 0 && sl.last7 > 1 && sl.total > 20 && landing == nil && recent == nil)
         }
 
         // Cycles for the hypnogram: full cycles from the journal, the latest
@@ -714,6 +742,10 @@ enum RecordBuilder {
             you: [], system: [], quiet: [], since: since, checks: [])
         rec.weeklyBroken = weeklyBroken(status: s)
         rec.outcomes = verify?.checks
+        let judged = (s.reader.fix_effects ?? []).filter { $0.built != nil && $0.after != nil && $0.before >= 2 }
+        rec.fixes = (judged.count, judged.filter { $0.after! < $0.before }.count)
+        rec.unfixed = (s.reader.unfixed?.judged ?? 0, s.reader.unfixed?.dropped ?? 0)
+        rec.ownRuns = s.daily_run?.ours ?? []
         rec.jobs = jobRows(status: s)
         rec.sourceAhead = s.build?.binary_behind_source == true && s.build?.daemon_stale != true
         rec.atoneWeeks = s.reader.atone_weeks ?? []
@@ -804,6 +836,9 @@ enum RecordBuilder {
             return ("The weekly review's last run failed",
                     "exit \(j.last_exit ?? 0) · next try \(humanSchedule(j.schedule))", parseDate(j.last_run))
         }
+        if let j = s.daily_run?.ours.first(where: { $0.name == "idream-weekly" }), j.state == "failed" {
+            return ("Weekly page failed", j.reason, parseDate(j.started))
+        }
         if s.reader.weekly_overdue == true {
             return ("The weekly review is overdue", "no page in over 8 days", parseDate(s.reader.last_weekly))
         }
@@ -823,7 +858,8 @@ enum RecordBuilder {
                 : (name, j.desc ?? "")
             return JobRow(name: name, title: title, what: what,
                           next: parseDate(j.next_fire), held: parseDate(j.held_until),
-                          lastRun: parseDate(j.last_run), lastFailed: j.last_outcome == "failed",
+                          lastRun: parseDate(j.last_run),
+                          lastFailed: j.last_outcome == "failed" && !(name.hasPrefix("gcc-") && s.daily_run?.failed.isEmpty == true),
                           lastSkip: skipText(j.last_reason, j.last_detail),
                           delayable: j.delayable ?? false,
                           command: j.command ?? "", manual: j.manual, manualNote: j.manual_note,
@@ -852,14 +888,32 @@ enum RecordBuilder {
                 sev: .wait, age: p.at.map { r.now.timeIntervalSince($0) }, action: "Open page", url: p.url,
                 dive: Dive(pane: .reader, scope: .run(p.week ?? ""))))
         }
-        for e in r.effects where e.gateCandidate {
-            rows.append(Row(
-                id: "gate-" + e.slug, icon: "lock.shield", title: "Needs a hook",
-                detail: "\(e.slug) · \(e.total) events, \(e.last7) this week",
-                sev: .wait, age: e.last.map { r.now.timeIntervalSince($0) }, ageNote: "last event",
-                dive: Dive(pane: .landing, scope: .slug(e.slug))))
-        }
         return rows
+    }
+
+    /// Each outcome row in plain words, with the pane that shows what it is about.
+    static func outcomeText(_ row: String) -> (title: String, dive: Dive) {
+        switch row {
+        case "cycle-ran": ("No recent daily read", Dive(pane: .runs))
+        case "extractors-ok": ("Daily read incomplete", Dive(pane: .runs))
+        case "cycle-budget": ("Daily read over budget", Dive(pane: .runs))
+        case "idle-cycle": ("Upkeep stopped", Dive(pane: .runs))
+        case "sws-patterns": ("No patterns found", Dive(pane: .patterns))
+        case "rem-associations": ("No links found", Dive(pane: .patterns))
+        case "wake-insights": ("No new insights", Dive(pane: .insights))
+        case "ingest-queue": ("Queue not moving", Dive(pane: .ledger, scope: .source("ingest-queue")))
+        case "metacog-calls": ("Metacog calls were empty", Dive(pane: .ledger, scope: .source("metacog")))
+        case "nudge-delivery": ("Nudges not arriving", Dive(pane: .hints))
+        case "hint-delivery": ("Hints not arriving", Dive(pane: .hints))
+        case "delivery-agrees": ("Delivery counts disagree", Dive(pane: .hints))
+        case "firing-scan": ("Hint checks stopped", Dive(pane: .hints))
+        case "reader-answered": ("Weekly page unanswered", Dive(pane: .reader))
+        case "effect": ("Most fixes did not help", Dive(pane: .landing))
+        case "fixes-built": ("Accepted fixes unbuilt", Dive(pane: .landing))
+        case "gate-replay": ("A gate misses its mistake", Dive(pane: .gates))
+        case "class-count": ("Corrections not counted lately", Dive(pane: .gates))
+        default: ("Check failing: \(row.replacingOccurrences(of: "-", with: " "))", Dive(pane: .flow))
+        }
     }
 
     static func systemRows(_ r: Record, status s: StatusDoc) -> [Row] {
@@ -881,8 +935,9 @@ enum RecordBuilder {
         // When outcomes are re-judged is said once, in the System note
         // (Record.nextRecheck), not on every red row.
         for c in r.failingOutcomes where !deadIds.contains(c.row) {
-            rows.append(Row(id: "outcome-" + c.row, icon: "exclamationmark.triangle", title: "\(c.row) outcome is failing",
-                            detail: c.detail, sev: .bad, dive: Dive(pane: .flow)))
+            let (title, dive) = outcomeText(c.row)
+            rows.append(Row(id: "outcome-" + c.row, icon: "exclamationmark.triangle", title: title,
+                            detail: c.detail.replacingOccurrences(of: "(s)", with: "s"), sev: .bad, dive: dive))
         }
         for src in r.dead {
             rows.append(Row(id: "src-" + src.id, icon: src.icon, title: "\(src.id) is dead", detail: src.fix ?? src.reason,
@@ -907,8 +962,19 @@ enum RecordBuilder {
             rows.append(Row(id: "build", icon: "hammer", title: "Daemon is on the previous build",
                             detail: "Restart it to load the new build", sev: .warn, dive: Dive(pane: .flow)))
         }
-        // The weekly job's failure already has its own row above.
-        for j in s.jobs where !j.label.hasSuffix("reader-weekly") {
+        // i-dream's daily read is its own to answer for; the daily run's other jobs get one line together.
+        if let j = s.daily_run?.ours.first(where: { $0.name == "idream-daily" }), j.state == "failed" {
+            rows.append(Row(id: "daily-read", icon: "calendar.badge.exclamationmark", title: "Daily read failed", detail: j.reason, sev: .bad,
+                            age: parseDate(j.started).map { r.now.timeIntervalSince($0) }, ageNote: "started", dive: Dive(pane: .runs)))
+        }
+        let others = (s.daily_run?.failed ?? []).filter { !$0.hasPrefix("i-dream's") }
+        if !others.isEmpty {
+            rows.append(Row(id: "daily-others", icon: "calendar.badge.exclamationmark", title: "Failed in the daily run: \(others.joined(separator: ", "))",
+                            detail: "outside i-dream, retried at the next run", sev: .warn, dive: Dive(pane: .runs)))
+        }
+        // The weekly job's failure already has its own row above, and the daily
+        // run's slots are judged by what is still failed, not by the first pass.
+        for j in s.jobs where !j.label.hasSuffix("reader-weekly") && !(s.daily_run != nil && j.label.contains(".gcc-")) {
             let failed = j.runner != nil ? j.last_outcome == "failed" : (j.loaded && (j.last_exit ?? 0) != 0)
             let missing = j.runner == nil && !j.loaded
             guard failed || missing else { continue }
@@ -923,10 +989,11 @@ enum RecordBuilder {
     // recordings, and how often atone is filed changes on its own.
     static func quietRows(_ r: Record) -> [Row] {
         var rows: [Row] = []
-        if !r.worsening.isEmpty || !r.improving.isEmpty {
-            rows.append(Row(id: "effect-unmeasured", icon: "ruler", title: "Effect not measured yet",
-                            detail: r.recordingShort + ", so moves are not shown as trends",
-                            sev: .none, dive: Dive(pane: .landing), dim: true))
+        for e in r.effects where e.gateCandidate {
+            rows.append(Row(id: "gate-" + e.slug, icon: "lock.open", title: "Rising, no gate: \(e.slug.replacingOccurrences(of: "-", with: " "))",
+                            detail: "\(e.last7) this week, \(e.total) in all", sev: .warn,
+                            age: e.last.map { r.now.timeIntervalSince($0) }, ageNote: "last",
+                            dive: Dive(pane: .landing, scope: .slug(e.slug))))
         }
         if r.sourceAhead {
             rows.append(Row(id: "source-ahead", icon: "hammer", title: "A change to i-dream is in progress",

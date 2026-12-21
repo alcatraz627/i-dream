@@ -70,7 +70,10 @@ final class AppModel: ObservableObject {
     // MARK: search everything
 
     @Published var globalSearch = GlobalSearch()
-    @Published var index: IndexDoc?
+    @Published var index: IndexDoc? { didSet { sortedLists = [:] } }
+    /// Each list's rows, newest first, sorted once per index: the evidence list alone is
+    /// thousands of rows, and every click that opens an item reads it.
+    var sortedLists: [Pane: [IndexEntry]] = [:]
     @Published var indexError: String?
     private(set) var indexAt: Date?
     /// True from the moment a read of the index starts until it lands.

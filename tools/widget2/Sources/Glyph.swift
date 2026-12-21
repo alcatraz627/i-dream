@@ -65,8 +65,8 @@ enum StatusFace {
         if r.statusSev == .bad {
             text(" ")
             pip(.systemRed)
-            return out
         }
+        // A waiting page shows whatever else is wrong: it is the one thing only the owner can clear.
         if r.awaitingItems > 0 {
             text(" ")
             pip(NSColor(srgbRed: 0.85, green: 0.64, blue: 0.11, alpha: 1))
@@ -81,6 +81,7 @@ enum StatusFace {
                      + (r.lastProductive.map { ", " + absoluteTime($0) } ?? "")]
         if !r.since.unseen.isEmpty { parts.insert("\(plural(r.since.unseen.count, "change")) since you last looked", at: 0) }
         if r.awaitingItems > 0 { parts.append("\(plural(r.awaitingItems, "item")) waiting on you") }
+        if r.broken > 0 { parts.append("\(r.broken) broken") }
         // The source's id and its raw reason belong in the Ledger pane, not a tooltip.
         if !r.dead.isEmpty { parts.append("\(plural(r.dead.count, "source")) stopped sending") }
         if !r.daemonRunning {

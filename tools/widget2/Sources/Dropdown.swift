@@ -81,13 +81,13 @@ struct DropdownView: View {
                 // Whether anything needs the owner is the first answer, above
                 // the schedule's Run early buttons, which are optional.
                 group("You", r.you, empty: "Nothing waits on you. i-dream runs on its own schedule.", emptyProminent: true)
-                // Under You, not above it: with the changes list open the pinned
-                // bands already fill the default height, and You must not be
-                // pushed off the screen by the picture and the stage boxes.
+                // Then what is broken, and whether i-dream's own runs happened:
+                // the picture and the stage boxes come after the answers.
+                systemGroup(r)
+                ownRuns(r)
                 band(r)
                 ribbon(r)
                 schedule(r)
-                systemGroup(r)
                 group("Quiet", r.quiet, empty: nil)
                 if !r.checks.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
@@ -106,7 +106,7 @@ struct DropdownView: View {
         let waiting = model.verifying && r.outcomes == nil
         let broken = model.verifyError != nil && r.outcomes == nil
         return group("System", r.system, empty: (waiting || broken) ? nil : "nothing wrong",
-                     note: "i-dream's own health. Failing outcomes are re-checked on their own \(r.nextRecheck.map { whenText($0, r.now) } ?? "at the next run"); nothing here needs you unless You above says so.",
+                     note: r.failingOutcomes.isEmpty ? nil : "Next check \(r.nextRecheck.map { whenText($0, r.now) } ?? "at the next run")",
                      footer: AnyView(VStack(alignment: .leading, spacing: 3) {
             if waiting { Busy(text: "Checking outcomes") }
             if let why = model.verifyError {
@@ -143,21 +143,20 @@ struct DropdownView: View {
                         Dot(color: P.sev(mood.sev))
                         Text(mood.word).font(F.meta).foregroundStyle(P.fg2)
                     }
-                    .hint("\(r.awaitingItems) for you, \(r.count(.stale)) stale, \(plural(r.dead.count, "dead source"))", help)
+                    .hint(mood.sentence, help)
                 }
                 HStack(spacing: 12) {
                     stripLink("person.crop.circle.badge.exclamationmark", "\(r.awaitingItems)", "for you",
                               Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")), "Items waiting on you (opens Reader)")
                     stripLink("clock.badge.exclamationmark", "\(r.count(.stale))", "stale", Dive(pane: .ledger, scope: .sourceState(.stale)), "Stale sources (opens Ledger)")
-                    let broken = r.system.filter { $0.sev == .bad }.count
-                    stripLink("exclamationmark.triangle", "\(broken)", "broken", Dive(pane: .flow), "Broken checks (opens Flow)", alert: broken > 0)
-                    stripLink("link", "\(r.interventions.fired_7d)", "nudges matched 7d", Dive(pane: .landing), "Nudges that matched in 7 days (opens Landing)")
+                    let worst = r.system.first { $0.sev == .bad }
+                    stripLink("exclamationmark.triangle", "\(r.broken)", "broken", worst?.dive ?? Dive(pane: .flow), worst?.title ?? "All checks pass", alert: r.broken > 0)
                     Spacer(minLength: 0)
                 }
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
             // The tide sits in its own band under the text, never behind it.
-            Tide(level: mood.word == "calm" ? 0 : mood.word == "settled" ? 1 : mood.word == "restless" ? 2 : 3)
+            Tide(level: ["calm": 0, "settled": 1, "restless": 2][mood.word] ?? 3)
                 .frame(maxWidth: .infinity)
                 .frame(height: 26)
         }
@@ -248,8 +247,8 @@ struct DropdownView: View {
         let busyNow = model.jobBusy[j.name] != nil
         return HStack(alignment: .top, spacing: 8) {
             // A run in progress outranks the last outcome: it is neither failed nor fine yet.
-            Dot(color: running || j.held != nil ? P.amber : j.lastFailed ? P.red : P.green).padding(.top, 5)
-                .hint(running ? "Running now" : j.held != nil ? "Delayed" : j.lastFailed ? "Last run failed" : "Last run ok", help)
+            Dot(color: running || j.held != nil ? P.amber : j.lastRun == nil ? P.fg3 : j.lastFailed ? P.red : P.green).padding(.top, 5)
+                .hint(running ? "Running now" : j.held != nil ? "Delayed" : j.lastRun == nil ? "Never run" : j.lastFailed ? "Last run failed" : "Last run ok", help)
             VStack(alignment: .leading, spacing: 1) {
                 Button {
                     if open { model.openJobs.remove(j.name) } else { model.openJobs.insert(j.name) }
@@ -412,6 +411,50 @@ struct DropdownView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
     }
 
+    // MARK: i-dream's own runs
+
+    /// The two runs that are i-dream's own, whoever starts them: the daily read and the weekly page.
+    private func ownRuns(_ r: Record) -> some View {
+        let daily = r.ownRuns.first { $0.name == "idream-daily" }
+        let weekly = r.ownRuns.first { $0.name == "idream-weekly" }
+        let page = r.runs.first
+        let pageAge = ageText(parseDate(page?.at).map { r.now.timeIntervalSince($0) })
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(text: "Last runs").padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 2)
+            if let daily { runRow("Daily read", daily, r, extra: daily.state == "done" ? tookText(daily.seconds) : daily.reason, Dive(pane: .runs)) }
+            if let weekly, weekly.state != "done" {
+                runRow("Weekly page", weekly, r, extra: weekly.reason, Dive(pane: .reader))
+            } else if let page {
+                runLine("Weekly page", dot: r.weeklyBroken == nil ? P.green : P.red, "\(page.week) · \(pageAge) ago · \(plural(r.findings.filter { $0.week == page.week }.count, "finding"))", Dive(pane: .reader))
+            }
+        }
+        .padding(.bottom, 6)
+        .overlay(alignment: .top) { Rectangle().fill(P.hair).frame(height: 0.5) }
+    }
+
+    private func runRow(_ title: String, _ j: StatusDoc.DailyRun.Job, _ r: Record, extra: String, _ d: Dive) -> some View {
+        let ago = parseDate(j.started).map { "\(ageText(r.now.timeIntervalSince($0))) ago" } ?? "never"
+        let dot: Color = ["done": P.green, "failed": P.red, "held": P.amber, "running": P.amber][j.state] ?? P.fg3
+        return runLine(title, dot: dot, [j.state, ago, extra].filter { !$0.isEmpty }.joined(separator: " · "), d)
+    }
+
+    private func runLine(_ title: String, dot: Color, _ text: String, _ d: Dive) -> some View {
+        Button { model.open(d) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Dot(color: dot)
+                Text(title).font(F.body).foregroundStyle(P.fg)
+                Spacer(minLength: 6)
+                Text(text).font(F.meta).foregroundStyle(P.fg2).lineLimit(1).truncationMode(.tail)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hint(title == "Daily read" ? "Open Cycles and runs" : "Open Reader", help)
+    }
+
+    private func tookText(_ s: Int) -> String { s < 120 ? "\(s) s" : "\(s / 60) min" }
+
     // MARK: band: small constellation + the effect note
 
     private func band(_ r: Record) -> some View {
@@ -420,15 +463,15 @@ struct DropdownView: View {
                           onSelect: { model.open(Dive(pane: .patterns, scope: .pattern($0.id))) }, help: help)
                 .frame(minHeight: 84)
             VStack(alignment: .leading, spacing: 3) {
-                SectionLabel(text: "effect")
+                SectionLabel(text: "Do fixes work")
                 Button { model.open(Dive(pane: .landing)) } label: {
-                    Text("not measured yet: weekly moves count atone recordings, not mistakes")
-                        .font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.fixVerdict.word).font(F.body).foregroundStyle(r.fixVerdict.sev == .none ? P.fg : P.sev(r.fixVerdict.sev))
+                        Text(r.fixVerdict.detail).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .buttonStyle(.plain)
                 .hint("Open Landing", help)
-                Text("\(r.compactPatterns.count) of \(r.patternTotal) patterns drawn, \(plural(r.associations.count, "link"))").font(F.meta).foregroundStyle(P.fg3)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
             .frame(width: 196, alignment: .leading)
@@ -452,9 +495,10 @@ struct DropdownView: View {
                 r.weeklyBroken != nil ? "Open Reader: the weekly review failed" : r.awaitingItems > 0 ? "Open Reader: \(r.awaitingItems) waiting on you" : "Open Reader")
             Connector(moving: r.since.newLanded > 0)
             box("tray.and.arrow.down", "Landing", r.filed.count, "filed",
-                [r.filedStatusLine, r.armed.isEmpty ? "" : "\(r.armed.count) armed"].filter { !$0.isEmpty }.joined(separator: " · "),
+                r.filedByStatus.prefix(2).map { "\($0.count) \($0.status)" }.joined(separator: " · "),
                 sev: r.landed.isEmpty ? .none : .ok, Dive(pane: .landing), "Open Landing")
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
     }
 
@@ -473,7 +517,7 @@ struct DropdownView: View {
                 }
                 Text(sub).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(.horizontal, 9).padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 8).fill(P.card))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(P.hair, lineWidth: 0.5))

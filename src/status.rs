@@ -34,6 +34,9 @@ pub struct StatusReport {
     pub modules: Vec<ModuleInit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jobs: Option<Vec<JobStatus>>,
+    /// What the gcc daily run last did, when it is the one starting i-dream's jobs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily_run: Option<DailyRunSection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log: Option<LogSection>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,6 +88,8 @@ pub struct ReaderSummary {
     pub landed: std::collections::BTreeMap<String, usize>,
     /// Each accepted fix with its mistake counts before and after.
     pub fix_effects: Vec<crate::reader::effect::FixEffect>,
+    /// The same test on mistakes nobody fixed, to read the fixes against.
+    pub unfixed: crate::reader::effect::Unfixed,
     /// Set while a weekly run waits on the usage gate.
     pub weekly_held_since: Option<chrono::DateTime<chrono::Utc>>,
     /// The last weekly run that errored, until a later one succeeds.
@@ -128,6 +133,63 @@ pub struct LiveItem {
     pub promoted_by: Option<String>,
 }
 
+/// The daily run's newest try of each of its jobs.
+#[derive(Serialize)]
+pub struct DailyRunSection {
+    /// i-dream's own jobs: the daily read and the weekly page.
+    pub ours: Vec<DailyJob>,
+    /// Every job whose newest try failed, by its plain name.
+    pub failed: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct DailyJob {
+    pub name: String,
+    pub state: String,
+    pub started: Option<chrono::DateTime<chrono::Utc>>,
+    pub seconds: u64,
+    pub reason: String,
+}
+
+fn gather_daily_run(home: &std::path::Path) -> Option<DailyRunSection> {
+    if !crate::settings::daily_run_is_on() {
+        return None;
+    }
+    let read = |rel: &str| {
+        std::fs::read_to_string(home.join(rel)).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    };
+    let record = read(".claude/state/daily-run/record.json")?;
+    Some(daily_run_from(&record, &read(".claude/scripts/daily-run/jobs.json").unwrap_or_default()))
+}
+
+fn daily_run_from(record: &serde_json::Value, jobs: &serde_json::Value) -> DailyRunSection {
+    let text = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let says = |name: &str| {
+        let job = jobs.as_array().and_then(|a| a.iter().find(|j| text(j, "name") == name));
+        job.map(|j| text(j, "says")).filter(|s| !s.is_empty()).unwrap_or_else(|| name.to_string())
+    };
+    let mut out = DailyRunSection { ours: vec![], failed: vec![] };
+    for (name, row) in record.as_object().into_iter().flatten() {
+        let state = text(row, "state");
+        if state == "failed" {
+            out.failed.push(says(name));
+        }
+        if name == "idream-daily" || name == "idream-weekly" {
+            out.ours.push(DailyJob {
+                name: name.clone(),
+                started: chrono::NaiveDateTime::parse_from_str(&text(row, "started"), "%Y-%m-%dT%H:%M:%S")
+                    .ok()
+                    .and_then(|t| t.and_local_timezone(chrono::Local).single())
+                    .map(|t| t.with_timezone(&chrono::Utc)),
+                seconds: row.get("seconds").and_then(|x| x.as_u64()).unwrap_or(0),
+                reason: text(row, "reason"),
+                state,
+            });
+        }
+    }
+    out
+}
+
 fn gather_reader() -> ReaderSummary {
     let state = crate::reader::ReaderState::load();
     let recon = crate::reader::latest_recon();
@@ -141,7 +203,13 @@ fn gather_reader() -> ReaderSummary {
     let atone_log = dirs::home_dir()
         .and_then(|h| std::fs::read_to_string(h.join(".claude/atone/events.jsonl")).ok())
         .unwrap_or_default();
+    let now = chrono::Utc::now();
+    let proposals = dirs::home_dir()
+        .and_then(|h| std::fs::read_to_string(h.join(".claude/proposals.jsonl")).ok())
+        .unwrap_or_default();
+    let fix_effects = crate::reader::effect::fix_effects(&runs, &atone_log, &proposals, now);
     ReaderSummary {
+        unfixed: crate::reader::effect::unfixed(&fix_effects, &atone_log, now),
         atone_weeks: atone_weeks(&atone_log, chrono::Utc::now(), 10)
             .into_iter()
             .map(|(week, count)| AtoneWeek { week, count })
@@ -160,14 +228,7 @@ fn gather_reader() -> ReaderSummary {
         latest_items: runs.first().map(|r| r.items.len()).unwrap_or(0),
         latest_week: runs.first().map(|r| r.week.clone()),
         landed,
-        fix_effects: crate::reader::effect::fix_effects(
-            &runs,
-            &atone_log,
-            &dirs::home_dir()
-                .and_then(|h| std::fs::read_to_string(h.join(".claude/proposals.jsonl")).ok())
-                .unwrap_or_default(),
-            chrono::Utc::now(),
-        ),
+        fix_effects,
         weekly_held_since: state.weekly_pending_since,
         weekly_overdue: state
             .last_weekly
@@ -458,6 +519,7 @@ fn sources() -> std::collections::BTreeMap<&'static str, &'static str> {
         ("queue", "~/.claude/subconscious/dreams/ingest-queue"),
         ("modules", "~/.claude/subconscious/<module> directories"),
         ("jobs", "~/.claude/scheduled/registry.json + launchctl list"),
+        ("daily_run", "~/.claude/state/daily-run/record.json"),
         ("log", "~/.claude/subconscious/logs/i-dream.log.<date>"),
         ("build", "binary and source mtimes"),
         ("reader", "~/.claude/i-dream/reader/{state.json,daily,runs}"),
@@ -691,6 +753,8 @@ pub fn gather(deep: bool) -> Result<StatusReport> {
         (None, None, None)
     };
 
+    let daily_run = if deep { gather_daily_run(&home) } else { None };
+
     let (cycles, patterns) = if deep {
         (Some(gather_cycles(&home)), Some(gather_patterns(&home)))
     } else {
@@ -727,6 +791,7 @@ pub fn gather(deep: bool) -> Result<StatusReport> {
         queue,
         modules,
         jobs,
+        daily_run,
         log,
         build,
         reader,
@@ -1411,6 +1476,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_daily_run_names_what_failed_and_carries_i_dreams_own_jobs() {
+        let record = serde_json::json!({
+            "idream-daily": {"state": "failed", "started": "2026-12-19T11:00:58", "seconds": 3600, "reason": "stopped after its 60 min limit"},
+            "session-counts": {"state": "done", "started": "2026-12-19T11:00:17", "seconds": 1, "reason": ""},
+        });
+        let jobs = serde_json::json!([{"name": "idream-daily", "says": "i-dream's daily read"}]);
+        let d = daily_run_from(&record, &jobs);
+        assert_eq!(d.failed, ["i-dream's daily read"]);
+        assert_eq!((d.ours.len(), d.ours[0].seconds, d.ours[0].started.is_some()), (1, 3600, true));
+    }
+
+    #[test]
     fn every_member_of_an_association_is_drawn_even_past_the_top() {
         let row = |i: usize| PatternRow {
             id: format!("p{i}"),
@@ -1791,6 +1868,7 @@ not json
                 initialized: true,
             }],
             jobs: Some(vec![]),
+            daily_run: None,
             log: None,
             build: None,
             reader: None,
@@ -1832,6 +1910,7 @@ not json
                 initialized: false,
             }],
             jobs: None,
+            daily_run: None,
             log: None,
             build: None,
             reader: None,
@@ -1867,6 +1946,7 @@ not json
             },
             modules: vec![],
             jobs: None,
+            daily_run: None,
             log: None,
             build: None,
             reader: None,
