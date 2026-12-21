@@ -26,6 +26,7 @@ Code comments name a doc by its number, such as `docs/24`. If a number is not in
 | [26 Code conventions](26-code-conventions.md) | How is the code written? |
 | [29 The 2.0 plan](29-i-dream-2.0-plan.md) | What was decided for 2.0, and why? |
 | [30 Widget model](30-widget-2.0-model.md) | What does the menu bar app show, and why? |
+| [39 Fix list, December 2026](39-fix-list-2026-12-22.md) | What is broken now, and what is next? |
 | [contracts/](contracts/) | The JSON shapes the menu bar app reads, checked by tests |
 
 ## History
