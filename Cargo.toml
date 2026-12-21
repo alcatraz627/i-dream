@@ -10,6 +10,7 @@ name = "i-dream"
 path = "src/main.rs"
 
 [dependencies]
+memchr = "2"
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 

@@ -562,7 +562,7 @@ pub fn class_count_check(latest: Option<DateTime<Utc>>, now: DateTime<Utc>) -> C
 /// receive nudges too. Returns `None` when the projects folder cannot be read.
 pub fn scan_delivered(projects: &Path, now: DateTime<Utc>) -> Option<HashSet<String>> {
     let since = now - Duration::days(DELIVERY_WINDOW_DAYS);
-    let mut found = HashSet::new();
+    let mut fresh_files = vec![];
     let mut stack = vec![std::fs::read_dir(projects).ok()?];
     while let Some(entries) = stack.pop() {
         for f in entries.flatten() {
@@ -581,16 +581,43 @@ pub fn scan_delivered(projects: &Path, now: DateTime<Utc>) -> Option<HashSet<Str
             // record is then judged by its own timestamp, because a resumed old
             // session carries old deliveries in a freshly modified file.
             let fresh = meta.modified().map(|t| t >= std::time::SystemTime::from(since)).unwrap_or(false);
-            if !fresh {
-                continue;
-            }
-            let Ok(file) = std::fs::File::open(&p) else { continue };
-            for line in std::io::BufReader::new(file).split(b'\n').map_while(|l| l.ok()) {
-                collect_tags(&line, since, &mut found);
+            if fresh {
+                fresh_files.push((meta.len(), p));
             }
         }
     }
+    // A week of transcripts runs to gigabytes and the menu waits on this, so a
+    // few threads share it, largest file first.
+    fresh_files.sort_by(|a, b| b.0.cmp(&a.0));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(4);
+    let found = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut found = HashSet::new();
+                    while let Some((_, p)) = fresh_files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        if let Ok(file) = std::fs::File::open(p) {
+                            tags_in(std::io::BufReader::with_capacity(1 << 20, file), since, &mut found);
+                        }
+                    }
+                    found
+                })
+            })
+            .collect();
+        workers.into_iter().filter_map(|w| w.join().ok()).flatten().collect()
+    });
     Some(found)
+}
+
+/// Read a transcript line by line into one reused buffer. Its longest line sets
+/// the memory used, not its size.
+fn tags_in(mut file: impl BufRead, since: DateTime<Utc>, found: &mut HashSet<String>) {
+    let mut line = Vec::new();
+    while matches!(file.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+        collect_tags(&line, since, found);
+        line.clear();
+    }
 }
 
 fn collect_tags(line: &[u8], since: DateTime<Utc>, found: &mut HashSet<String>) {
@@ -620,7 +647,7 @@ fn record_time(line: &[u8]) -> Option<DateTime<Utc>> {
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
+    memchr::memmem::find(hay, needle)
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
