@@ -374,6 +374,12 @@ pub fn load_all(store: &Store, since: DateTime<Utc>) -> (Vec<Evidence>, Vec<Stre
                 let Ok(raw) = serde_json::from_str::<Value>(line) else {
                     continue;
                 };
+                // Naming a row's project lists real folders. Old rows name
+                // ones in ~/Documents, where macOS holds the read until the
+                // owner answers a permission prompt.
+                if parse_ts(&raw, &m.event_stream.ts_field).is_none_or(|t| t < since) {
+                    continue;
+                }
                 let Some(e) = normalise(
                     &name,
                     &raw,
