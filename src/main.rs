@@ -362,6 +362,8 @@ async fn main() -> Result<()> {
         Command::Promotions {
             promote,
             demote,
+            gate,
+            ungate,
             html,
         } => {
             let (ipath, wfpath) = interventions::live_paths()?;
@@ -398,6 +400,12 @@ async fn main() -> Result<()> {
                 } else {
                     println!("✗ no unique intervention matches id {id} — list without flags to see full ids");
                 }
+            } else if let Some((id, on)) = gate.map(|id| (id, true)).or(ungate.map(|id| (id, false))) {
+                if !interventions::set_gate(&mut items, &id, on, chrono::Utc::now()) {
+                    anyhow::bail!("{id} is not one live nudge. List them with: i-dream promotions");
+                }
+                interventions::save_interventions(&ipath, &items)?;
+                println!("{id}: {}", if on { "gate" } else { "note" });
             } else if items.is_empty() {
                 println!("no interventions compiled yet — run: i-dream compile");
             } else {

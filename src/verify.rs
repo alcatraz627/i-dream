@@ -546,7 +546,7 @@ pub fn reader_check(state: Option<&ReaderState>, now: DateTime<Utc>) -> Check {
         if days <= READER_MAX_WAIT_DAYS { Verdict::Pass } else { Verdict::Fail },
         format!(
             "{} waiting {days} day(s) on the owner (limit {READER_MAX_WAIT_DAYS})",
-            s.pending_pages.join(", ")
+            s.pending_pages.iter().map(|p| crate::status::page_link(p)).collect::<Vec<_>>().join(" , ")
         ),
     )
 }

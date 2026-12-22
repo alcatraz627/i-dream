@@ -580,8 +580,15 @@ if not isinstance(prompt, str) or not prompt:
     sys.exit(0)
 # Machine-written prompts (task notifications, seat briefs) are not the owner
 # talking, whatever the entrypoint says.
-if prompt.lstrip().startswith(("<task-notification>", "You are", "You enforce")):
+if re.match(r"\s*(<(task-notification|teammate-message|cross-session-message|system-reminder|command-|local-command)"
+            r"|You are |You enforce|\[seat |\[gcc-|This session is being continued|Base directory for this skill:|Stop hook feedback)", prompt):
     sys.exit(0)
+# What the owner typed, without what they pasted: a log or a doc is not what they are asking about.
+prompt = re.sub(r"<pasted_content\b.*?</pasted_content[^>]*>|```.*?```|^>.*?$", " ", prompt, flags=re.S | re.M)
+# A prompt that says to stop, wait or ask is an instruction no hint may argue with.
+holds = re.sub(r"\b(don'?t|do not|never|without|no need to|instead of|rather than)\s+(\w+\s+){0,2}(halt|stop|wait|ask|paus)\w*", " ", prompt, flags=re.I)
+told_to_hold = bool(re.search(
+    r"\b(halt|stop|wait|pause|hold (on|off)|ask (me|first|before)|check with me|confirm with me)\b", holds, re.I))
 
 cwd = data.get("cwd", "") or ""
 proj = _p.basename(cwd.rstrip("/")) if cwd else ""
@@ -619,6 +626,8 @@ def _finish(hints):
             "additionalContext": "\n".join(lines)}}))
     sys.exit(0)
 
+if told_to_hold:
+    _finish([])
 ipath = _p.expanduser("~/.claude/i-dream/interventions.json")
 try:
     items = json.load(open(ipath))
@@ -729,9 +738,10 @@ exit 0
 }
 
 /// The PreToolUse nudge interpreter (felt-metabolism B1, tool surface).
-/// File-only — no daemon dependency — and advisory-only by construction:
-/// it can emit additionalContext, never a permission decision. Shadow and
-/// candidate matches log would-fires; only LIVE nudges inject.
+/// File-only, no daemon dependency. Shadow and candidate matches log
+/// would-fires; only LIVE nudges inject. A nudge stays advice unless its
+/// mistake came back on the very file it was about: then it is a gate, and the
+/// first matching call of a session is held once so the note cannot be missed.
 fn write_pre_tool_use_hook(dir: &std::path::Path, priming_hours: f64) -> Result<()> {
     let script = r#"#!/bin/bash
 # i-dream's own background claude calls carry I_DREAM_CHILD=1; their hooks must
@@ -740,7 +750,7 @@ fn write_pre_tool_use_hook(dir: &std::path::Path, priming_hours: f64) -> Result<
 case "${CLAUDE_CODE_ENTRYPOINT:-}" in ""|cli|claude-vscode) ;; *) exit 0 ;; esac
 # The owner can pause i-dream from Switchboard; a paused i-dream adds nothing here.
 [ "$(bash "$HOME/.claude/scripts/pol/pol.sh" get idream.run 2>/dev/null)" = "block" ] && exit 0
-# i-dream: PreToolUse hook — compiled-intervention nudges (advisory only).
+# i-dream: PreToolUse hook: compiled-intervention nudges, and gates that hold a call once.
 # stdout carries at most one hookSpecificOutput/additionalContext JSON.
 HOOK_INPUT=$(cat)
 IDREAM_INPUT="$HOOK_INPUT" python3 << 'PYEOF' 2>/dev/null || true
@@ -774,6 +784,66 @@ for k in ("command", "file_path", "path", "url"):
 cwd = data.get("cwd", "") or ""
 proj = _p.basename(cwd.rstrip("/")) if cwd else ""
 sid = data.get("session_id", "") or ""
+content = str(ti.get("content") or ti.get("new_string") or "")
+
+READS = {"rg", "grep", "cat", "head", "tail", "ls", "jq", "wc", "fd", "stat", "file", "date", "which", "pwd", "echo", "printf",
+         "diff", "sort", "uniq", "cut", "tr", "basename", "dirname", "realpath", "tree", "glow", "bat", "awk", "sed", "find", "true", "cd"}
+GIT_READS = {"status", "log", "diff", "show", "rev-parse", "blame", "ls-files", "rev-list", "shortlog", "describe"}
+
+def _reads(words):
+    # One command with no pipes or chains left in it.
+    while words and re.match(r"^\w+=", words[0]):
+        words = words[1:]
+    if not words:
+        return True
+    verb, rest = _p.basename(words[0]), words[1:]
+    if verb == "git":
+        while rest[:1] == ["-C"]:
+            rest = rest[2:]
+        return bool(rest) and rest[0] in GIT_READS
+    if verb == "gh":
+        if rest[:1] == ["api"]:
+            sends = {"-f", "-F", "--field", "--raw-field", "--input"}
+            method = [rest[i + 1] for i, w in enumerate(rest[:-1]) if w in ("-X", "--method")]
+            return not sends & set(rest) and all(m.upper() == "GET" for m in method)
+        return len(rest) > 1 and rest[1] in ("view", "list", "diff", "checks", "status")
+    if verb == "plutil":
+        return bool({"-p", "-lint"} & set(rest))
+    if verb == "launchctl":
+        return rest[:1] in (["list"], ["print"])
+    if verb == "sed":
+        return not any(w.startswith("-i") or w == "--in-place" for w in rest)
+    if verb == "find":
+        return not {"-delete", "-exec", "-execdir", "-ok"} & set(rest)
+    return verb in READS
+
+def _only_reads(cmd):
+    # True when a shell command changes nothing. Anything unclear counts as a change.
+    import shlex
+    bare = re.sub(r"\d?>&\d|\d?>\s*/dev/null", " ", cmd)
+    if re.search(r"[>`]|\$\(|<<", re.sub(r"'[^']*'|\"[^\"$`]*\"", "", bare)):
+        return False
+    try:
+        lex = shlex.shlex(bare, posix=True, punctuation_chars=";&|\n")
+        lex.whitespace, lex.whitespace_split, lex.commenters = " \t", True, ""
+        parts, words = [], []
+        for w in lex:
+            if w and set(w) <= set(";&|\n"):
+                parts.append(words)
+                words = []
+            else:
+                words.append(w)
+        parts.append(words)
+    except ValueError:
+        return False
+    return all(_reads(w) for w in parts)
+
+SCRATCH = re.compile(r"^(/private)?/(tmp|var/folders)/|/scratchpad/")
+
+# A note about a change has nothing to say to a call that changes nothing, or to a scratch file.
+if tool in ("Write", "Edit") and SCRATCH.search(target):
+    sys.exit(0)
+reading = tool == "Bash" and _only_reads(target)
 
 live, shadow = [], []
 # ReDoS guard (validation MAJOR-1): a catastrophic compiler-authored pattern
@@ -795,6 +865,8 @@ try:
         tp = trg.get("project")
         if tp and tp != proj:
             continue
+        if reading and not trg.get("reads"):
+            continue
         pat = trg.get("input_pattern")
         if pat:
             # Point-of-use validation: a broken compiler-drafted pattern
@@ -806,6 +878,14 @@ try:
                 raise
             except Exception:
                 continue
+        done = trg.get("done_pattern")
+        try:
+            if done and re.search(done, content or subject, re.IGNORECASE):
+                continue
+        except TimeoutError:
+            raise
+        except Exception:
+            pass
         (live if it.get("state") == "live" else shadow).append(it)
 except TimeoutError:
     sys.exit(0)
@@ -813,22 +893,13 @@ _sig.alarm(0)
 
 if not live and not shadow:
     sys.exit(0)
-# Every match is ledgered (display caps never gate telemetry).
-try:
-    with open(_p.expanduser("~/.claude/i-dream/would-fire.jsonl"), "a") as f:
-        for it in shadow + live:
-            f.write(json.dumps({"id": it.get("id", ""), "sid": sid,
-                "state": it.get("state", ""), "surface": "tool",
-                "tool": tool, "ts": int(time.time())}) + "\n")
-except Exception:
-    pass
-def _first_time(it):
+def _first_time(it, kind="idream-nudge"):
     # Once per nudge per session: the same nudge on every Write was the bulk
     # of the noise. Atomic create, so concurrent tool calls cannot both win.
     sid8 = "".join(c for c in sid[:64] if c.isalnum() or c in "-_")
     if not sid8:
         return True
-    d = _p.expanduser("~/.claude/.inject-once/idream-nudge/s-" + sid8)
+    d = _p.expanduser("~/.claude/.inject-once/%s/s-%s" % (kind, sid8))
     key = hashlib.sha1(str(it.get("id", "")).encode("utf-8", "replace")).hexdigest()[:16]
     try:
         os.makedirs(d, exist_ok=True)
@@ -840,19 +911,42 @@ def _first_time(it):
     return True
 
 #__IDREAM_PRIMING__
+held = [it for it in live if it.get("gate") and sid and _first_time(it, "idream-hold")]
 shown = []
 for it in live:
+    if it in held:
+        continue
     if not _recently_shown(it) and _first_time(it):
         shown.append(it)
         _mark_shown(it)
     if len(shown) == 2:
         break
+# Every match is ledgered (display caps never gate telemetry).
+try:
+    with open(_p.expanduser("~/.claude/i-dream/would-fire.jsonl"), "a") as f:
+        for it in shadow + live:
+            row = {"id": it.get("id", ""), "sid": sid,
+                "state": it.get("state", ""), "surface": "tool",
+                "tool": tool, "ts": int(time.time())}
+            if it in held or it in shown:
+                row["shown"] = "held" if it in held else "note"
+                if tool in ("Write", "Edit"):
+                    row["file"] = target
+            f.write(json.dumps(row) + "\n")
+except Exception:
+    pass
+def _line(it):
+    return "[i-dream:%s] %s" % (str(it.get("id", ""))[:8], it.get("body", ""))
+out = {"hookEventName": "PreToolUse"}
 if shown:
-    lines = ["[i-dream:%s] %s" % (str(it.get("id", ""))[:8], it.get("body", ""))
-             for it in shown]
-    print(json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "additionalContext": "\n".join(lines)}}))
+    out["additionalContext"] = "\n".join(_line(it) for it in shown)
+if held:
+    out["permissionDecision"] = "deny"
+    out["permissionDecisionReason"] = "\n".join(
+        [_line(it) for it in held]
+        + ["Held once: this mistake came back after this note was shown. Fix the call, or send it again unchanged if the note does not apply."])
+if shown or held:
+    print(json.dumps({"hookSpecificOutput": out}))
 PYEOF
 exit 0
 "#;
@@ -929,6 +1023,99 @@ mod tests {
         age_recent_markers(&home);
         let later = run_hook_script(&script, &home, &hint_payload("deploy it", "sid-b"));
         assert!(later.contains("[i-dream:liveHint]"), "the wait did not spend it for sid-b: {later}");
+    }
+
+    /// A home with one live nudge, built from `trigger` and `extra` fields.
+    fn home_with_nudge(root: &std::path::Path, trigger: serde_json::Value, extra: serde_json::Value) -> std::path::PathBuf {
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".claude/i-dream")).unwrap();
+        let mut item = serde_json::json!({"id": "themeswitch00000", "slug": "s", "source": "atone-precheck", "form": "nudge",
+            "state": "live", "trigger": trigger, "body": "add the switch", "created": "2026-07-24T00:00:00Z"});
+        item.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        std::fs::write(home.join(".claude/i-dream/interventions.json"), serde_json::json!([item]).to_string()).unwrap();
+        home
+    }
+
+    #[test]
+    fn a_gate_holds_the_call_once_a_session_and_lets_a_fixed_one_through() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pre_tool_use_hook(dir.path()).unwrap();
+        let script = dir.path().join("pre-tool-use.sh");
+        let trigger = serde_json::json!({"tool": "Write", "input_pattern": "\\.html$", "done_pattern": "data-theme"});
+        let home = home_with_nudge(dir.path(), trigger, serde_json::json!({"gate": {"since": "2026-12-15T17:03:22Z", "repeat": "mist-1"}}));
+        let write = |sid: &str, body: &str| {
+            let input = serde_json::json!({"tool_name": "Write", "tool_input": {"file_path": "/x/mock.html", "content": body},
+                "cwd": "/x", "session_id": sid});
+            run_hook_script(&script, &home, &input.to_string())
+        };
+        let first: serde_json::Value = serde_json::from_str(&write("a", "<html>")).unwrap();
+        assert_eq!(first["hookSpecificOutput"]["permissionDecision"], "deny");
+        let why = first["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+        assert!(why.contains("[i-dream:themeswi] add the switch"), "{why}");
+        assert!(!write("a", "<html>").contains("deny"), "the same call sent again goes through");
+        assert_eq!(write("b", "<html data-theme=dark>").trim(), "", "a page that has the switch is left alone");
+
+        let ledger = std::fs::read_to_string(home.join(".claude/i-dream/would-fire.jsonl")).unwrap();
+        let row: serde_json::Value = serde_json::from_str(ledger.lines().next().unwrap()).unwrap();
+        assert_eq!((row["shown"].as_str(), row["file"].as_str()), (Some("held"), Some("/x/mock.html")));
+    }
+
+    #[test]
+    fn a_note_about_a_change_stays_quiet_on_reads_and_scratch_files() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pre_tool_use_hook(dir.path()).unwrap();
+        let script = dir.path().join("pre-tool-use.sh");
+        let nudged = |n: usize, tool: &str, field: &str, value: &str| {
+            let root = dir.path().join(n.to_string());
+            let home = home_with_nudge(&root, serde_json::json!({"tool": tool}), serde_json::json!({}));
+            let input = serde_json::json!({"tool_name": tool, "tool_input": {field: value}, "cwd": "/x", "session_id": "s"});
+            run_hook_script(&script, &home, &input.to_string()).contains("[i-dream:")
+        };
+        let quiet = [
+            "gh api repos/o/r/pulls/1/comments",
+            "plutil -p ~/Library/LaunchAgents/x.plist",
+            "date '+%H:%M'",
+            "awk '{print $1}' notes.md | sort 2>/dev/null",
+            "git -C /x log -3 && rg 'a > b' src",
+        ];
+        let loud = [
+            "gh api -X POST repos/o/r/issues/1/comments -f body=hi",
+            "date +%H:%M > stamp.md",
+            "launchctl bootstrap gui/501 x.plist",
+            "sed -i '' s/a/b/ notes.md",
+            "git commit -m 'x'",
+            "python3 make.py",
+            "echo $(touch x)",
+        ];
+        for (n, cmd) in quiet.iter().enumerate() {
+            assert!(!nudged(n, "Bash", "command", cmd), "reads only: {cmd}");
+        }
+        for (n, cmd) in loud.iter().enumerate() {
+            assert!(nudged(20 + n, "Bash", "command", cmd), "changes something: {cmd}");
+        }
+        assert!(!nudged(40, "Write", "file_path", "/private/tmp/claude-501/s/1/scratchpad/a.html"));
+        assert!(nudged(41, "Write", "file_path", "/x/.claude/output/a.html"));
+    }
+
+    #[test]
+    fn hints_stay_quiet_when_the_prompt_says_to_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        write_user_prompt_hint_hook(dir.path(), Path::new("/nonexistent.sock")).unwrap();
+        let script = dir.path().join("user-prompt-hint.sh");
+        let hinted = |n: usize, prompt: &str| {
+            let home = dir.path().join(n.to_string());
+            intervention_fixture(&home);
+            run_hook_script(&script, &home, &hint_payload(prompt, "s")).contains("[i-dream:")
+        };
+        let holding = ["continue the deploy but halt before prod", "deploy, then wait for me", "deploy it and ask me first", "STOP the deploy"];
+        for (n, p) in holding.iter().enumerate() {
+            assert!(!hinted(n, p), "{p}");
+        }
+        for (n, p) in ["deploy it", "deploy it all, don't stop until it is done", "deploy without asking"].iter().enumerate() {
+            assert!(hinted(10 + n, p), "{p}");
+        }
+        let pasted = "read this\n<pasted_content id=\"1\">\nplease deploy the daemon\n</pasted_content id=\"1\">";
+        assert!(!hinted(20, pasted), "what was pasted is not what was asked");
     }
 
     #[test]
@@ -1045,11 +1232,11 @@ mod tests {
             r#"[
   {"id":"liveNudge1234567","slug":"rg-replace","source":"atone-precheck",
    "form":"nudge","state":"live",
-   "trigger":{"tool":"Bash","input_pattern":"\\brg\\s+-[a-z]*r"},
+   "trigger":{"tool":"Bash","input_pattern":"\\brg\\s+-[a-z]*r","reads":true},
    "body":"rg -r is --replace; use rg -n alone.","created":"2026-07-24T00:00:00Z"},
   {"id":"shadNudge1234567","slug":"other","source":"atone-precheck",
    "form":"nudge","state":"shadow",
-   "trigger":{"tool":"Bash","input_pattern":"rg"},
+   "trigger":{"tool":"Bash","input_pattern":"rg","reads":true},
    "body":"shadow body","created":"2026-07-24T00:00:00Z"},
   {"id":"liveHint12345678","slug":"deploy-hint","source":"atone-precheck",
    "form":"hint","state":"live",

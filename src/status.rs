@@ -229,6 +229,11 @@ fn daily_run_from(
     out
 }
 
+/// Where a decision page opens. A page is always named to the owner by its link.
+pub(crate) fn page_link(slug: &str) -> String {
+    format!("http://localhost:5106/dp/{slug}/")
+}
+
 fn gather_reader() -> ReaderSummary {
     let state = crate::reader::ReaderState::load();
     let recon = crate::reader::latest_recon();
@@ -260,7 +265,7 @@ fn gather_reader() -> ReaderSummary {
             .pending_pages
             .iter()
             .map(|s| AwaitingPage {
-                url: format!("http://localhost:5106/dp/{s}/"),
+                url: page_link(s),
                 slug: s.clone(),
             })
             .collect(),

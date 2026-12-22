@@ -48,6 +48,11 @@ pub fn govern_interventions_pass(store: &crate::store::Store) -> anyhow::Result<
         for f in &composted {
             store.append_jsonl("dreams/forgotten.jsonl", f)?;
         }
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default();
+        let mistakes = dirs::home_dir().unwrap_or_default().join(".claude/atone/events.jsonl");
+        for slug in crate::interventions::gate_repeats(&mut items, &read(&wf_path), &read(&mistakes), Utc::now()) {
+            info!("nudge {slug} is now a gate: its mistake came back on a file it was shown for");
+        }
         crate::interventions::save_interventions(&ipath, &items)?;
         composted
     };

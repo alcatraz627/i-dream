@@ -177,6 +177,12 @@ pub enum Command {
         /// Demote an intervention back to shadow by id (8-char prefix ok).
         #[arg(long)]
         demote: Option<String>,
+        /// Make a live nudge hold the call once a session, by id (8-char prefix ok).
+        #[arg(long)]
+        gate: Option<String>,
+        /// Make a gate a note again, by id (8-char prefix ok).
+        #[arg(long)]
+        ungate: Option<String>,
         /// Render the browsable HTML view (dark/light, filter chips,
         /// click-to-copy flip commands) and open it in the browser.
         #[arg(long)]
