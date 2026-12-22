@@ -250,9 +250,9 @@ final class WindowDoc {
             "days": days,
             "cycles": marks.map { cycle($0) },
             "stages": stages(r, range: nil),
-            "chain": r.findings.prefix(6).map { chainRow(r, $0) },
+            // More than a small window shows; the page draws as many as fit.
+            "chain": r.findings.prefix(18).map { chainRow(r, $0) },
             "chainTotal": r.findings.count,
-            "chainNote": r.findings.count > 6 ? "the first 6 of \(r.findings.count) findings" : plural(r.findings.count, "finding"),
             "latest": latest ?? NSNull(),
             // The stamp and the caption count the same cycles.
             "stamp": ["n": r.weekCycles.count, "days": 7],

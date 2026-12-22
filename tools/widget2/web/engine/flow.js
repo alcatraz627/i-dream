@@ -13,11 +13,16 @@ import * as card from "./cycle-card.js";
 import * as chain from "./chain-model.js";
 import { flowMarks, flowIndex, chainRows } from "./select.js";
 import { setShown, countDraw } from "./scheduler.js";
+import { observeResize } from "./observe.js";
+
+/** The findings a small window lists; a taller one lists as many as fit. */
+const CHAIN_MIN = 6;
 
 export function create(root, theme, api) {
   const st = { range: null, rangeText: null, stages: null, picked: null, cursor: -1 };
   // Set when something arrived while the pane was away: an unchanged pane comes back as it was drawn.
   let stale = true;
+  let chainShown = CHAIN_MIN;
   let flow = null, meta = null, copy = null, emptyTimer = 0, waitSince = null;
   const parts = [];
 
@@ -33,11 +38,13 @@ export function create(root, theme, api) {
   /** What the look drew in the chain while the "no findings" line stands in its place. */
   let chainKept = null;
   const chainHead = h("h2", { class: "card-title" });
+  const cyclesCard = h("div", { class: "card card-cycles", data: { id: "cycles" } }, h("h2", { class: "card-title" }, "Cycles"), trackEl, trackFoot, cardEl);
+  const chainCard = h("div", { class: "card card-chain", data: { id: "chain" } }, chainHead, chainEl);
   const body = h("div", { class: "flow-body" },
     hero,
     h("div", { class: "flow-lower" },
-      h("div", { class: "card card-cycles", data: { id: "cycles" } }, h("h2", { class: "card-title" }, "Cycles"), trackEl, trackFoot, cardEl),
-      h("div", { class: "card card-chain", data: { id: "chain" } }, chainHead, chainEl)));
+      cyclesCard,
+      chainCard));
   scroll.append(head, empty, body);
   el.append(scroll);
   root.append(el);
@@ -51,6 +58,7 @@ export function create(root, theme, api) {
   const flair = theme.flair?.mount(hero, api);
   parts.push(heroPart, tr, cc, ch, flair);
 
+  const unFit = observeResize("flow", scroll, fitChain);
   const unGroup = keys.setGroup(hero, (e) => {
     const i = buttons.indexOf(document.activeElement);
     if (i < 0) return false;
@@ -104,20 +112,42 @@ export function create(root, theme, api) {
     cc.update(shownCycle, !!st.picked);
     trackFoot.replaceChildren(h("span", { class: "caption" }, flow.caption),
       h("span", { class: "legend" }, Object.entries(theme.legend.flow).map(([k, v]) => h("span", { class: ["lg", `lg-${k}`] }, h("i"), v))));
-    const rows = chainRows(flow);
-    fill(chainHead, "Landing", h("span", { class: "n" }, flow.chainNote),
-      flow.chainTotal > flow.chain.length ? h("button", { class: "linkish all", data: { act: "all-landing" },
-        on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "none" } } }) } }, `All ${flow.chainTotal} in Landing`) : null);
-    // The look's own rows come back before it draws: it may not know they were taken out for the "no findings" line.
-    if (rows.length && chainKept) { chainEl.replaceChildren(...chainKept); chainKept = null; }
-    ch.update(rows);
-    if (!rows.length) { chainKept ??= [...chainEl.childNodes]; chainEl.replaceChildren(h("div", { class: "muted" }, "no named findings yet")); }
+    renderChain();
     const chips = [];
     if (flow.latest) chips.push({ text: flow.latest.text, title: "The latest cycle", tone: flow.latest.produced ? "ok" : null });
     // What is broken by name, each a way to its pane; one count when nothing is.
     if (meta?.broken?.length) for (const b of meta.broken) chips.push({ text: b.title, title: b.detail, tone: "bad", onClick: () => api.follow({ dive: b.dive }) });
     else if (meta?.verify) chips.push({ text: meta.verify.text, tone: meta.verify.sev === "ok" ? "ok" : "bad" });
     hdr.update({ copy, chips, status: flow.since + (st.range ? ` Showing ${st.rangeText ?? "the range"}. Esc clears the range.` : "") });
+    fitChain();
+  }
+
+  function renderChain() {
+    const rows = chainRows(flow).slice(0, chainShown), total = flow.chainTotal;
+    fill(chainHead, "Landing", h("span", { class: "n" }, total > rows.length ? `the first ${rows.length} of ${total} findings` : `${total} ${total === 1 ? "finding" : "findings"}`),
+      total > rows.length ? h("button", { class: "linkish all", data: { act: "all-landing" },
+        on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "none" } } }) } }, `All ${flow.chainTotal} in Landing`) : null);
+    // The look's own rows come back before it draws: it may not know they were taken out for the "no findings" line.
+    if (rows.length && chainKept) { chainEl.replaceChildren(...chainKept); chainKept = null; }
+    ch.update(rows);
+    if (!rows.length) { chainKept ??= [...chainEl.childNodes]; chainEl.replaceChildren(h("div", { class: "muted" }, "no named findings yet")); }
+  }
+
+  /** List as many findings as the window has room for, so a tall one is not half empty. */
+  function fitChain() {
+    if (el.hidden || !flow || body.hidden) return;
+    const most = chainRows(flow).length;
+    if (most <= CHAIN_MIN) return;
+    const set = (n) => { if (n !== chainShown) { chainShown = n; renderChain(); } };
+    const spill = () => scroll.scrollHeight - scroll.clientHeight;
+    const rowHeight = chainEl.offsetHeight / Math.min(chainShown, most);
+    if (!rowHeight) return;
+    // The card the rows push down is the chain's own, or the cycles when a look stacks them under it.
+    const box = chainCard.getBoundingClientRect(), under = cyclesCard.getBoundingClientRect();
+    const bottom = scroll.scrollTop + (under.top >= box.bottom ? under.bottom : box.bottom);
+    const room = scroll.getBoundingClientRect().bottom - parseFloat(getComputedStyle(scroll).paddingBottom) - bottom;
+    set(Math.max(CHAIN_MIN, Math.min(most, chainShown + Math.floor(room / rowHeight))));
+    while (chainShown > CHAIN_MIN && spill() > 0) set(chainShown - 1);
   }
 
   function renderEmpty() {
@@ -225,6 +255,6 @@ export function create(root, theme, api) {
       focusChain: () => ch.focusFirst(),
       openTerms: (on) => hdr.update({ open: on }),
     },
-    destroy() { unGroup(); clearTimeout(emptyTimer); parts.forEach((p) => p?.destroy?.()); el.remove(); },
+    destroy() { unGroup(); unFit(); clearTimeout(emptyTimer); parts.forEach((p) => p?.destroy?.()); el.remove(); },
   };
 }

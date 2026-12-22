@@ -95,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
         model.visible = true
         model.refresh()
         model.logOpen("dropdown")
+        // Left alone, a popover takes the menu bar's look, not the one the owner chose.
+        popover.appearance = NSApp.effectiveAppearance
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         // Tab still walks the rows; opening the menu alone puts a ring on none of them.

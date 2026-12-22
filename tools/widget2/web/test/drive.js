@@ -1397,17 +1397,31 @@ window.__drive = async function (name, expected, opts = {}) {
     const full = A.store.get("flow");
     const rows = () => document.querySelectorAll('.pane-flow [data-id^="chain:"]').length;
     const note = () => /no named findings yet/.test(document.querySelector(".pane-flow .chain")?.textContent ?? "");
-    ok(rows() === full.chain.length && rows() > 0 && !note(), `${A.looks.theme()}: the chain shows its ${full.chain.length} rows to begin with`, `${rows()} rows, note ${note()}`);
+    const want = rows(), least = Math.min(6, full.chain.length);
+    ok(want >= least && want > 0 && !note(), `${A.looks.theme()}: the chain shows at least ${least} rows to begin with`, `${want} rows, note ${note()}`);
     A.store.apply("flow", A.store.seqOf("flow") + 1, { ...full, chain: [] });
     await wait(60);
     ok(rows() === 0 && note(), "an empty chain shows the line in place of the rows", `${rows()} rows, note ${note()}`);
     A.store.apply("flow", A.store.seqOf("flow") + 1, full);
     await wait(60);
-    ok(rows() === full.chain.length && !note(), "the rows are back, and the line is gone, once findings return", `${rows()} rows, note ${note()}`);
+    ok(rows() === want && !note(), "the rows are back, and the line is gone, once findings return", `${rows()} rows, note ${note()}`);
     A.store.apply("flow", A.store.seqOf("flow") + 1, { ...full, chain: [] });
     A.store.apply("flow", A.store.seqOf("flow") + 1, full);
     await wait(60);
-    ok(rows() === full.chain.length && !note(), "emptied and filled again in one beat, the rows stand", `${rows()} rows, note ${note()}`);
+    ok(rows() === want && !note(), "emptied and filled again in one beat, the rows stand", `${rows()} rows, note ${note()}`);
+    // The list grows with the window until every row sent is drawn, and shrinks back.
+    // Virtual time holds back the resize watcher, so each size is followed by a fresh record.
+    const pane = document.querySelector(".pane-flow .pane-scroll");
+    const size = (px) => { pane.style.height = px; A.store.apply("flow", A.store.seqOf("flow") + 1, { ...full }); };
+    size("4000px");
+    await until(() => rows() === full.chain.length, 2000);
+    ok(rows() === full.chain.length && pane.scrollHeight <= pane.clientHeight, "a tall window lists every finding it was sent", `${rows()} of ${full.chain.length}, ${pane.scrollHeight} px of rows in ${pane.clientHeight}`);
+    size("400px");
+    await until(() => rows() === least, 2000);
+    ok(rows() === least, `a short one goes back to ${least}`, `${rows()} rows`);
+    size("");
+    await until(() => rows() === want, 2000);
+    ok(rows() === want, "and the window's own size brings its own number back", `${rows()} rows, was ${want}`);
   }
   /**
    * The controls a look lays over the Patterns map (Survey's compass, Culture's objective turret):
