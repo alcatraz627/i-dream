@@ -224,7 +224,7 @@ struct DropdownView: View {
         let started = model.jobStarted[j.name].flatMap { s in (j.lastRun ?? .distantPast) < s.addingTimeInterval(-2) ? s : nil }
         let last: String = {
             guard let at = j.lastRun else { return "never run" }
-            let outcome = j.lastSkip ?? (j.lastFailed ? "failed" : "ok")
+            let outcome = j.lastSkip ?? (!j.lastFailed ? "ok" : j.failedOutside ? "partly" : "failed")
             return "last ran \(ageText(r.now.timeIntervalSince(at))) ago, \(outcome)"
         }()
         let when: String = {
@@ -236,9 +236,10 @@ struct DropdownView: View {
         let open = model.openJobs.contains(j.name)
         let running = started != nil || j.running
         let busyNow = model.jobBusy[j.name] != nil
+        let bad = j.failedOutside ? P.amber : P.red
         return HStack(alignment: .top, spacing: 8) {
             // A run in progress outranks the last outcome: it is neither failed nor fine yet.
-            Dot(color: running || j.held != nil ? P.amber : j.lastRun == nil ? P.fg3 : j.lastFailed ? P.red : P.green).padding(.top, 5)
+            Dot(color: running || j.held != nil ? P.amber : j.lastRun == nil ? P.fg3 : j.lastFailed ? bad : P.green).padding(.top, 5)
                 .hint(running ? "Running now" : j.held != nil ? "Delayed" : j.lastRun == nil ? "Never run" : j.lastFailed ? "Last run failed" : "Last run ok", help)
             VStack(alignment: .leading, spacing: 1) {
                 Button {
@@ -252,7 +253,7 @@ struct DropdownView: View {
                 }
                 .buttonStyle(LitButton())
                 .hint(open ? "Hide the command and log" : "Show the command and log", help)
-                Text("\(when) · \(last)").font(F.meta).foregroundStyle(j.lastFailed && !running ? P.red : P.fg2)
+                Text("\(when) · \(last)").font(F.meta).foregroundStyle(j.lastFailed && !running ? bad : P.fg2)
                     .fixedSize(horizontal: false, vertical: true)
                     .hint(j.lastRun.map { "Last ran \(absoluteTime($0))" } ?? "Never run", help)
                 if let doing = model.jobBusy[j.name] { Busy(text: doing, color: P.fg2) }
@@ -424,7 +425,7 @@ struct DropdownView: View {
     }
 
     private func runRow(_ title: String, _ j: StatusDoc.DailyRun.Job, _ r: Record, extra: String, _ d: Dive) -> some View {
-        let ago = parseDate(j.started).map { "\(ageText(r.now.timeIntervalSince($0))) ago" } ?? "never"
+        let ago = parseDate(j.started).map { "\(ageText(r.now.timeIntervalSince($0))) ago" } ?? ""
         let dot: Color = ["done": P.green, "failed": P.red, "held": P.amber, "running": P.amber][j.state] ?? P.fg3
         return runLine(title, dot: dot, [j.state, ago, extra].filter { !$0.isEmpty }.joined(separator: " · "), d)
     }

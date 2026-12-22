@@ -175,6 +175,34 @@ enum Probe {
         // Put back the baseline the later renders compare against.
         m.markLooked()
 
+        // Health states today's data may lack, each read the way the menu reads it:
+        // i-dream's own failure is red everywhere, another tool's never is.
+        if let run = status.daily_run {
+            func shown(_ name: String, _ change: (inout StatusDoc) -> Void) -> AppModel {
+                var s = status
+                change(&s)
+                let x = model(s, reader)
+                render(DropdownView(model: x), appearance, out.appendingPathComponent("state-\(name)-\(tag).png"))
+                return x
+            }
+            func daily(_ x: Record) -> [JobRow] { x.jobs.filter { $0.name.hasPrefix("gcc-") } }
+            let other = shown("other-tool-failed") { s in
+                s.daily_run!.failed = ["Backlog sort"]
+                s.daily_run!.ours = run.ours.map { var j = $0; j.state = "done"; return j }
+                s.jobs = s.jobs.map { var j = $0; j.last_outcome = "failed"; return j }
+            }.record!
+            let otherRow = other.system.first { $0.id == "daily-others" }
+            log.append(otherRow?.sev == .warn && !daily(other).isEmpty && daily(other).allSatisfy { $0.lastFailed && $0.failedOutside }
+                       ? "PASS state: another tool's failure is amber in System and in the schedule" : "FAIL state: another tool's failure reads as i-dream's")
+            let own = shown("daily-read-failed") { s in
+                s.daily_run!.failed = ["i-dream's daily read"]
+                s.daily_run!.ours = run.ours.map { var j = $0; if j.name == "idream-daily" { j.state = "failed"; j.reason = "exit 1" }; return j }
+                s.jobs = s.jobs.map { var j = $0; j.last_outcome = "failed"; return j }
+            }.record!
+            log.append(own.system.contains { $0.id == "daily-read" && $0.sev == .bad } && own.mood.sev == .bad && !daily(own).contains { $0.failedOutside }
+                       ? "PASS state: a failed daily read is red in System, the health word and the schedule" : "FAIL state: a failed daily read is not red everywhere")
+        }
+
         // Search everything: every kind in the index is found by its id, and
         // items the panes do not carry (a pattern past the top 90, evidence
         // outside the recon) are found by their words and open somewhere.

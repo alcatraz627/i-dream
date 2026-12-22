@@ -83,7 +83,7 @@ struct StatusDoc: Decodable {
         var unfixed: Unfixed?
     }
     /// One accepted fix: its mistake's recordings in the fortnight before it was built and after.
-    struct FixEffect: Decodable { var title: String; var built: String?; var before: Int; var after: Int? }
+    struct FixEffect: Decodable { var title: String; var built: String?; var before: Int; var after: Int?; var lately: Int? }
     /// The same test on mistakes without a fix.
     struct Unfixed: Decodable { var judged: Int; var dropped: Int }
     /// The gcc daily run's newest try of each job, while it starts i-dream's jobs.

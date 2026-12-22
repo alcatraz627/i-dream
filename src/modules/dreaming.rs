@@ -1824,8 +1824,12 @@ Output ONLY a JSON array. No commentary."#;
                 }
             }
             self.store.write_json("dreams/associations.json", &all_assocs)?;
-            // Dreaming the same thing again is evidence for the rule that says it.
-            let again: HashSet<&str> = covered.values().map(String::as_str).collect();
+            // Dreaming the same thing again is evidence for the rule that says it,
+            // unless the owner has voted that rule down.
+            let voted_down: HashSet<&str> =
+                all_assocs.iter().filter(|a| a.dismissed || !a.promoted).map(|a| a.id.as_str()).collect();
+            let again: HashSet<&str> =
+                covered.values().map(String::as_str).filter(|by| !voted_down.contains(by)).collect();
             crate::modules::prospective::ProspectiveModule::new(self.config, self.store)
                 .renew(&again, rule_expiry)?;
             let standing = covered.values().filter(|by| *by == STANDING_RULES).count();
@@ -2343,6 +2347,8 @@ fn store_associations(all: &mut Vec<Association>, found: Vec<Association>, thres
         from_this_cycle.insert(row.id.clone());
         row.last_seen = a.last_seen;
         row.confidence = row.confidence.max(a.confidence);
+        // What covered it may have lapsed since, so Wake judges it afresh.
+        row.covered_by = None;
         for pid in a.patterns_linked {
             if !row.patterns_linked.contains(&pid) {
                 row.patterns_linked.push(pid);
@@ -2626,7 +2632,10 @@ fn settle_repeats(
                 covered.insert(c.id, origin.clone());
             }
             _ => {
-                said.push((c.id.clone(), rule, hypothesis));
+                // Without a rule of its own it teaches nothing yet, so it covers nothing.
+                if !rule.is_empty() {
+                    said.push((c.id.clone(), rule, hypothesis));
+                }
                 fresh.push(c);
             }
         }
@@ -2729,11 +2738,10 @@ mod wake_rule_tests {
         let store = Store::new(dir.path().to_path_buf()).unwrap();
         store.init_dirs().unwrap();
         let config = Config::default();
-        // None is marked promoted: a vote can reopen one whose rule is still live.
         let association = |id: &str, confidence: f64, rule: &str| -> Association {
             serde_json::from_value(serde_json::json!({
                 "id": id, "patterns_linked": [], "hypothesis": "", "confidence": confidence,
-                "actionable": true, "suggested_rule": rule
+                "actionable": true, "suggested_rule": rule, "promoted": id == "gloss-live"
             }))
             .unwrap()
         };
@@ -2791,6 +2799,40 @@ mod wake_rule_tests {
 
         let (_, again) = module.run_wake(&client, 0, &tracer).await.unwrap();
         assert_eq!(again, 0, "a repeat is judged once");
+
+        // The owner votes the live rule down, which reopens its association. The
+        // repeat is dreamed once more: the rule is not made twice, nor renewed.
+        let mut kept: Vec<Association> = store.read_json("dreams/associations.json").unwrap();
+        kept[0].promoted = false;
+        kept[1].covered_by = None;
+        store.write_json("dreams/associations.json", &kept).unwrap();
+        let term = rules[0].expires;
+        let (_, third) = module.run_wake(&client, 0, &tracer).await.unwrap();
+        assert_eq!(third, 0);
+        let rules: Vec<Intention> = store.read_jsonl("intentions/registry.jsonl").unwrap();
+        assert_eq!((rules.len(), rules[0].expires), (2, term), "a rule voted down runs out its term");
+    }
+
+    #[test]
+    fn a_repeat_comes_back_when_seen_again_and_one_without_a_rule_covers_nothing() {
+        let named = |confidence: f64, rule: Option<&str>| {
+            serde_json::from_value::<Association>(serde_json::json!({
+                "id": format!("said-{confidence}"), "patterns_linked": [], "confidence": confidence, "actionable": true,
+                "hypothesis": "Claims of absence rest on one narrow folder search", "suggested_rule": rule
+            }))
+            .unwrap()
+        };
+        let rule = Some("Search the whole project tree before saying a module is absent");
+        let mut covered = named(0.6, rule);
+        covered.covered_by = Some("a rule since lapsed".into());
+        let mut all = vec![covered];
+        store_associations(&mut all, vec![named(0.7, rule)], 0.5);
+        assert!(promotable(&all[0], 0.5, false));
+
+        let (bare, ruled) = (named(0.9, None), named(0.6, rule));
+        let want = ruled.id.clone();
+        let (fresh, covered) = settle_repeats(vec![bare, ruled], &[], &[], &StandingRules::default());
+        assert!(fresh.iter().any(|a| a.id == want) && covered.is_empty());
     }
 
     #[test]

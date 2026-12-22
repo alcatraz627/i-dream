@@ -164,10 +164,33 @@ pub(crate) fn gather_daily_run(home: &std::path::Path) -> Option<DailyRunSection
         std::fs::read_to_string(home.join(rel)).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
     };
     let record = read(".claude/state/daily-run/record.json")?;
-    Some(daily_run_from(&record, &read(".claude/scripts/daily-run/jobs.json").unwrap_or_default()))
+    let data = home.join(".claude/subconscious");
+    let last_read = std::fs::read_to_string(data.join(crate::daemon::EXTRACTOR_SPEND_LOG)).ok().and_then(|ledger| {
+        let newest = ledger.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).last()?;
+        newest.get("ts")?.as_str()?.parse().ok()
+    });
+    let done_since = |job: &str| match job {
+        "idream-daily" => last_read,
+        "idream-weekly" => crate::reader::ReaderState::load().last_weekly,
+        _ => None,
+    };
+    let jobs = read(".claude/scripts/daily-run/jobs.json").unwrap_or_default();
+    Some(daily_run_from(&record, &jobs, done_since))
 }
 
-fn daily_run_from(record: &serde_json::Value, jobs: &serde_json::Value) -> DailyRunSection {
+/// The end of a job's newest try, with a minute's grace for its own last write.
+fn ended(started: Option<chrono::DateTime<chrono::Utc>>, seconds: u64) -> Option<chrono::DateTime<chrono::Utc>> {
+    started.map(|s| s + chrono::Duration::seconds(seconds as i64) + chrono::Duration::minutes(1))
+}
+
+/// The daily run's record, read for this report. `done_since` says when a job
+/// last did its work whoever started it: a failed try that was made good by
+/// hand is done.
+fn daily_run_from(
+    record: &serde_json::Value,
+    jobs: &serde_json::Value,
+    done_since: impl Fn(&str) -> Option<chrono::DateTime<chrono::Utc>>,
+) -> DailyRunSection {
     let text = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
     let says = |name: &str| {
         let job = jobs.as_array().and_then(|a| a.iter().find(|j| text(j, "name") == name));
@@ -175,19 +198,26 @@ fn daily_run_from(record: &serde_json::Value, jobs: &serde_json::Value) -> Daily
     };
     let mut out = DailyRunSection { ours: vec![], failed: vec![] };
     for (name, row) in record.as_object().into_iter().flatten() {
-        let state = text(row, "state");
+        let mut state = text(row, "state");
+        let mut reason = text(row, "reason");
+        let started = chrono::NaiveDateTime::parse_from_str(&text(row, "started"), "%Y-%m-%dT%H:%M:%S")
+            .ok()
+            .and_then(|t| t.and_local_timezone(chrono::Local).single())
+            .map(|t| t.with_timezone(&chrono::Utc));
+        let seconds = row.get("seconds").and_then(|x| x.as_u64()).unwrap_or(0);
+        if state == "failed" && done_since(name).zip(ended(started, seconds)).is_some_and(|(done, end)| done > end) {
+            state = "done".into();
+            reason.clear();
+        }
         if state == "failed" {
             out.failed.push(says(name));
         }
         if name == "idream-daily" || name == "idream-weekly" {
             out.ours.push(DailyJob {
                 name: name.clone(),
-                started: chrono::NaiveDateTime::parse_from_str(&text(row, "started"), "%Y-%m-%dT%H:%M:%S")
-                    .ok()
-                    .and_then(|t| t.and_local_timezone(chrono::Local).single())
-                    .map(|t| t.with_timezone(&chrono::Utc)),
-                seconds: row.get("seconds").and_then(|x| x.as_u64()).unwrap_or(0),
-                reason: text(row, "reason"),
+                started,
+                seconds,
+                reason,
                 pid: row.get("pid").and_then(|x| x.as_i64()).and_then(|p| i32::try_from(p).ok()),
                 state,
             });
@@ -1488,7 +1518,9 @@ mod tests {
             "session-counts": {"state": "done", "started": "2026-12-19T11:00:17", "seconds": 1, "reason": ""},
         });
         let jobs = serde_json::json!([{"name": "idream-daily", "says": "i-dream's daily read"}]);
-        let d = daily_run_from(&record, &jobs);
+        let by_hand = daily_run_from(&record, &jobs, |_| Some(chrono::Utc::now()));
+        assert_eq!((by_hand.failed.len(), by_hand.ours[0].state.as_str()), (0, "done"), "run again by hand since");
+        let d = daily_run_from(&record, &jobs, |_| None);
         assert_eq!(d.failed, ["i-dream's daily read"]);
         assert_eq!((d.ours.len(), d.ours[0].seconds, d.ours[0].started.is_some()), (1, 3600, true));
     }

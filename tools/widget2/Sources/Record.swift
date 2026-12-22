@@ -135,6 +135,8 @@ struct JobRow: Identifiable {
     var held: Date?
     var lastRun: Date?
     var lastFailed: Bool
+    /// The run failed only in jobs that are not i-dream's: worth a look, not a fault here.
+    var failedOutside = false
     /// Why the last run stood down without doing the work, in plain words.
     var lastSkip: String? = nil
     var delayable: Bool
@@ -402,6 +404,8 @@ struct Record {
 
     /// Fixes built long enough ago to judge, and how many saw their mistake recorded less.
     var fixes: (judged: Int, dropped: Int) = (0, 0)
+    /// Judged fixes whose mistake is back at its old rate, or never dropped.
+    var fixesLost = 0
     /// The same test on mistakes without a fix.
     var unfixed: (judged: Int, dropped: Int) = (0, 0)
     /// i-dream's own jobs inside the gcc daily run, newest try of each.
@@ -412,6 +416,7 @@ struct Record {
     var fixVerdict: (word: String, detail: String, sev: Sev) {
         guard fixes.judged > 0 else { return ("No fix to judge yet", "judged two weeks after each is built", .none) }
         let fixed = "Fixed: \(fixes.dropped) of \(fixes.judged) came up less"
+        if fixesLost * 2 > fixes.judged { return ("Most fixes did not last", fixed, .warn) }
         guard unfixed.judged > 0 else { return ("Too early to tell", fixed, .none) }
         let gain = Double(fixes.dropped) / Double(fixes.judged) - Double(unfixed.dropped) / Double(unfixed.judged)
         let detail = "\(fixed). Unfixed: \(unfixed.dropped) of \(unfixed.judged)"
@@ -744,6 +749,7 @@ enum RecordBuilder {
         rec.outcomes = verify?.checks
         let judged = (s.reader.fix_effects ?? []).filter { $0.built != nil && $0.after != nil && $0.before >= 2 }
         rec.fixes = (judged.count, judged.filter { $0.after! < $0.before }.count)
+        rec.fixesLost = judged.filter { $0.after! >= $0.before || ($0.lately ?? 0) >= $0.before }.count
         rec.unfixed = (s.reader.unfixed?.judged ?? 0, s.reader.unfixed?.dropped ?? 0)
         rec.ownRuns = s.daily_run?.ours ?? []
         rec.jobs = jobRows(status: s)
@@ -861,6 +867,7 @@ enum RecordBuilder {
                           next: parseDate(j.next_fire), held: parseDate(j.held_until),
                           lastRun: parseDate(j.last_run),
                           lastFailed: j.last_outcome == "failed" && !(name.hasPrefix("gcc-") && s.daily_run?.failed.isEmpty == true),
+                          failedOutside: name.hasPrefix("gcc-") && s.daily_run.map { d in !d.failed.contains { $0.hasPrefix("i-dream's") } && !d.ours.contains { $0.state == "failed" } } == true,
                           lastSkip: skipText(j.last_reason, j.last_detail),
                           delayable: j.delayable ?? false,
                           command: j.command ?? "", manual: j.manual, manualNote: j.manual_note,
