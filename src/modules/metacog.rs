@@ -744,11 +744,9 @@ Output as JSON matching this shape:
             Ok(llm) => {
                 let entry = CalibrationEntry {
                     date: Utc::now().format("%Y-%m-%d").to_string(),
-                    session_id: batch
-                        .sessions_seen
-                        .first()
-                        .map(|(s, _)| s.clone())
-                        .unwrap_or_default(),
+                    // The session of the first unit sent: a corrected one
+                    // when the call holds any correction.
+                    session_id: budget_units.first().map(|u| u.session_id.clone()).unwrap_or_default(),
                     units_sampled: analyzed_count as u64,
                     calibration_score: llm.calibration_score,
                     overconfident_count: llm.overconfident_count,
