@@ -165,8 +165,10 @@ final class WindowDoc {
         var verify: Any = NSNull()
         if let o = r?.outcomes, !o.isEmpty {
             let pass = o.filter { $0.verdict == "pass" }.count
-            verify = ["pass": pass, "total": o.count, "text": "\(pass) of \(o.count) outcome checks pass",
-                      "sev": pass == o.count ? "ok" : "bad"]
+            let failing = o.filter { $0.verdict == "fail" }.count
+            // A row that cannot be measured yet is not a fault.
+            verify = ["pass": pass, "total": o.count, "text": failing == 0 ? "nothing broken" : "\(plural(failing, "check")) failing",
+                      "sev": failing == 0 ? "ok" : "bad"]
         }
         let attention: [[String: Any]] = r.map { rec in
             Pane.allCases.compactMap { p in rec.attention(p).map { ["pane": p.rawValue, "sev": sevWord($0), "phrase": rec.attentionPhrase(p)] } }
@@ -275,7 +277,7 @@ final class WindowDoc {
             guard let cut = l.range(of: "  ") else { return ["", l] }
             return [String(l[..<cut.lowerBound]), String(l[cut.upperBound...]).trimmingCharacters(in: .whitespaces)]
         }
-        let title = c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle consolidation" : "cycle \(c.id.prefix(8))"
+        let title = c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle consolidation" : "dream cycle"
         return ["id": c.id, "t": ms(c.at), "kind": c.kind, "produced": c.produced, "depth": c.depth,
                 "stamp": s.string(from: c.at), "title": "\(title) · \(f.string(from: c.at))",
                 "hover": "\(h.string(from: c.at)) · \(what) · \(c.lines.first ?? "")",
