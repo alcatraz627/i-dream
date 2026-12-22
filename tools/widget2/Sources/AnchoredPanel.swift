@@ -141,8 +141,21 @@ final class MenuCursor: ObservableObject {
     var stops: [Stop] = []
     /// Where in the order it last was, for when that row has gone.
     private var last = 0
+    /// The row the pointer is on, where the arrows start from.
+    private var under: UUID?
+    /// Where the pointer rested when an arrow was pressed.
+    private var rested = NSPoint.zero
 
     func clear() { if at != nil { at = nil } }
+
+    /// The pointer came onto a row, so it is the lit one and the arrows' row lets go. A row that
+    /// scrolled under a resting pointer changes nothing.
+    func point(_ id: UUID) {
+        under = id
+        if at != nil, NSEvent.mouseLocation != rested { at = nil }
+    }
+
+    func leave(_ id: UUID) { if under == id { under = nil } }
 
     /// ↑ ↓ and j k move, return opens; true when the key was one of these.
     func take(_ e: NSEvent) -> Bool {
@@ -161,7 +174,8 @@ final class MenuCursor: ObservableObject {
     private func move(_ d: Int) -> Bool {
         guard !stops.isEmpty else { return true }
         // A row that answered and went leaves its place: the next one down has moved into it.
-        let i = stops.firstIndex { $0.id == at } ?? (at == nil ? nil : d > 0 ? last - 1 : last)
+        rested = NSEvent.mouseLocation
+        let i = stops.firstIndex { $0.id == at ?? under } ?? (at == nil ? nil : d > 0 ? last - 1 : last)
         last = i.map { min(max($0 + d, 0), stops.count - 1) } ?? (d > 0 ? 0 : stops.count - 1)
         at = stops[last].id
         return true
@@ -185,6 +199,7 @@ private struct MenuStopMark: ViewModifier {
         let on = cursor.at == id
         content
             .background(RoundedRectangle(cornerRadius: radius).fill(on ? P.sel : .clear).padding(-pad))
+            .onHover { if $0 { cursor.point(id) } else { cursor.leave(id) } }
             .accessibilityAddTraits(on ? .isSelected : [])
             // The controls inside a row come after the row itself.
             .transformPreference(MenuStops.self) { $0.insert(.init(id: id, act: act), at: 0) }

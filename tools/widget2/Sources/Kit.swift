@@ -208,10 +208,12 @@ struct HoverRow<Content: View>: View {
     var action: () -> Void
     @ViewBuilder var content: Content
     @State private var hover = false
+    @EnvironmentObject private var cursor: MenuCursor
     var body: some View {
         Button(action: action) { content.contentShape(Rectangle()) }
             .buttonStyle(.plain)
-            .background(P.card2.opacity(hover ? 1 : 0))
+            // While the arrows are in use only their row is lit.
+            .background(P.card2.opacity(hover && cursor.at == nil ? 1 : 0))
             .animation(Motion.fast, value: hover)
             .onHover { hover = $0 }
             .menuStop(action)

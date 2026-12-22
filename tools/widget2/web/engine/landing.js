@@ -7,6 +7,7 @@
 import { h, clear, fill, icon, mistakeName } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
+import { followPointer } from "./one-light.js";
 import * as header from "./pane-header.js";
 import * as chain from "./chain-model.js";
 import { landingEffects, landingChipCounts, effectScale } from "./select.js";
@@ -107,7 +108,7 @@ export function create(root, theme, api) {
       sec.awaitingURL
         ? highlightChip({ act: "awaiting-page", text: "waiting on you, open the page", count: sec.awaiting, tone: "warn", title: "Open the decision page",
           onClick: () => bridge.post("openURL", { url: sec.awaitingURL }) })
-        : stat(sec.awaiting, "waiting on you"),
+        : stat(sec.awaiting, sec.awaiting === 1 ? "finding waiting on you" : "findings waiting on you"),
       highlightChip({ act: "gate-candidates", text: "need a hook", count: sec.gates, on: gateOnly, tone: sec.gates ? "warn" : null,
         title: "Only mistakes that need a hook",
         onClick: () => { st.groups = gateOnly ? new Set() : new Set(["gate candidate"]); st.cursor = 0; render(); api.changed(); } }));
@@ -197,6 +198,8 @@ export function create(root, theme, api) {
   }
 
   const reveal = (slug) => book.querySelector(`[data-id="${CSS.escape(rowId(slug))}"]`)?.scrollIntoView({ block: "nearest" });
+
+  followPointer(book, ".ln-row", "cursor", (i) => { st.cursor = i; });
 
   function move(d) {
     if (!rows.length) return;

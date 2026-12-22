@@ -511,7 +511,7 @@ final class WindowDoc {
             "effect": ["word": r.fixVerdict.word, "sev": sevWord(r.fixVerdict.sev),
                        "fixed": [r.fixes.dropped, r.fixes.judged], "unfixed": [r.unfixed.dropped, r.unfixed.judged]] as [String: Any],
             "weeks": r.atoneWeeks.map { ["week": $0.week, "count": $0.count] as [String: Any] },
-            "interventions": "\(i.live) live nudges · \(i.candidate) waiting for approval · \(i.shadow) only counted · \(i.fired_7d) matched in the last 7 days",
+            "interventions": "\(i.live) live nudges · \(plural(i.candidate, "hint")) waiting for approval · \(i.shadow) only counted · \(i.fired_7d) matched in the last 7 days",
             "armed": r.armed.count,
             "filed": r.filed.count,
             "filedLine": r.filed.isEmpty ? NSNull() : "Filed proposals now: \(r.filedStatusLine)",

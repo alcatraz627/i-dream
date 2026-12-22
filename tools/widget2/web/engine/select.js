@@ -143,6 +143,26 @@ export const PER_KIND = 6;
  * finding named in several runs, or evidence read on several days, keeps its
  * newest copy), each with its text lowercased once, and rows by id.
  */
+/** Where an item was read from. Every item of a kind shares most of it, so a search leaves it out (`IndexEntry.unsearched`). */
+const UNSEARCHED = new Set(["source", "transcript", "log"]);
+
+/**
+ * Why an item matched when its title and the columns beside it do not show it: the first
+ * field or link that holds a typed word, as [name, value]. Null when the row shows every word.
+ */
+export function matchedIn(e, query, seen = []) {
+  const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = [e.title, ...seen.map((k) => e.fields?.[k] ?? "")].join(" ").toLowerCase();
+  const word = words.find((w) => !shown.includes(w));
+  if (!word) return null;
+  const has = (v) => String(v).toLowerCase().includes(word);
+  if (has(e.id)) return ["id", e.id];
+  const f = Object.entries(e.fields ?? {}).find(([k, v]) => !UNSEARCHED.has(k) && has(v));
+  if (f) return f;
+  const r = (e.related ?? []).find(has);
+  return r ? ["points at", r] : has(e.detail) ? ["about", e.detail] : null;
+}
+
 export function prepareIndex(doc) {
   const all = doc?.entries ?? [];
   const newest = new Map();
@@ -155,7 +175,7 @@ export function prepareIndex(doc) {
   const byId = new Map();
   entries.forEach((e, i) => {
     e.uid = `${e.kind}:${e.id}`;
-    e.hay = `${e.id} ${e.title} ${e.detail}`.toLowerCase();
+    e.hay = [e.id, e.title, e.detail, ...Object.entries(e.fields ?? {}).filter(([k]) => !UNSEARCHED.has(k)).map(([, v]) => v), ...(e.related ?? [])].join(" ").toLowerCase();
     e.titleLow = e.title.toLowerCase();
     e.n = i;
     if (!byId.has(e.id)) byId.set(e.id, []);

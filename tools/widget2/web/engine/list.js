@@ -9,10 +9,11 @@
 import { h, clear, fill, icon, ageText, absTime } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
+import { followPointer } from "./one-light.js";
 import * as store from "./store.js";
 import * as header from "./pane-header.js";
 import * as index from "./index-store.js";
-import { listRows, visibleListRows, listChips, listTotal, backlinks as backlinksOf, firstWithId, restates } from "./select.js";
+import { listRows, matchedIn, visibleListRows, listChips, listTotal, backlinks as backlinksOf, firstWithId, restates } from "./select.js";
 import { setShown, countDraw } from "./scheduler.js";
 import { filterChip } from "./components/chip.js";
 import { idChip } from "./components/id-chip.js";
@@ -21,6 +22,7 @@ import { openInClaude } from "./components/open-in-claude.js";
 import { tableHead, tableCells } from "./components/table.js";
 import { logBlock } from "./components/log-block.js";
 import { backlinks } from "./components/backlinks.js";
+import { marked, around } from "./components/marked.js";
 
 /** Fields drawn elsewhere in an opened item, or too long for one line (`FieldLines.elsewhere`). */
 const ELSEWHERE = new Set(["source", "log", "transcript", "text"]);
@@ -41,13 +43,15 @@ const minWidth = (c) => Math.min(MIN[c] ?? 76, width(c));
  */
 const BRIEF = {
   finding: (v, idx) => (v ? firstWithId(idx, v)?.fields?.week ?? "linked" : ""),
-  intention: (v) => (v === "none made" ? "none" : v ? "made" : ""),
+  intention: (v) => (v === "none made" ? "no" : v ? "yes" : ""),
   corrections: (v) => v.replace(/\b0 (?:corrected|praised)(?:, )?/g, "").replace(/, $/, "") || "none",
   job: (v) => v.replace(/^i-?dream-(?:reader-)?/, ""),
   cited: (v) => v.replace(/^cited (?:in )?(\d+ of \d+) .*$/, "$1").replace("not checked yet", "not checked"),
   "shown to": (v) => v.replace(/ sessions?$/, ""),
 };
 const count = (n) => n.toLocaleString("en-US");
+/** A column's heading, where the field's own name says less than the cell under it. */
+const HEADING = { corrections: "feedback", finding: "found in" };
 /** Columns that say where an item stands. */
 const STATE_COLUMNS = new Set(["state", "status", "outcome"]);
 
@@ -140,7 +144,7 @@ export function create(root, theme, api, paneId) {
   function columns(sp) {
     return [
       { key: "item", label: "Item", title: null },
-      ...sp.columns.map((c) => ({ key: c.key, label: c.key, title: c.title })),
+      ...sp.columns.map((c) => ({ key: c.key, label: HEADING[c.key] ?? c.key, title: c.title })),
       { key: "when", label: "When", title: "How long ago it happened" },
     ];
   }
@@ -171,8 +175,12 @@ export function create(root, theme, api, paneId) {
     const open = st.expanded === e.id;
     const at = e.at ? new Date(e.at) : null;
     const age = at && !isNaN(at) ? Math.max(0, (Date.now() - at) / 1000) : null;
-    const title = e.title || e.id;
-    const cells = { item: h("span", { class: "ls-item" }, title),
+    // An opened row holds a long text whole, in place of its beginning.
+    const title = (open && e.fields?.text) || e.title || e.id;
+    // A row that matched on something it does not show says what.
+    const why = st.search.trim() ? matchedIn(e, st.search, sp.columns.map((c) => c.key)) : null;
+    const cells = { item: h("span", { class: "ls-item" }, marked(title, st.search),
+        why && !open ? h("span", { class: "ls-why" }, `${why[0]} `, marked(around(why[1], st.search), st.search)) : null),
       when: h("span", { class: "ls-age", title: age == null ? "No time recorded" : absTime(at) }, age == null ? "–" : ageText(age)) };
     for (const c of sp.columns) {
       const v = e.fields?.[c.key] ?? "";
@@ -199,9 +207,7 @@ export function create(root, theme, api, paneId) {
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const idx = index.get();
     return h("div", { class: "ls-detail", data: { detail: e.uid } },
-      // The row above holds a long text's beginning; here is all of it.
-      fields.text ? h("p", { class: "ls-whole" }, fields.text)
-        : e.kind === "evidence" && e.title.endsWith("…") ? h("p", { class: "ls-part" }, "The rest is no longer in its log") : null,
+      e.kind === "evidence" && (fields.text ?? e.title).endsWith("…") ? h("p", { class: "ls-part" }, "The rest is no longer in its log") : null,
       parts.map((p) => h("p", { class: "ls-part" }, p)),
       grid.length ? fieldLines(grid) : null,
       fields.source ? fieldLines([["read from", fields.source, { mono: true, copy: true }]]) : null,
@@ -245,6 +251,8 @@ export function create(root, theme, api, paneId) {
     render();
   }
   store.on("index.flip", onFlip);
+
+  followPointer(book, ".ls-row", "cursor", (i) => { if (i >= 0) st.cursor = i; });
 
   // ---- the open row and the cursor ----
   const entryEl = (id) => book.querySelector(`.ls-entry[data-id="${CSS.escape(`${paneId}/${id}`)}"]`);

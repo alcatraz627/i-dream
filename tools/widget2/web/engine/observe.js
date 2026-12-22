@@ -30,4 +30,9 @@ export function observeResize(owner, el, fn) {
   };
 }
 
+/** Tells every part its size again. A hidden window reports no size changes, so a new text size says so itself. */
+export function remeasure() {
+  for (const [el, set] of [...watches]) for (const w of [...set]) nextFrame(w.owner, () => { if (!w.dead) w.fn(el.getBoundingClientRect()); });
+}
+
 export const watchCount = () => [...watches.values()].reduce((n, s) => n + s.size, 0);

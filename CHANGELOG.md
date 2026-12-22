@@ -25,6 +25,12 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The menu opens with one headline, such as "All is well" or "6 items for you", beside the week's dreaming. What needs you comes next, then three figures and what runs next. It hangs flush under the icon and closes on esc.
 - Text size has five steps. Text grows by a whole step; headings, icons and spacing grow by less, so a larger size stays in proportion. It keeps the row you were reading in place.
 - Evidence is shown in full. The daily files keep short excerpts, so the Reader and the opened Evidence row read the rest back from its own log.
+- A list's search finds what an opened row shows, such as a session id, and the row says what matched.
+- The row you are reading stays put through a search, Back, a refresh, a new size and a new look.
+- A stage's card opens clear of the other stages, after a short rest, and never because the window opened under the pointer.
+- Only one row is lit at a time: the one under the pointer, or the arrow keys' row while you use them.
+- Evidence whose own log stopped part way ends at a word and says so.
+- Changes groups proposals that moved the same way, and tells your answers from the reader's own second looks.
 - Mistakes are named in words, and an opened run in the menu says what it does and how it went, with its command and log behind one more click.
 - Search puts an exact name first, marks what matched and wraps its text.
 - The first search in the dashboard is ready in about half the time.
@@ -43,6 +49,8 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - Four settings that did nothing: `[daemon] socket_path` and `log_level`, `journal_max_entries` and the introspection `sample_rate`. A config file that still holds them loads as before.
 
 ### Fixed
+- What the pointer lights is what it is on. In Star Atlas and Culture a stage's figure lit only its mark, some way off, and the Patterns map was out at every text size but the middle one.
+- At a large size in a small window, Librarium's line keeps to its columns, the Ledger's columns and filters stay on the page, and no label runs off.
 - New insights are kept until they are judged. Since 17 December a full store had dropped every one first.
 - Holding an arrow key in a long list keeps the selected row in view, and opening a row far down no longer makes the list jump.
 - A refresh no longer takes the keyboard from a field you are typing in.

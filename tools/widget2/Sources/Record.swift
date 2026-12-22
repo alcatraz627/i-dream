@@ -227,8 +227,13 @@ func landingWord(_ outcome: String, status: String?) -> String {
 /// An outcome as the reader wrote it, in a person's words.
 func outcomeWord(_ outcome: String) -> String {
     switch outcome {
-    case "recheck-closed": "closed on recheck"
-    case "triage-kept": "kept in triage"
+    case "recheck-closed": "still closed"
+    case "recheck-reopened": "opened again"
+    case "recheck-failed": "not checked"
+    case "triage-kept": "kept in the backlog"
+    case "triage-rejected": "dropped from the backlog"
+    case "triage-done": "marked done"
+    case "triage-failed": "not applied"
     case "already-filed": "already filed"
     default: outcome.replacingOccurrences(of: "-", with: " ")
     }
@@ -810,9 +815,17 @@ enum RecordBuilder {
             }
         }
         if let known = ll.proposalStatus {
-            for l in r.landed {
-                guard let st = l.proposal_status, let was = known[landedKey(l)], was != st else { continue }
-                add("proposal:\(landedKey(l)):\(st)", "proposal", "the proposal for \"\(l.title)\" is now \(st)", "the backlog now lists it as \(st), not \(was); you filed it from a weekly finding", .reader, "cluster", l.cluster)
+            let moved = r.landed.filter { l in l.proposal_status.map { st in known[landedKey(l)].map { $0 != st } ?? false } ?? false }
+            // Proposals that moved the same way are one row that names each.
+            for (st, group) in Dictionary(grouping: moved, by: { $0.proposal_status ?? "" }).sorted(by: { $0.key < $1.key }) {
+                let now = st == "done for another change" ? "closed by a different change" : st
+                if group.count == 1 {
+                    let l = group[0]
+                    add("proposal:\(landedKey(l)):\(st)", "proposal", "the proposal for \"\(l.title)\" is now \(now)", "you filed it from a weekly finding", .reader, "cluster", l.cluster)
+                } else {
+                    add("proposal:\(group.map(landedKey).sorted().joined(separator: ",")):\(st)", "proposal", "\(group.count) proposals are now \(now)",
+                        group.map { "\"\($0.title)\"" }.joined(separator: ", "), .landing)
+                }
             }
         }
         for j in r.jobs where j.lastFailed {
@@ -834,14 +847,18 @@ enum RecordBuilder {
         }
         let newIds = Set(r.reconClusters.map(\.id)).subtracting(ll.clusterIds)
         if !newIds.isEmpty, let at = r.reconAt {
-            add("recon:\(Int(at.timeIntervalSince1970))", "recon", "\(plural(newIds.count, "new cluster")) in the daily recon", "the daily recon joined new evidence", .reader)
+            add("recon:\(Int(at.timeIntervalSince1970))", "recon", "\(plural(newIds.count, "new group")) of related evidence", "the daily read joined what it found", .reader)
         }
         // One answered page lands several findings at the same moment: one row per answer.
         let fresh = r.landed.filter { l in parseDate(l.ts).map { $0 > ll.at } ?? false }
-        for (ts, group) in Dictionary(grouping: fresh, by: \.ts).sorted(by: { $0.key > $1.key }) {
-            let outcomes = Dictionary(grouping: group, by: \.outcome).sorted { $0.key < $1.key }.map { "\($0.value.count) \(outcomeWord($0.key))" }
-            let text = group.count == 1 ? "\(outcomeWord(group[0].outcome)): \(group[0].title)" : "\(plural(group.count, "finding")) landed: " + outcomes.joined(separator: ", ")
-            add("landed:\(ts)", "landed", text, "your answers on the weekly decision page were applied", .landing)
+        for (ts, all) in Dictionary(grouping: fresh, by: \.ts).sorted(by: { $0.key > $1.key }) {
+            // The reader's own second looks can land with the owner's answers; each kind says its own cause.
+            let (own, again) = (all.filter { !$0.outcome.hasPrefix("recheck-") }, all.filter { $0.outcome.hasPrefix("recheck-") })
+            for (group, id, what, cause) in [(own, "landed:\(ts)", "answers applied", "you answered them on a decision page"),
+                                             (again, "rechecked:\(ts)", "closed findings checked again", "the reader looks again at findings it closed")] where !group.isEmpty {
+                let outcomes = Dictionary(grouping: group, by: \.outcome).sorted { $0.key < $1.key }.map { "\($0.value.count) \(outcomeWord($0.key))" }
+                add(id, "landed", group.count == 1 ? "\(outcomeWord(group[0].outcome)): \(group[0].title)" : "\(group.count) \(what): " + outcomes.joined(separator: ", "), cause, .landing)
+            }
         }
         if r.awaitingItems > ll.awaitingItems {
             add("awaiting:\(r.runs.first?.week ?? "?"):\(r.awaitingItems)", "awaiting", "\(plural(r.awaitingItems - ll.awaitingItems, "more item")) waiting on you",
@@ -967,8 +984,8 @@ enum RecordBuilder {
             .replacingOccurrences(of: #" ?\(os error \d+\)"#, with: "", options: .regularExpression)
         let age = at.map { now.timeIntervalSince($0) }
         let recent = (age ?? 0) < 3600
-        return Row(id: "log", icon: "xmark.octagon", title: recent ? "Daemon errors" : "Daemon errors, stopped",
-                   detail: "\(text) · \(log.error_count) today", sev: recent ? .bad : .none,
+        return Row(id: "log", icon: "xmark.octagon", title: recent ? "Daemon errors" : "Earlier daemon errors",
+                   detail: "\(text) · \(log.error_count) \(at.map { Calendar.current.isDate($0, inSameDayAs: now) } ?? true ? "today" : "that day")", sev: recent ? .bad : .none,
                    age: age, ageNote: "last", dive: Dive(pane: .flow))
     }
 
@@ -1023,7 +1040,7 @@ enum RecordBuilder {
         // Source newer than the build is a change in progress, and goes under Quiet.
         if s.build?.daemon_stale == true {
             rows.append(Row(id: "build", icon: "hammer", title: "Daemon is on the previous build",
-                            detail: "Restart it to load the new build", sev: .warn, dive: Dive(pane: .flow)))
+                            detail: "Restart the daemon to load the new one: i-dream service start", sev: .warn, dive: Dive(pane: .flow)))
         }
         // i-dream's daily read is its own to answer for; the daily run's other jobs get one line together.
         if let j = s.daily_run?.ours.first(where: { $0.name == "idream-daily" }), j.state == "failed" {

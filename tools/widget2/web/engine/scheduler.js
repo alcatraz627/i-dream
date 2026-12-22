@@ -64,8 +64,9 @@ export function animate(owner, fn, ms) {
   return { cancel: () => finish(a) };
 }
 
-/** Runs fn once on the next frame, only if its owner is still shown then. */
+/** Runs fn once on the next frame, only if its owner is still shown then. A hidden window gets no frames, so there it runs at once. */
 export function nextFrame(owner, fn) {
+  if (document.hidden && shown.get(owner) !== false) { fn(); return; }
   if (!once.has(owner)) once.set(owner, []);
   once.get(owner).push(fn);
   loop();
@@ -102,4 +103,6 @@ motion.addEventListener("change", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) for (const a of [...live]) finish(a);
+  // Redraws asked for just before the window went away.
+  else loop();
 });

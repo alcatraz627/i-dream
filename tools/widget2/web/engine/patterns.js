@@ -548,7 +548,8 @@ export function create(root, theme, api) {
       },
       clear: () => { clearFilters(); select(-1); },
       setCursor: (k) => { st.cursor = k; markList(); drawOver(); },
-      nodeAt: (id) => { const i = idx(id); if (i < 0) return null; const [x, y] = cam.toS(node(i).x, node(i).y); const r = over.getBoundingClientRect(); return [r.left + x, r.top + y]; },
+      nodeAt: (id) => { const i = idx(id); if (i < 0) return null; const [x, y] = cam.toS(node(i).x, node(i).y); const r = over.getBoundingClientRect(), z = r.width / over.offsetWidth || 1; return [r.left + x * z, r.top + y * z]; },
+      hovered: () => (st.hov >= 0 ? node(st.hov).id : null),
       camera: (x, y, k) => cam.set(x, y, k, false),
       /** Ends a camera move at its final frame. */
       settle: () => cam.stop(),

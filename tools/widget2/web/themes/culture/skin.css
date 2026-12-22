@@ -22,7 +22,7 @@
 .card-title .n, .card-title .all { font-size: calc(11px * var(--t)); font-weight: 450; letter-spacing: normal; text-transform: none; }
 .card-title .n { color: var(--text-3); }
 .card-title .all { margin-left: auto; }
-@container (max-width: 670px) {
+@container (max-width: 51.5em) {
   .flow-body { grid-template-columns: minmax(0, 1fr); }
   .culture-hero { max-width: 570px; justify-self: center; width: 100%; }
 }
@@ -63,6 +63,8 @@
   position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%); width: max-content;
   max-width: 20cqw; line-height: 1.14; color: var(--text-2); font-size: clamp(9px, 2.05cqw, 12px);
 }
+/* The label sits beside its organelle, so it lights too: what is under the pointer always answers. */
+.culture-organelles .stage:is(:hover, :focus-visible, .force-hover) .culture-organelle-label { border-radius: 3px; background: color-mix(in srgb, var(--stain) 18%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--stain) 18%, transparent); }
 .culture-organelle-label b { display: block; color: var(--text); font-weight: 600; }
 .cell-east .culture-organelle-label { top: 55%; bottom: auto; left: calc(100% + 5px); transform: none; text-align: left; }
 .cell-west .culture-organelle-label { top: 55%; bottom: auto; right: calc(100% + 5px); left: auto; transform: none; text-align: right; }
@@ -70,15 +72,12 @@
   top: calc(100% + 5px); left: 50%; bottom: auto; right: auto; transform: translateX(-50%); text-align: center;
 }
 .culture-organelles .pop {
-  visibility: hidden; pointer-events: none; position: absolute; top: calc(100% + 6px);
-  left: 50%; transform: translateX(-50%); width: 186px; padding: 8px 10px;
+  visibility: hidden; pointer-events: none; position: absolute; top: 0; right: 0; width: 196px; padding: 8px 10px;
   display: grid; gap: 3px; border: 1px solid var(--hair-2); border-radius: 8px;
   color: var(--text-2); background: var(--surface); box-shadow: var(--shadow); font-size: 11px; text-align: left;
 }
-.culture-organelles .cell-east .pop { right: 0; left: auto; transform: none; }
-.culture-organelles .cell-west .pop { left: 0; transform: none; }
-.culture-organelles .cell-low .pop { top: auto; bottom: calc(100% + 6px); }
 .culture-organelles .stage:is(:hover, :focus-visible, .force-hover) .pop { visibility: visible; }
+.culture-organelles .stage:hover:not(:focus-visible) .pop { transition: visibility 0s var(--rest); }
 .culture-organelles .pop b { color: var(--stain); }
 .culture-organelles .pop-go { color: var(--accent); }
 

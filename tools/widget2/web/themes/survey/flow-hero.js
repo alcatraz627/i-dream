@@ -55,8 +55,6 @@ export const flowHero = {
           b.style.setProperty("--stake-x", `${x / WIDTH * 100}%`);
           b.style.setProperty("--stake-y", String(y / HEIGHT));
           b.classList.toggle("unranged", !!view.range && !st.ranged);
-          b.classList.toggle("edge-l", i < 2);
-          b.classList.toggle("edge-r", i >= stages.length - 2);
           b.classList.toggle("dry", st.key === "landed" && st.n === 0);
           // The mock's chips under a stage name: nothing armed yet, and whether the fixes beat no fix.
           const state = st.key === "landed" && st.n === 0 ? "none yet" : st.key === "effect" ? (st.state ?? "") : "";

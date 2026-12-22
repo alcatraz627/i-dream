@@ -7,6 +7,7 @@
 import { h, clear, fill, icon } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
+import { placeClear } from "./clear-spot.js";
 import * as header from "./pane-header.js";
 import * as track from "./cycle-track.js";
 import * as card from "./cycle-card.js";
@@ -24,6 +25,8 @@ export function create(root, theme, api) {
   let stale = true;
   let chainShown = CHAIN_MIN;
   let flow = null, meta = null, copy = null, emptyTimer = 0, waitSince = null;
+  /** The width the page was last drawn for. */
+  let drawnFor = 0;
   const parts = [];
 
   const el = h("section", { class: "pane pane-flow", data: { id: "flow" }, "aria-label": "Flow" });
@@ -71,6 +74,15 @@ export function create(root, theme, api) {
     return false;
   });
 
+  /** The card of the stage under the pointer or the keyboard opens clear of every stage's figures. */
+  const placeCard = (e) => {
+    const mark = e.target.closest?.(".stage");
+    if (!mark || mark.contains(e.relatedTarget)) return;
+    const pop = mark.querySelector(".pop") ?? hero.querySelector(".pop:not(.stage .pop)");
+    if (pop) placeClear(pop, mark, buttons, scroll);
+  };
+  for (const type of ["mouseover", "focusin"]) hero.addEventListener(type, placeCard);
+
   const stages = () => st.stages || flow?.stages || [];
 
   function activateStage(i) { const s = stages()[i]; if (s) api.follow({ dive: s.dive }); }
@@ -96,6 +108,7 @@ export function create(root, theme, api) {
     // Drawn on show, from the latest data; geometry measured while hidden is zero.
     if (el.hidden) { stale = true; return; }
     stale = false;
+    drawnFor = hero.clientWidth;
     if (!flow) { renderEmpty(); return; }
     waitSince = null;
     empty.hidden = true;
@@ -237,7 +250,9 @@ export function create(root, theme, api) {
       if ("copy" in next) copy = next.copy;
       render();
     },
-    show() { el.hidden = false; setShown("flow", true); keys.setPaneKeys(paneKeys); if (stale) render(); },
+    show() { el.hidden = false; setShown("flow", true); keys.setPaneKeys(paneKeys);
+      // A size or window change while another page was open left this one drawn for the old width.
+      if (stale || drawnFor !== hero.clientWidth) render(); },
     hide() { el.hidden = true; if (!flow) stale = true; setShown("flow", false); clearTimeout(emptyTimer); },
     capture: () => ({ range: st.range, picked: st.picked, cursor: st.cursor, terms: hdr.isOpen() }),
     restore(s) {

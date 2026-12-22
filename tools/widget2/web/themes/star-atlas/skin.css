@@ -68,7 +68,7 @@
 .card-title .n, .card-title .all { font: calc(11px * var(--t)) -apple-system, sans-serif; }
 .card-title .n { color: var(--text-3); }
 .card-title .all { margin-left: auto; }
-@container (max-width: 805px) {
+@container (max-width: 61.9em) {
   .flow-body { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -120,7 +120,9 @@
 .stage.gap .atlas-planet { background: var(--bg); border: 1.5px dashed var(--warn); }
 .stage.gap .num { color: var(--warn); }
 .stage.unranged .atlas-reading { opacity: .66; }
-.stage:hover .atlas-planet, .stage:focus-visible .atlas-planet { box-shadow: 0 0 0 6px var(--accent-soft); }
+.stage:is(:hover, :focus-visible, .force-hover) .atlas-planet { box-shadow: 0 0 0 6px var(--accent-soft); }
+/* The figures sit apart from their planet, so they light too: what is under the pointer always answers. */
+.stage:is(:hover, :focus-visible, .force-hover) .atlas-reading { background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); }
 .atlas-reading {
   position: absolute;
   left: calc(50% + var(--read-x));
@@ -131,6 +133,7 @@
   width: max-content;
   line-height: 1.12;
   font-variant-numeric: tabular-nums;
+  border-radius: 4px;
 }
 .atlas-reading .cap { color: var(--text-2); font-size: clamp(9px, 2.1cqw, 13px); }
 .atlas-reading .num { color: var(--text); font-size: clamp(15px, 4.3cqw, 28px); }
@@ -168,8 +171,7 @@
   z-index: 5;
   display: grid;
   gap: 3px;
-  width: min(244px, 54%);
-  transform: translate(-50%, 24px);
+  width: 236px;
   padding: 8px 10px;
   border: 1px solid var(--hair-2);
   border-radius: 8px;
@@ -179,7 +181,9 @@
   font-size: calc(12px * var(--t));
   pointer-events: none;
 }
-.atlas-tip.tip-above { transform: translate(-50%, calc(-100% - 24px)); }
+.atlas-tip.pointed { animation: atlas-tip-rest var(--rest) step-end; }
+@keyframes atlas-tip-rest { from { visibility: hidden; } }
+:root.unmoved .atlas-tip.pointed { visibility: hidden; }
 .atlas-tip b { color: var(--text); }
 .atlas-tip-go { color: var(--accent); }
 

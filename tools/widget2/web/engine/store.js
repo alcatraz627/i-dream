@@ -6,6 +6,9 @@ import { stats } from "./scheduler.js";
 
 const held = {};
 const subs = new Map();
+let wrap = (draw) => draw();
+/** Runs every redraw that new data causes inside fn, which keeps the reader's place. */
+export function around(fn) { wrap = (draw) => fn(draw); }
 
 export const seqOf = (name) => held[name]?.seq ?? 0;
 export const get = (name) => held[name]?.data ?? null;
@@ -15,7 +18,7 @@ export function apply(name, seq, data) {
   if (held[name] && seq <= held[name].seq) { stats.dropped++; return false; }
   held[name] = { seq, data };
   stats.applied++;
-  for (const fn of subs.get(name) || []) fn(data);
+  wrap(() => { for (const fn of subs.get(name) || []) fn(data); });
   return true;
 }
 

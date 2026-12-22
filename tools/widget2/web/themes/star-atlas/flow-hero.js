@@ -61,11 +61,8 @@ export const flowHero = {
       const button = pointed ?? focused;
       const stage = button && current[buttons.indexOf(button)];
       detail.hidden = !stage;
+      detail.classList.toggle("pointed", !!pointed);
       if (!stage) return;
-      const i = buttons.indexOf(button);
-      detail.classList.toggle("tip-above", i >= 2 && i <= 5);
-      detail.style.left = `${Math.max(27, Math.min(73, parseFloat(button.style.left)))}%`;
-      detail.style.top = button.style.top;
       fill(detail, h("b", {}, `${stage.name} · ${stage.n} ${stage.noun}`),
         stage.lines.map((line) => h("span", { class: "pop-line" }, line)),
         stage.ageTip ? h("span", { class: "pop-line" }, stage.ageTip) : null,

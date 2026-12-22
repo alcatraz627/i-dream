@@ -16,6 +16,8 @@ function link(id, item) {
 /** related: ids this item points at; back: items that point at it; idx: the prepared index. */
 export function backlinks(related, back, idx, shown = 40) {
   const rel = related ?? [];
+  // A link that runs both ways is named once.
+  back = back.filter((b) => !rel.includes(b.id));
   return [
     rel.length ? h("section", { class: "bl", data: { links: "out" } },
       h("h4", { class: "bl-h" }, "points at"),

@@ -7,13 +7,14 @@
 import * as bridge from "./bridge.js";
 import * as store from "./store.js";
 import * as nav from "./nav.js";
+import { spot, putBack } from "./place.js";
 import * as snapshot from "./snapshot.js";
 import * as statusline from "./statusline.js";
 import * as sidebar from "./sidebar.js";
 import { SIZES, DEFAULT as DEFAULT_SIZE, tokens } from "./sizes.js";
 import { setBroken } from "./pane-header.js";
 import { stats, animate, reducedMotion, forceReduced } from "./scheduler.js";
-import { watchCount, observeResize } from "./observe.js";
+import { watchCount, observeResize, remeasure } from "./observe.js";
 import * as flowPane from "./flow.js";
 import * as patternsPane from "./patterns.js";
 import * as ledgerPane from "./ledger.js";
@@ -103,31 +104,18 @@ function applyPrefs(p) {
   link("palette", paletteHref(theme, pal));
   const size = tokens(p?.scale || H.get("size"));
   if (root.style.getPropertyValue("--k") === size["--k"]) return;
-  keepPlace(() => { for (const [k, v] of Object.entries(size)) root.style.setProperty(k, v); });
+  keepPlace(() => { for (const [k, v] of Object.entries(size)) root.style.setProperty(k, v); if (document.hidden) remeasure(); }, { settles: true });
 }
 
-/**
- * Runs a change that lays the page out again, and puts the row the owner was reading
- * back where it was: the selected row when it is on screen, else the first one that is.
- */
-function keepPlace(change) {
-  const box = nav.pane() ? nav.paneApi(nav.pane())?.el?.querySelector(".pane-scroll") : null;
-  if (!box || !box.scrollTop) { change(); return; }
-  const seen = box.getBoundingClientRect();
-  const inView = (e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.bottom > seen.top && r.top < seen.bottom; };
-  const anchor = [...box.querySelectorAll(".cursor")].find(inView) ?? [...box.querySelectorAll("[data-id]")].find((e) => inView(e) && e.getBoundingClientRect().top >= seen.top);
-  const share = anchor ? (anchor.getBoundingClientRect().top - seen.top) / seen.height : 0;
-  // A pane may draw its rows again for the new width, so the row is found again by its name.
-  const name = anchor?.closest("[data-id]")?.dataset.id, cursor = anchor?.classList.contains("cursor");
-  const settle = () => {
-    const now = anchor?.isConnected ? anchor : cursor ? box.querySelector(".cursor") : name ? box.querySelector(`[data-id="${CSS.escape(name)}"]`) : null;
-    if (!now) return;
-    const b = box.getBoundingClientRect(), k = b.width / box.offsetWidth || 1;
-    box.scrollTop += (now.getBoundingClientRect().top - b.top - share * b.height) / k;
-  };
+/** Runs a change that lays the page out again, with the row being read kept in place. */
+function keepPlace(change, { settles = false } = {}) {
+  const pane = nav.pane() ? nav.paneApi(nav.pane()) : null;
+  const at = spot(pane);
   change();
-  settle();
-  requestAnimationFrame(() => requestAnimationFrame(settle));
+  if (!at) return;
+  putBack(pane, at);
+  // A new size lays out once more after the change, when the panes hear of their new width.
+  if (settles) requestAnimationFrame(() => requestAnimationFrame(() => putBack(pane, at)));
 }
 
 /**
@@ -182,16 +170,17 @@ async function remount() {
   // The owner may have chosen again while the module loaded.
   if (themeFor(prefs?.theme).id !== want.id) return;
   const here = nav.pane();
+  const at = spot(nav.paneApi(here));
   const old = { flow, patterns, landing };
   const place = Object.fromEntries(Object.entries(old).map(([id, p]) => [id, p.capture()]));
   // The map's positions belong to the old look's layout, so the camera is fitted again to the selection.
   if (place.patterns) place.patterns.cam = null;
   // The old panes go before the new look's stylesheets come in: a map left standing would repaint
   // itself in the new palette's tokens, which its own look does not define.
-  const spot = {};
+  const gap = {};
   for (const id of Object.keys(THEMED)) {
-    spot[id] = document.createComment(id);
-    old[id].el.before(spot[id]);
+    gap[id] = document.createComment(id);
+    old[id].el.before(gap[id]);
     old[id].hide();
     old[id].destroy();
   }
@@ -203,15 +192,21 @@ async function remount() {
   const made = {};
   for (const id of Object.keys(THEMED)) {
     made[id] = mountThemed(id);
-    spot[id].replaceWith(made[id].el);
+    gap[id].replaceWith(made[id].el);
     // The page uses the new pane from here on, so a section that lands while it is fed reaches it.
     if (id === "flow") flow = made[id]; else if (id === "patterns") patterns = made[id]; else landing = made[id];
     await feed(id, made[id]);
     made[id].restore(place[id]);
   }
   if (made[here]) made[here].show();
+  // The page may have moved on while the look loaded; only the page that was open is put back.
+  if (nav.pane() === here) { putBack(nav.paneApi(here), at); requestAnimationFrame(() => requestAnimationFrame(() => { if (nav.pane() === here) putBack(nav.paneApi(here), at); })); }
   settings?.setData({ theme, prefs });
 }
+
+/** A page that comes into view under a resting pointer opens no card until the pointer moves. */
+document.addEventListener("visibilitychange", () => { if (!document.hidden) root.classList.add("unmoved"); });
+document.addEventListener("pointermove", (e) => { if (e.movementX || e.movementY) root.classList.remove("unmoved"); }, { passive: true });
 
 /** Swift says which sections moved; fetch each newer one. */
 async function changed(v) {
@@ -324,6 +319,7 @@ async function boot() {
     side.update({ prefs: p });
     settings.setData({ prefs: p });
   };
+  store.around(keepPlace);
   store.on("prefs", onPrefs);
   if (store.get("prefs")) onPrefs(store.get("prefs"));
   store.on("meta", (m) => { setBroken(m?.broken); side.update({ meta: m }); statusline.setMeta(m); for (const p of [flow, ledger, reader, landing, changes]) p.setData({ meta: m }); });
@@ -409,6 +405,7 @@ async function paneState() {
   if (sel) f.pick(sel);
   if (H.get("terms")) f.openTerms(true);
   if (H.get("hover")) document.querySelector(`[data-stage="${CSS.escape(H.get("hover"))}"]`)?.classList.add("force-hover");
+  document.querySelector(".stage.force-hover")?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
   if (H.get("focus") === "chain") f.focusChain();
   if (H.get("scroll") === "bottom") { const s = document.getElementById("side"); s.scrollTop = s.scrollHeight; }
 }

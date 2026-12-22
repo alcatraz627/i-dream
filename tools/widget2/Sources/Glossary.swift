@@ -107,7 +107,7 @@ enum Glossary {
         case .sessions: [
             ("shown", "Live hints and nudges the session was shown."),
             ("cited", "Items the session echoed back, by the firing scan."),
-            ("corrections", "Prompts in that session that corrected Claude, and ones that praised it."),
+            ("feedback", "Prompts in that session that corrected Claude, and ones that praised it."),
             ("votes", "The votes those prompts cast, one per reminder the session was shown, so one correction can cast several down votes. Headless runs and prompts that both corrected and praised are not counted."),
         ]
         case .evidence: [

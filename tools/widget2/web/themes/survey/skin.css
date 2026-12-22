@@ -22,7 +22,7 @@
 .card-title .all { margin-left: auto; }
 /* A tall window: the week runs the full width over the findings, so neither column ends in a blank. */
 @media (min-height: 1100px) {
-  @container (min-width: 860px) {
+  @container (min-width: 66.2em) {
     .flow-lower { grid-template-columns: minmax(0, 1fr); }
     .card-cycles { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); column-gap: 28px; }
     .card-cycles > .card-title, .card-cycles > .track, .card-cycles > .track-foot { grid-column: 1; }
@@ -30,7 +30,7 @@
     .card-cycles .cycle-card { border-top: 0; padding-top: 0; }
   }
 }
-@container (max-width: 680px) {
+@container (max-width: 52.3em) {
   .flow-lower { grid-template-columns: 1fr; }
 }
 
@@ -60,14 +60,12 @@
 .survey-stakes .dry .num { color: var(--warn); }
 .survey-stakes .unranged .num, .survey-stakes .unranged .lab { opacity: .64; }
 .survey-stakes .pop {
-  visibility: hidden; pointer-events: none; position: absolute; z-index: 3; bottom: 10%;
-  left: 50%; transform: translateX(-50%); width: 205px; padding: 8px 10px;
+  visibility: hidden; pointer-events: none; position: absolute; z-index: 3; top: 0; right: 0; width: 205px; padding: 8px 10px;
   display: grid; gap: 3px; border: 1px solid var(--hair-2); border-radius: 8px;
   color: var(--text-2); background: var(--surface); box-shadow: var(--shadow); font-size: 11px; text-align: left;
 }
-.survey-stakes .edge-l .pop { left: 0; transform: none; }
-.survey-stakes .edge-r .pop { left: auto; right: 0; transform: none; }
 .survey-stakes .stage:is(:hover, :focus-visible, .force-hover) .pop { visibility: visible; }
+.survey-stakes .stage:hover:not(:focus-visible) .pop { transition: visibility 0s var(--rest); }
 .survey-stakes .pop b { color: var(--text); }
 .survey-stakes .pop-go { color: var(--accent); }
 
@@ -138,7 +136,7 @@
 .survey-compass { position: absolute; z-index: 2; bottom: 10px; left: 12px; display: grid; justify-items: center; font: 700 calc(10px * var(--t)) var(--survey-head); text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); }
 .survey-compass svg { width: 48px; height: 48px; }
 .pt-stage { container: stage / size; }
-@container stage (max-height: 329px) {
+@container stage (max-height: 25.3em) {
   .survey-compass { bottom: 8px; left: 10px; }
   .survey-compass svg { width: 34px; height: 34px; }
   .survey-compass span { display: none; }

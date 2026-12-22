@@ -86,6 +86,20 @@ fn clip(text: &str, n: usize) -> String {
     }
 }
 
+/// How long a text each log keeps before it stops, whatever was said after that.
+const KEPT: [(&str, usize); 4] = [("checkpoints", 409), ("codex-sessions", 240), ("sessions-domain", 200), ("claude-ipc", 200)];
+
+/// A text its own log stopped part way, ended at a word and marked as unfinished.
+fn mark_stopped(domain: &str, text: String) -> String {
+    let n = text.chars().count();
+    let full = KEPT.iter().any(|(d, k)| *d == domain && (k - 1..=*k).contains(&n));
+    if !full || text.ends_with(['.', '…', '?', '!', '"', '>', ')']) {
+        return text;
+    }
+    let words = text.rsplit_once(' ').map_or(text.as_str(), |(t, _)| t);
+    format!("{}…", words.trim_end_matches([',', ';', ':', ' ']))
+}
+
 /// Whether a stored text is an excerpt, with more of it in its own log.
 pub fn is_excerpt(text: &str) -> bool {
     text.ends_with('…')
@@ -484,7 +498,7 @@ pub fn whole_texts(ids: &std::collections::HashSet<&str>) -> HashMap<String, Str
             if let Some(e) =
                 normalise_to(&m.domain.name, &raw, &m.event_stream.ts_field, &m.event_stream.id_field, &mut HashMap::new(), whole)
             {
-                out.insert(e.id, e.text);
+                out.insert(e.id, mark_stopped(&m.domain.name, e.text));
             }
         }
     }
@@ -661,5 +675,15 @@ mod tests {
     #[test]
     fn an_event_without_a_timestamp_is_dropped() {
         assert!(normalise("atone", &json!({"id":"x","slug":"s"}), "ts", "id", &mut HashMap::new()).is_none());
+    }
+
+    #[test]
+    fn a_text_its_log_stopped_part_way_ends_at_a_word_and_says_so() {
+        let stopped = format!("{} aske", "word ".repeat(39));
+        assert_eq!(stopped.chars().count(), 200);
+        let marked = mark_stopped("claude-ipc", stopped.clone());
+        assert!(marked.ends_with("word…"), "{marked}");
+        assert_eq!(mark_stopped("atone", stopped.clone()), stopped, "a log with no limit keeps its text");
+        assert_eq!(mark_stopped("claude-ipc", "short".into()), "short");
     }
 }

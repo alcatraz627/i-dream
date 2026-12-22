@@ -18,6 +18,19 @@ export const flowHero = {
     el.append(lhead, cols, thread);
     let buttons = [], stages = [], flow = null, view = {}, first = true;
 
+    /** Keeps the line under Filed on the page: moved left when it would run off, on two lines when it is wider than that leaves. */
+    function fitLabel(label, W) {
+      if (!label) return;
+      // Read from the page, since a zoomed page and its drawing measure text in different pixels.
+      const k = thread.getBoundingClientRect().width / W || 1;
+      const x = +label.getAttribute("x"), long = (t) => t.getBoundingClientRect().width / k / 2 + 8;
+      if (x + long(label) <= W) return;
+      const parts = label.textContent.split(" · "), half = Math.ceil(parts.length / 2);
+      fill(label, ...[parts.slice(0, half), parts.slice(half)].map((p, i) => s("tspan", { x, dy: i ? "1.35em" : 0 }, p.join(" · "))));
+      const wide = Math.max(...[...label.children].map(long)), at = Math.max(wide, Math.min(x, W - wide));
+      for (const t of label.children) t.setAttribute("x", at);
+    }
+
     function drawThread() {
       const W = cols.clientWidth;
       // Not laid out yet (the pane is hidden): the entrance waits for a real draw.
@@ -55,14 +68,13 @@ export const flowHero = {
         kids.push(s("text", { class: "mix-label", x: xs[fi], y: y + 50, "text-anchor": "middle" }, flow.filedLine));
       }
       fill(thread, ...kids);
+      fitLabel(thread.querySelector(".mix-label"), W);
       first = false;
     }
 
     function paint(b, st, i) {
       const ranged = !st.ranged && view.range;
       b.classList.toggle("unranged", !!ranged);
-      b.classList.toggle("edge-l", i === 0);
-      b.classList.toggle("edge-r", i === stages.length - 1);
       fill(b, 
         h("span", { class: "cap" }, st.name),
         h("span", { class: "num", data: { role: "headline" } }, String(st.n)),

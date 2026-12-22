@@ -11,9 +11,11 @@ import { h, fill, clear, icon } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as store from "./store.js";
 import * as keys from "./keys.js";
+import { followPointer } from "./one-light.js";
 import { stats } from "./scheduler.js";
 import * as index from "./index-store.js";
-import { searchResults, searchFlat, homeOf, resolveId, firstWithId } from "./select.js";
+import { marked, around } from "./components/marked.js";
+import { matchedIn, searchResults, searchFlat, homeOf, resolveId, firstWithId } from "./select.js";
 import { detailCard } from "./detail-card.js";
 
 const clamp = (v, n) => Math.max(0, Math.min(v, Math.max(0, n - 1)));
@@ -181,6 +183,8 @@ export function create(root, api) {
     }
   }
 
+  followPointer(body, ".so-row", "sel", (i) => { st.selected = i; renderNote(); });
+
   const reveal = () => body.querySelector(".so-row.sel")?.scrollIntoView({ block: "nearest" });
 
   // ---- drawing ----
@@ -200,19 +204,11 @@ export function create(root, api) {
   }
 
   function row(e, i) {
+    const hit = matchedIn(e, st.query), why = hit && hit[0] !== "about" ? hit : null;
     return h("button", { class: ["so-row", i === st.selected && "sel"], title: e.title, data: { uid: e.uid, i: String(i) },
       on: { click: () => { st.selected = i; openResult(e); } } },
-      h("span", { class: "so-title" }, marked(e.title)),
-      h("span", { class: "so-detail" }, marked(e.detail)));
-  }
-
-  /** The text with every typed word marked where it matched. */
-  function marked(text) {
-    const words = st.query.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    if (!words.length || !text) return text;
-    // A longer word goes first, so "reviewer" is not cut short by "review".
-    words.sort((a, b) => b.length - a.length);
-    return text.split(new RegExp(`(${words.join("|")})`, "gi")).map((part, i) => (i % 2 ? h("mark", {}, part) : part));
+      h("span", { class: "so-title" }, marked(e.title, st.query)),
+      h("span", { class: "so-detail" }, marked(e.detail, st.query), why ? [" · ", `${why[0]} `, marked(around(why[1], st.query), st.query)] : null));
   }
 
   function renderNote() {

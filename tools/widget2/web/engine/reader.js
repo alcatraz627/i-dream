@@ -7,6 +7,7 @@
 import { h, clear, fill, icon } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
+import { followPointer } from "./one-light.js";
 import * as header from "./pane-header.js";
 import { readerCards, readerChipCounts, readerChipValues, readerWeek, unnamedClusters } from "./select.js";
 import { setShown, countDraw } from "./scheduler.js";
@@ -207,6 +208,8 @@ export function create(root, theme, api) {
       if (left <= 0) show(); else { empty.hidden = true; waitTimer = setTimeout(show, left); }
     }
   }
+
+  followPointer(grid, ".rd-face", "cursor", (i) => { st.cursor = i; }, ".rd-card");
 
   // ---- the open card and the cursor ----
   const cardEl = (cluster) => grid.querySelector(`[data-id="${CSS.escape(cardId(cluster))}"]`);

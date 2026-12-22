@@ -39,6 +39,9 @@ struct IndexEntry: Decodable, Equatable {
     private(set) var haystack = ""
     private(set) var titleLow = ""
 
+    /// Where an item was read from. Every item of a kind shares most of it, so a search leaves it out.
+    private static let unsearched: Set<String> = ["source", "transcript", "log"]
+
     private enum CodingKeys: String, CodingKey { case kind, id, title, detail, at, related, fields }
 
     init(from d: Decoder) throws {
@@ -51,7 +54,8 @@ struct IndexEntry: Decodable, Equatable {
         related = try c.decodeIfPresent([String].self, forKey: .related)
         fields = try c.decodeIfPresent([String: String].self, forKey: .fields)
         titleLow = title.lowercased()
-        haystack = (id + " " + title + " " + detail).lowercased()
+        let shown = (fields ?? [:]).filter { !Self.unsearched.contains($0.key) }.values
+        haystack = ([id, title, detail] + shown + (related ?? [])).joined(separator: " ").lowercased()
     }
 }
 

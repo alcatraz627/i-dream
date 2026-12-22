@@ -316,6 +316,14 @@ window.__drive = async function (name, expected, opts = {}) {
     foot("ui.scale", other).click(); await wait(300);
     ok(lscroll.scrollTop > 0 && Math.abs(place() - seenAt) < 0.1, "a new text size keeps the row being read on screen", `${seenAt.toFixed(2)} -> ${place().toFixed(2)}`);
     foot("ui.scale", was).click(); await wait(200);
+    // Typing in the search saves the query, which sends the page fresh data; what is behind the search stays put.
+    const behind = place();
+    A.command("search");
+    const typed = document.getElementById("so-q");
+    typed.value = "memory"; typed.dispatchEvent(new Event("input", { bubbles: true })); await wait(500);
+    ok(lscroll.scrollTop > 0 && Math.abs(place() - behind) < 0.01, "typing in the search leaves the page behind it in place", `${behind.toFixed(2)} -> ${place().toFixed(2)}`);
+    A.command("pane:ledger"); await wait(60); A.command("back"); await wait(60);
+    ok(A.pane() === "landing" && Math.abs(place() - behind) < 0.01, "Back returns to the row that was being read", `${behind.toFixed(2)} -> ${place().toFixed(2)}`);
     // The dice never lands on the look already worn.
     const theme0 = document.querySelector('.side-foot [data-pref="ui.theme"].on')?.dataset.value;
     const rolled = mark(); document.querySelector('[data-act="roll-look"]').click(); await wait(400);
@@ -398,6 +406,13 @@ window.__drive = async function (name, expected, opts = {}) {
       ok(rowsOk && more === (x.more ?? null) && !chipBad,
         `${x.pane}: rows, "N more" and chips equal Swift's for "${x.name}"`,
         `${s.count} rows (want ${x.count})${rowsOk ? "" : `, first differing at ${drawn.findIndex((d, i) => d !== x.ids[i])}`}; more "${more}"; ${chips.length} chips${chipBad ? ` ${JSON.stringify(chips.slice(0, 3))} want ${JSON.stringify(want.slice(0, 3))}` : ""}`);
+    }
+    // What an opened row shows can be searched for, and the row says what matched.
+    const held = idx.entries.find((e) => e.kind === "evidence" && e.fields?.session && !`${e.id} ${e.title} ${e.detail}`.includes(e.fields.session));
+    if (held) {
+      A.command("pane:evidence"); A.lists.evidence.setFilter({ search: held.fields.session });
+      const why = document.querySelector(".pane-evidence .ls-why")?.textContent ?? "";
+      ok(A.lists.evidence.state().drawn.includes(held.id) && why.includes(held.fields.session), "a session id shown in a row finds it, and the row names the match", why);
     }
     for (const id of LISTS) A.lists[id].setFilter({});
 
@@ -568,6 +583,13 @@ window.__drive = async function (name, expected, opts = {}) {
         ok(!document.querySelector(".pane-proposals .ls-flip"), "a proposal offers no promote or demote");
       } else out.push("NOTE no hint that is not live: promote not exercised");
     }
+
+    // The row the pointer moves over is the only lit one, and the arrows go on from it.
+    A.command("pane:sessions"); A.lists.sessions.setFilter({}); await wait(60);
+    const third = document.querySelectorAll(".pane-sessions .ls-row")[2];
+    third.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, movementX: 2, movementY: 1 }));
+    const lit = [...document.querySelectorAll(".pane-sessions .ls-row.cursor")];
+    ok(lit.length === 1 && lit[0] === third && A.lists.sessions.state().cursor === +third.dataset.i, "the pointer's row is the one lit row, and the arrows start there", `${lit.length} lit, cursor ${A.lists.sessions.state().cursor}`);
 
     // Back: a list keeps its search, chip and open row across a jump and ⌘[ restores them.
     {
@@ -1615,7 +1637,20 @@ window.__drive = async function (name, expected, opts = {}) {
     P.clear();
   }
 
+  /** At every text size, the pointer on a mark lights that mark. */
+  async function driveMapPointer() {
+    const P = A.patterns, was = A.store.get("prefs")?.scale ?? "M", bad = [];
+    A.command("pane:patterns"); await P.whenLaid();
+    const ids = A.store.get("patterns").nodes.slice(0, 12).map((n) => n.id);
+    for (const size of ["XS", "XL", was]) {
+      document.querySelector(`.side-foot [data-pref="ui.scale"][data-value="${size}"]`)?.click(); await wait(400); P.clear(); P.settle();
+      for (const id of ids) { P.hoverAt(...P.nodeAt(id)); if (P.hovered() !== id) bad.push(`${size} ${id} lit ${P.hovered()}`); }
+    }
+    ok(!bad.length, "the pointer on a pattern lights that pattern at the smallest, largest and usual size", bad.slice(0, 3).join("; "));
+  }
+
   async function drivePatterns() {
+    await driveMapPointer();
     const P = A.patterns;
     A.command("pane:patterns");
     await P.whenLaid();

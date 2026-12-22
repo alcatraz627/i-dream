@@ -4,7 +4,7 @@
 
 import * as bridge from "./bridge.js";
 import * as store from "./store.js";
-
+import { spot, putBack } from "./place.js";
 
 const panes = {};
 let current = null;
@@ -18,6 +18,10 @@ const left = {};
 const waiting = {};
 let onChange = () => {};
 
+/** A page's filters and selection, with the row being read. */
+const grab = (id) => ({ ...panes[id].capture(), spot: spot(panes[id]) });
+function put(id, s) { panes[id].restore(s); putBack(panes[id], s?.spot); }
+
 export const register = (id, pane) => { panes[id] = pane; };
 export const pane = () => current;
 export const ported = (id) => (store.get("meta")?.ported ?? Object.keys(panes)).includes(id) && !!panes[id];
@@ -27,13 +31,13 @@ export const canGoForward = () => ahead.length > 0;
 export function setBackStack(b) { back = Array.isArray(b) ? b.slice(-BACK_KEPT) : []; }
 function remember() {
   ahead = [];
-  back.push({ pane: current, state: panes[current].capture() });
+  back.push({ pane: current, state: grab(current) });
   if (back.length > BACK_KEPT) back.shift();
 }
 
 /** Every visited pane's filters, selection and scroll: the one on screen as it is now, the rest as they were left. */
 export function places() {
-  return { ...left, ...(current ? { [current]: panes[current].capture() } : {}) };
+  return { ...left, ...(current ? { [current]: grab(current) } : {}) };
 }
 export function setPlaces(states) {
   for (const [id, s] of Object.entries(states || {})) if (panes[id] && s) left[id] = waiting[id] = s;
@@ -42,7 +46,7 @@ export function onNavigate(fn) { onChange = fn; }
 
 function leave(next) {
   if (!current || current === next) return;
-  left[current] = panes[current].capture();
+  left[current] = grab(current);
   // A control on the pane being left would keep the keyboard, and return would press it unseen.
   if (panes[current].el?.contains(document.activeElement)) document.activeElement.blur();
   panes[current].hide();
@@ -52,7 +56,7 @@ function arrive(id) {
   panes[id].show();
   const s = waiting[id];
   delete waiting[id];
-  if (s) panes[id].restore(s);
+  if (s) put(id, s);
 }
 
 function show(id) {
@@ -118,7 +122,7 @@ export async function dive(d) {
 export function goBack() {
   const prev = back.pop();
   if (!prev || prev.native) { bridge.post("nav.backOut"); return; }
-  ahead.push({ pane: current, state: panes[current].capture() });
+  ahead.push({ pane: current, state: grab(current) });
   land(prev);
 }
 
@@ -126,14 +130,14 @@ export function goBack() {
 export function goForward() {
   const next = ahead.pop();
   if (!next) return;
-  back.push({ pane: current, state: panes[current].capture() });
+  back.push({ pane: current, state: grab(current) });
   land(next);
 }
 
 function land(p) {
   // Swift hears where the step landed, as with any other, so the View menu's zoom follows the pane.
   if (current !== p.pane) { leave(p.pane); current = p.pane; arrive(p.pane); bridge.post("nav.pane", { pane: p.pane }); }
-  panes[p.pane].restore(p.state);
+  put(p.pane, p.state);
   onChange(p.pane);
 }
 

@@ -800,6 +800,7 @@ enum WebProbe {
             // 7d. Search on the page: the index's cost, two identical reads, cards, unknown ids, and Back.
             autoreleasepool { searchAndBack(dash, m) }
             autoreleasepool { tallFlow(dash, m) }
+            autoreleasepool { smallWindow(dash, m) }
 
             // 7e. The lists in WebKit: promote with a burst of clicks through the real bridge, into the CLI recorder.
             autoreleasepool { listsFlip(dash, m) }
@@ -1613,6 +1614,37 @@ enum WebProbe {
             }
             check(full, "Flow fills a tall window at every text size", said.joined(separator: ", "))
             _ = dash.setUI("ui.scale", was ?? UIScale.standard.rawValue)
+            dash.window?.setContentSize(NSSize(width: 1240, height: 820))
+        }
+
+        /// The smallest window at the largest text: no words run past the edge of any page. The size changes
+        /// live, as an owner changes it, since the Mac's engine then kept the layout of the size before.
+        mutating func smallWindow(_ dash: WebDashboard, _ m: AppModel) {
+            let was = m.defaults.string(forKey: "ui.scale"), look = Looks.theme(m.defaults)
+            dash.window?.setContentSize(NSSize(width: 1000, height: 640))
+            var off: [String] = []
+            let past = """
+                const v = document.querySelector('.pane:not([hidden]) .pane-scroll'); if (!v) return ''; const b = v.getBoundingClientRect(), out = new Set();
+                const scrolls = (e) => { for (let p = e.parentElement; p && p !== v; p = p.parentElement) if (/^pt-/.test(p.className) && /auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false; };
+                for (const e of v.querySelectorAll('*')) { if (e.children.length || !e.textContent.trim() || (e.closest('svg') && !/^(text|tspan)$/.test(e.localName))) continue; const r = e.getBoundingClientRect();
+                  if (r.width > 1 && r.height > 1 && r.right > b.right + 1 && !scrolls(e)) out.add(`${e.textContent.trim().slice(0, 24)} (${Math.round(r.left)} to ${Math.round(r.right)}, page ends ${Math.round(b.right)})`); }
+                return [...out].slice(0, 3).join(' / ')
+                """
+            for theme in Looks.order {
+                _ = dash.setUI("ui.scale", UIScale.small.rawValue)
+                _ = dash.setUI(Looks.themeKey, theme)
+                _ = WebProbe.waitUntil(1.2) { false }
+                _ = dash.setUI("ui.scale", UIScale.largest.rawValue)
+                for pane in Pane.allCases {
+                    m.open(Dive(pane: pane))
+                    _ = WebProbe.waitUntil(0.25) { false }
+                    if let s = WebProbe.js(dash.web, past) as? String, !s.isEmpty { off.append("\(theme) \(pane): \(s)"); snapshot(dash, "small-\(theme)-\(pane).png") }
+                }
+            }
+            check(off.isEmpty, "the smallest window at the largest text keeps every word on the page, in all four looks", off.joined(separator: "; "))
+            _ = dash.setUI("ui.scale", was ?? UIScale.standard.rawValue)
+            _ = dash.setUI(Looks.themeKey, look)
+            _ = WebProbe.waitUntil(1) { false }
             dash.window?.setContentSize(NSSize(width: 1240, height: 820))
         }
 

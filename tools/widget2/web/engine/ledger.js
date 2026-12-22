@@ -7,6 +7,7 @@
 import { h, clear, fill, icon } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
+import { followPointer } from "./one-light.js";
 import * as header from "./pane-header.js";
 import { ledgerRows, ledgerChipCounts } from "./select.js";
 import { setShown, countDraw } from "./scheduler.js";
@@ -38,7 +39,7 @@ export function create(root, theme, api) {
   const head = h("header", { class: "pane-head" });
   const empty = h("div", { class: "pane-empty", hidden: true });
   const high = h("div", { class: "ldg-high" });
-  const input = h("input", { id: "ldg-q", type: "search", placeholder: "name, reason, consumer, path", autocomplete: "off",
+  const input = h("input", { id: "ldg-q", type: "search", placeholder: "search sources", autocomplete: "off",
     spellcheck: "false", "aria-label": "Search sources" });
   const chipsEl = h("div", { class: "ldg-chips" });
   const tools = h("div", { class: "ldg-tools" },
@@ -190,6 +191,8 @@ export function create(root, theme, api) {
       if (left <= 0) show(); else { empty.hidden = true; waitTimer = setTimeout(show, left); }
     }
   }
+
+  followPointer(book, ".ldg-row", "cursor", (i) => { st.cursor = i; });
 
   // ---- the open row and the cursor ----
   function entryEl(id) { return book.querySelector(`.ldg-entry[data-id="${CSS.escape(id)}"]`); }

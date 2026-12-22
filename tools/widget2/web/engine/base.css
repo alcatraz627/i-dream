@@ -3,6 +3,8 @@
    palette's tokens; a look's skin.css gives the parts their character. */
 
 :root {
+  /* How long the pointer rests on a mark before its card opens. */
+  --rest: 300ms;
   /* Two speeds and one curve for everything that moves; a longer move needs a reason beside it. */
   --fast: 130ms; --slow: 260ms; --ease: cubic-bezier(.2, 0, 0, 1);
   --k: 1; --t: 1; --td: 1; --ti: 1;
@@ -257,19 +259,19 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* Narrow or short (the minimum window at size L): the desk slims, and the
    highlight and filter rows become single lines that scroll sideways, so the
    map keeps its height. */
-@container (max-width: 760px) {
+@container (max-width: 58.5em) {
   .pt { grid-template-columns: minmax(0, 1fr) 260px; }
   .pt-left { padding: 28px 10px 10px 16px; }
   .pt-high, .pt-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .pt-high > *, .pt-tools > * { flex: none; }
   .pt-chips { display: flex; gap: 6px 10px; }
-  .fgroup { flex-wrap: nowrap; }
+  .pt-chips .fgroup { flex-wrap: nowrap; }
   .pt-high .stat { display: none; }
   .pt-search { width: 150px; }
   .desk-card { padding: 30px 10px 6px; }
   .desk-lower { padding: 0 6px 8px 10px; }
 }
-@container (max-height: 520px) {
+@container (max-height: 40em) {
   .pt-head .pstatus { font-size: calc(14px * var(--t)); }
   .pt-head .ptitle { font-size: calc(24px * var(--td)); }
   .pt-high { margin-top: 6px; }
@@ -320,13 +322,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ldg-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin-top: 10px; }
 .ldg-empty { padding: 14px var(--gutter, 44px); }
 .ldg-retired { display: block; margin: 8px 0 4px var(--gutter, 44px); font-size: calc(12px * var(--t)); color: var(--text-3); text-align: left; }
-@container (max-width: 700px) {
+@container (max-width: 53.8em) {
   .ldg-book { --cols: minmax(0, 1fr) 76px 118px 52px; --barw: 46px; }
   .col-read, .col-consumer { display: none; }
-  .ldg-high, .ldg-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .ldg-high > *, .ldg-tools > *, .ldg-chips .fgroup { flex: none; }
-  .ldg-chips { display: flex; gap: 6px 10px; }
-  .ldg-chips .fgroup { flex-wrap: nowrap; }
   .ldg-search { width: 272px; }
 }
 
@@ -371,13 +369,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .rd-fold-row { display: flex; flex-direction: column; gap: 1px; padding: 5px 0 5px 16px; font-size: calc(12px * var(--t)); }
 .rd-fold-row b { font-weight: 400; color: var(--text-2); }
 .rd-fold-row span { color: var(--text-3); }
-@container (max-width: 700px) {
+@container (max-width: 53.8em) {
   .rd-grid { grid-template-columns: minmax(0, 1fr); }
-  .rd-runs, .rd-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .rd-runs > *, .rd-tools > *, .rd-chips .fgroup { flex: none; }
-  .rd-chips { display: flex; gap: 6px 10px; }
-  .rd-chips .fgroup { flex-wrap: nowrap; }
-  .rd-recon { white-space: nowrap; }
 }
 
 /* Landing: the chain over the effects register. Rows sit on the register's
@@ -401,13 +394,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ln-detail { margin: 4px 14px 10px var(--gutter, 44px); display: flex; flex-direction: column; gap: 6px; }
 .ln-detail p { margin: 0; }
 .ln-empty { padding: 14px var(--gutter, 44px); }
-@container (max-width: 700px) {
+@container (max-width: 53.8em) {
   .ln-book { --cols: minmax(0, 1fr) 112px 40px 40px 44px; --barw: 30px; }
   .ln-book .col-credit { display: none; }
-  .ln-high, .ln-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .ln-high > *, .ln-tools > *, .ln-chips .fgroup { flex: none; }
-  .ln-chips { display: flex; gap: 6px 10px; }
-  .ln-chips .fgroup { flex-wrap: nowrap; }
 }
 
 /* Search everything: a scrim over the whole window and a panel near the top.
@@ -486,7 +475,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .col-when { text-align: right; }
 .ls-age { white-space: nowrap; }
 .ls-detail { margin: 4px 14px 10px var(--gutter, 44px); display: flex; flex-direction: column; gap: 8px; }
-.ls-whole { margin: 0; max-width: 78ch; font-size: calc(13px * var(--t)); line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
 .ls-part { margin: 0; font-size: calc(12.5px * var(--t)); color: var(--text-2); overflow-wrap: anywhere; user-select: text; }
 .ls-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; }
 .ls-flip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: calc(12px * var(--t)); }
@@ -505,12 +493,14 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .bl-link { display: block; width: 100%; text-align: left; font-size: calc(12px * var(--t)); color: var(--accent); line-height: 1.5; padding: 2px 0; overflow-wrap: anywhere; }
 .bl-link:hover { text-decoration: underline; }
 .bl-more { font-size: calc(12px * var(--t)); color: var(--text-3); }
-@container (max-width: 700px) {
+@container (max-width: 53.8em) {
   .ls-book { --item-min: 150px; }
   .ls-book .tbl-h { white-space: normal; }
-  .ls-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .ls-tools > * { flex: none; }
-  .ls-chips { display: flex; gap: 6px; }
+}
+/* The smallest window at a large text size. */
+@container (max-width: 44em) {
+  .ls-book { --item-min: 104px; }
+  .ls-book .tbl-head, .ls-row { column-gap: 8px; padding-right: 10px; }
 }
 
 /* ---- Settings: tabs, a status line, then cards of controls, or two columns read-only ---- */
@@ -574,7 +564,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .st-dl dt { color: var(--text-2); }
 .st-dl dd { margin: 0; color: var(--text); overflow-wrap: anywhere; user-select: text; }
 .st-dl dd.mono { font: calc(11px * var(--t)) var(--mono); }
-@container (max-width: 620px) {
+@container (max-width: 47.7em) {
   .st-cols { grid-template-columns: minmax(0, 1fr); }
   .st-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .st-control { justify-self: start; }
@@ -712,3 +702,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   & .st-dl dt { color: var(--text-2); }
   & .empty-failed b, & .empty-absent b { font-size: calc(15px * var(--t)); }
 }
+
+/* A window that opens under a resting pointer shows no card until the pointer moves. */
+:root.unmoved .stage:hover:not(:focus-visible, .force-hover) .pop { visibility: hidden; opacity: 0; }
+/* What a search matched, when the row itself does not show it. */
+.ls-why { display: block; margin-top: 2px; color: var(--text-2); font-size: calc(11px * var(--t)); overflow-wrap: anywhere; }
+.ls-item mark { color: inherit; background: var(--accent-soft); border-radius: 2px; }
+/* While the arrow keys are in use, only their row is lit (one-light.js). */
+:root.keyed :is(.ls-row, .ln-row, .ldg-row, .so-row):hover:not(.cursor, .sel, .open) { background: transparent; }
