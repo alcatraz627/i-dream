@@ -14,38 +14,41 @@ Everything on screen is one of these stages, with how fresh it is.
 
 ## What you actually do
 
-1. **Wednesday: answer the weekly page.** The menu bar shows an amber dot and a count when a page waits on you. Open it, untick fixes you don't want, add a note where you have an opinion, Submit. Untouched items count as agreed. Notes now travel with the proposal.
-2. **When something looks red, glance once.** A red dot means a source has gone quiet or a job failed. Open the row: it says which source or job, how long it has been quiet, and what to run. A source that is only quiet because you have not used its command lately (for example `/affirm`) is not broken.
-3. **Nothing else is required.** The daily recon, the monthly audit and the weekly review run on their own. Hints reach your interactive sessions automatically as `[i-dream:xxxx]` lines. A job you have paused, from Settings or the command line, shows as paused and does not run until you resume it.
+1. **Tuesday: answer the weekly page.** The menu bar shows an amber dot and a count when a page waits on you, even while something else is broken. Open it, untick fixes you don't want, add a note where you have an opinion, Submit. Untouched items count as agreed. Notes travel with the proposal.
+2. **When something is red, open it once.** The menu names each broken thing in plain words, and a click opens the pane that explains it. The same words stand at the top of that pane.
+3. **Nothing else is required.** The daily read and the weekly page run on their own, inside the gcc daily run. Hints reach your interactive sessions as `[i-dream:xxxx]` lines.
 
-## The menu bar dropdown (the two-second view)
+## The menu (the two-second view)
+
+It opens with the answers and keeps the machinery below them.
 
 | Part | What it tells you |
 |---|---|
-| Top strip | daemon alive (green dot), when it last did useful work, mood word |
-| `N for you · N stale · N broken · N nudges matched 7d` | the counters that matter; "for you" is what waits on you. "Nudges matched" counts hints whose trigger matched in the last 7 days, not proof that Claude acted on one |
-| Next | the next scheduled run |
-| Constellation | the pattern graph; decoration at this size, click it to open Patterns |
-| Biggest movers | which recurring mistakes went up or down this week |
-| Signals → Reader → Landing | the loop's three stages with counts |
-| Schedule | the three jobs (Daily recon, Weekly review, Monthly audit), each with a one-line description. **Run early** always asks first, because every job spends your Claude usage, and the question states what a run has cost (the daily recon 47,000 to 67,000 tokens, the weekly review 73,463 tokens in the run of 2026-11-02, including the brief refresh). **Later** holds a job. A paused job is marked paused |
-| You | items needing a decision, such as a gate candidate (a mistake that keeps repeating despite hints and probably needs a blocking hook) |
-| System | i-dream's own health; nothing there needs you unless You says so, and the note says when failing outcomes are re-checked |
-| Quiet | things worth knowing that need nothing from you |
+| Top line | Daemon alive (the dot on the left), last useful work, and one health word: calm, settled, restless or troubled. The word, its dot, the wave and the menu bar dot all come from the same broken items, so they never disagree |
+| `N for you · N stale · N broken` | What waits on you, sources gone quiet, and broken things. Each opens the pane it is about |
+| Next | The next scheduled run |
+| Since you last looked | What changed, each with its cause |
+| You | The weekly page, when one waits. Nothing else is listed here |
+| System | Broken things, and when they are checked again |
+| Last runs | i-dream's own daily read and weekly page: done or failed, when, how long |
+| Do fixes work | Mistakes that came up less in the two weeks after a fix, beside mistakes that never had one. Mistakes fade on their own, so only the gap between the two bars counts for a fix |
+| Signals, Reader, Landing | The loop's three stages with counts |
+| Schedule | The daily run, its second try and the Tuesday run. **Run early** asks first, because those jobs spend your Claude usage. Open a row for its command and log |
+| Quiet | Things worth knowing that need nothing from you: a rising mistake with no gate, an error burst that has ended, a build in progress |
 
 ## The dashboard (the minutes view)
 
-Open it from the dropdown's footer. Five panes, in the order you'd use them:
+Open it from the menu's footer, or with `i-dream dashboard`. Its look is yours to pick in Settings: Librarium, Star Atlas, Survey or Culture, each in dark and light. A dot in the sidebar marks a pane with something broken (red) or waiting (amber).
 
-- **Flow** is home. The strip is the week: each dip is a cycle (ingest, associate, reader run). Below it, seven cards are the loop's stages with counts and ages, then "the latest cycle, in words", then the landing chain: each finding, where it went, and whether its mistake moved since. "Too soon to credit" means a fix landed under two weeks ago.
+- **Flow** is home. Chips beside the title name what is broken. Below them stand the loop's seven stages with counts and ages, the week's cycles, the latest cycle in words, and the first findings with where each one went.
 - **Ledger** lists every input source, with when it was last written and last read. Use it only when something is red or stale.
-- **Patterns** is the pattern map. It is browsable, but it is i-dream's working memory, not something you need to act on.
+- **Patterns** is the pattern map. Point at a category to light its region; click a pattern to read it. It is i-dream's working memory, not something you need to act on.
 - **Reader** holds past weekly runs and their evidence. Use it when you want to know why a finding appeared.
-- **Landing** is the long answer to "is any of this working": every named finding, where it landed, and a table of every mistake with last week vs this week. A `↘` with a negative number is a mistake easing.
+- **Landing** is the long answer to "is any of this working": the two bars, how many mistakes were recorded each week, every named finding and where it landed, and a table of every mistake with last week against this week. The weekly moves follow how much was recorded, so read them against those bars.
 
 ## Settings
 
-Settings lists the scheduled runs with a switch each, the modules, and the usage guard. The usage guard holds automatic cycles near your Claude usage limit, but only when your account-wide usage gate script is missing. While that script exists, the gate is in charge, so Settings says the guard is inactive and disables its switch and fields. They stay visible so you can see what they would be.
+Settings holds when the daily run starts and stops for usage, the modules, the usage guard, and the window's size, appearance and look. A control works at once unless a tag beside it says otherwise. The usage guard holds automatic cycles near your Claude usage limit, but only when your account-wide usage gate script is missing. While that script exists, the gate is in charge, so Settings says the guard is inactive and disables its switch and fields. They stay visible so you can see what they would be.
 
 ## Getting around
 
@@ -53,7 +56,7 @@ Each pane says what it is in one line; "about this view" beside the title explai
 
 | Key | Does |
 |---|---|
-| ⌘K | search everything |
+| ⌘F | search everything |
 | ⌘1 to ⌘5 | Flow, Ledger, Patterns, Reader, Landing |
 | ⌘[ | back |
 | j / k | move |
@@ -70,11 +73,11 @@ The menu bar number counts changes you have not seen yet; the dropdown lists eac
 - **Landing**: what was done about a finding (filed, armed, already-filed, declined).
 - **Hint / nudge**: a short reminder injected into a live session, on your prompt or before a tool call.
 - **Shadow / candidate / live**: a hint's trust level. Only live ones are shown to Claude.
-- **Gate candidate**: a mistake that a reminder has not fixed; the review suggests a hard hook instead.
+- **Gate candidate**: a mistake that keeps coming back with no fix in place, so it needs a hook more than a reminder.
 
 ## Commands worth knowing
 
 - `i-dream status`: alive or not, one screen.
-- `i-dream verify`: nine checks that the loop actually produces output.
-- `i-dream jobs run i-dream-reader-weekly`: run the weekly review now.
+- `i-dream verify`: the checks behind the menu's broken items.
+- `~/.claude/scripts/daily-run/gcc-daily run`: run whatever today still owes.
 - `i-dream widget restart`: if the menu bar item misbehaves.

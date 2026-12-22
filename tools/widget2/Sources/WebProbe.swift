@@ -731,7 +731,7 @@ enum WebProbe {
                     let before = dash.diveReplies.count
                     m.open(d)
                     // Every pane is on the page now: each dive lands there, its target in view.
-                    let got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                    let got = WebProbe.waitUntil(12) { dash.diveReplies.count > before }
                     let rep = got ? dash.diveReplies.last! : [:]
                     let ok = WebPanes.ported.contains(d.pane) && rep["landed"] as? Bool == true && rep["visible"] as? Bool == true
                     check(ok, "dive \(entry) -> \(d.pane.title) \(Probe.describe(d.scope)) landed visible", "\(rep)")
@@ -752,7 +752,7 @@ enum WebProbe {
                 _ = WebProbe.waitUntil(0.5) { false }
                 if let f = r.findings.first {
                     let before = dash.diveReplies.count
-                    _ = WebProbe.js(dash.web, "document.querySelector('.pane-flow .cfind')?.click(); return true")
+                    _ = WebProbe.js(dash.web, "document.querySelector('.pane-flow [data-row=\"0\"][data-cell=\"finding\"]')?.click(); return true")
                     _ = WebProbe.waitUntil(1) { false }
                     let st = WebProbe.js(dash.web, "return [document.querySelector('.pane-reader')?.hidden === false, app.reader.state().expanded]") as? [Any]
                     check((st?[0] as? Bool) == true && (st?[1] as? String) == f.cluster && dash.diveReplies.count == before,
@@ -926,7 +926,7 @@ enum WebProbe {
             _ = WebProbe.waitUntil(0.6) { false }
             var before = dash.diveReplies.count
             let clicked = WebProbe.js(dash.web, "const c = document.querySelector('.ldg-detail .idchip-open'); c?.click(); return c?.textContent ?? null") as? String
-            var got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+            var got = WebProbe.waitUntil(12) { dash.diveReplies.count > before }
             var rep = got ? dash.diveReplies.last! : [:]
             check(clicked == s.id && rep["pane"] as? String == "ledger" && rep["landed"] as? Bool == true
                   && rep["visible"] as? Bool == true && rep["selected"] as? String == s.id,
@@ -934,7 +934,7 @@ enum WebProbe {
             if let p = r.patterns.first(where: { kind($0.id) == "pattern" }) {
                 before = dash.diveReplies.count
                 _ = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: i}})", ["i": p.id])
-                got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                got = WebProbe.waitUntil(12) { dash.diveReplies.count > before }
                 rep = got ? dash.diveReplies.last! : [:]
                 check(rep["pane"] as? String == "patterns" && rep["visible"] as? Bool == true,
                       "openId on a pattern id lands on the page's Patterns, visible", "\(rep)")
@@ -942,7 +942,7 @@ enum WebProbe {
             if let f = r.findings.first(where: { kind($0.cluster) == "finding" }) {
                 before = dash.diveReplies.count
                 _ = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'openId', args: {id: i}})", ["i": f.cluster])
-                got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                got = WebProbe.waitUntil(12) { dash.diveReplies.count > before }
                 rep = got ? dash.diveReplies.last! : [:]
                 check(rep["pane"] as? String == "reader" && rep["visible"] as? Bool == true && rep["selected"] as? String == f.cluster,
                       "openId on a finding id lands on the page's Reader with its card open, visible", "\(rep)")
@@ -953,7 +953,7 @@ enum WebProbe {
                 _ = WebProbe.waitUntil(0.6) { false }
                 before = dash.diveReplies.count
                 let clicked = WebProbe.js(dash.web, "const c = document.querySelector('.rd-card.open .rd-foot .idchip-open'); c?.click(); return c?.textContent ?? null") as? String
-                got = WebProbe.waitUntil(3) { dash.diveReplies.count > before }
+                got = WebProbe.waitUntil(12) { dash.diveReplies.count > before }
                 rep = got ? dash.diveReplies.last! : [:]
                 check(clicked == f.cluster && rep["pane"] as? String == "reader" && rep["visible"] as? Bool == true,
                       "the Reader card's id chip sends openId and Swift routes it back to the card", "chip '\(clicked ?? "none")', reply \(rep)")

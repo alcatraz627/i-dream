@@ -133,6 +133,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .nav-item:active, .fchip:active, .chip-btn:active, .btn:active, .pref-opt:active { opacity: .7; }
 .fchip.lit { box-shadow: inset 0 0 0 1.5px var(--c, var(--accent)); color: var(--text); }
 
+/* Rows below the fold are laid out only when they scroll near, so a 200-row list opens as fast as a short one. */
+.ls-entry, .ln-entry { content-visibility: auto; contain-intrinsic-size: auto 26px; }
+.ls-entry.open, .ln-entry.open { content-visibility: visible; }
+
 /* Motion off: reduced motion, and still frames in the browser lane. */
 .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
 

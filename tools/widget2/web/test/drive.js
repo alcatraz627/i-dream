@@ -571,6 +571,7 @@ window.__drive = async function (name, expected, opts = {}) {
     const pals = A.looks.palettes();
     const darkP = pals.find((p) => p.scheme === "dark"), lightP = pals.find((p) => p.scheme === "light");
     const ids = (list) => ["system", ...list.filter((p) => p.scheme === "dark").map((p) => p.id), ...list.filter((p) => p.scheme === "light").map((p) => p.id)];
+    if (root.dataset.scheme !== "dark") { click('.st-seg-opt[data-pref="ui.appearance"][data-value="dark"]'); await settle(); }
     const bgDark = token("--bg");
     n = mark();
     click('.st-seg-opt[data-pref="ui.appearance"][data-value="light"]');
