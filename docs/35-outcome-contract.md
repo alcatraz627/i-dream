@@ -146,6 +146,7 @@ A row that stays UNKNOWN for more than 14 days turns to FAIL, and its message sa
 
 - A part with no data on file reads UNKNOWN: no metacog call, no ingest queue, no weekly review, no daily run.
 - A part that used to run and stopped reads FAIL, since the runs around it show it should have.
+- A job the daily run marks as running reads FAIL only when its process is gone. The time in the record is when the whole pass began, so it cannot say how long the job has run.
 - When the transcripts or `interventions.json` cannot be read, the delivery rows are UNKNOWN and the other rows still report.
 - Journal lines that fail to parse add a `journal-readable` UNKNOWN row, since the cycle rows may then be judging an older cycle.
 

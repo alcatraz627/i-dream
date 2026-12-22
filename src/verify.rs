@@ -31,8 +31,6 @@ const DELIVERY_WINDOW_DAYS: i64 = 7;
 const READER_MAX_WAIT_DAYS: i64 = 7;
 /// A weekly run a day late is still on time.
 const WEEKLY_MAX_AGE_DAYS: i64 = 8;
-/// Past the longest time limit the daily run gives an i-dream job (90 min).
-const JOB_STUCK_HOURS: i64 = 2;
 const METACOG_RECENT_CALLS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -200,7 +198,8 @@ pub fn extractor_ran_check(ledger: &str, as_of: DateTime<Utc>) -> Option<Check> 
 }
 
 /// Why the daily run's newest try of one of i-dream's jobs counts as broken:
-/// it failed, was stopped at its time limit, or started and never came back.
+/// it failed, was stopped at its time limit, or is marked running with its
+/// process gone.
 ///
 /// `last_good` is when the job last finished its work by i-dream's own
 /// records. A run by hand after the broken try clears it.
@@ -210,12 +209,12 @@ fn broken_try(job: Option<&DailyJob>, last_good: Option<DateTime<Utc>>, now: Dat
     if last_good.zip(ended).is_some_and(|(good, ended)| good > ended) {
         return None;
     }
-    let started = job.started.map_or_else(String::new, |s| format!(" (started {}h ago)", (now - s).num_hours()));
+    let started = job.started.map_or_else(String::new, |s| format!(" (in the run that began {}h ago)", (now - s).num_hours()));
     match job.state.as_str() {
         "failed" if job.reason.is_empty() => Some(format!("no reason recorded{started}")),
         "failed" => Some(format!("{}{started}", job.reason)),
-        "running" if job.started.is_some_and(|s| now - s > Duration::hours(JOB_STUCK_HOURS)) => {
-            Some(format!("never finished{started}"))
+        "running" if job.pid.is_some_and(|p| !crate::daemon::is_process_alive(p)) => {
+            Some(format!("cut off halfway{started}"))
         }
         _ => None,
     }
@@ -1322,7 +1321,7 @@ mod tests {
     }
 
     fn try_of(state: &str, started: DateTime<Utc>, seconds: u64, reason: &str) -> DailyJob {
-        DailyJob { name: "idream-daily".into(), state: state.into(), started: Some(started), seconds, reason: reason.into() }
+        DailyJob { name: "idream-daily".into(), state: state.into(), started: Some(started), seconds, reason: reason.into(), pid: None }
     }
 
     #[test]
@@ -1333,13 +1332,16 @@ mod tests {
         let killed = try_of("failed", started, 3600, "stopped after its 60 min limit");
         let c = extractor_outcome_check(yesterday, Some(&killed), now);
         assert_eq!(c.verdict, Verdict::Fail);
-        assert!(c.detail.contains("stopped after its 60 min limit (started 3h ago)"), "{}", c.detail);
+        assert!(c.detail.contains("stopped after its 60 min limit (in the run that began 3h ago)"), "{}", c.detail);
         let by_hand = format!("{yesterday}\n{{\"ts\":\"2026-12-19T15:00:00Z\",\"tokens\":50000,\"budget\":70000}}");
         assert_eq!(extractor_outcome_check(&by_hand, Some(&killed), now).verdict, Verdict::Pass);
         let verdict_of = |job: DailyJob| extractor_outcome_check(yesterday, Some(&job), now).verdict;
         assert_eq!(verdict_of(try_of("done", started, 82, "")), Verdict::Pass);
-        assert_eq!(verdict_of(try_of("running", now - Duration::minutes(20), 0, "")), Verdict::Pass);
-        assert_eq!(verdict_of(try_of("running", started, 0, "")), Verdict::Fail, "started and never came back");
+        let running = |pid: u32| DailyJob { pid: i32::try_from(pid).ok(), ..try_of("running", started, 0, "") };
+        assert_eq!(verdict_of(running(std::process::id())), Verdict::Pass, "still going, however long the pass");
+        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        gone.wait().unwrap();
+        assert_eq!(verdict_of(running(gone.id())), Verdict::Fail, "its process is gone");
     }
 
     #[test]
