@@ -2336,7 +2336,7 @@ impl Default for MatchSettings {
 /// A word cut down to a rough root, so "merging", "merged" and "merge" count
 /// as the same word. Only the common English endings are handled, and a root
 /// must keep four letters, so short words pass through unchanged.
-fn word_root(word: &str) -> String {
+pub(crate) fn word_root(word: &str) -> String {
     const ENDINGS: [&str; 19] = [
         "ications", "ication", "ations", "ation", "ings", "ates", "ions", "ing", "ate", "ion",
         "ied", "ies", "ers", "ed", "er", "es", "e", "s", "y",
@@ -2419,7 +2419,7 @@ fn rules_for_prompt(
         None => Default::default(),
     };
     let now = Utc::now();
-    let standing = crate::modules::dreaming::standing_rule_lines();
+    let standing = std::cell::LazyCell::new(crate::modules::dreaming::standing_rules);
     let priming_window = chrono::Duration::minutes((settings.priming_hours * 60.0) as i64);
     let candidates: Vec<(&Intention, std::collections::HashSet<String>, usize)> = registry
         .iter()
@@ -2480,7 +2480,7 @@ fn broadcast_intentions_section_for(
     }
 
     let now = Utc::now();
-    let standing = crate::modules::dreaming::standing_rule_lines();
+    let standing = std::cell::LazyCell::new(crate::modules::dreaming::standing_rules);
     let surfaced_ids: Vec<String> = registry
         .iter()
         .filter(|intent| intent.expires > now)
@@ -4172,6 +4172,7 @@ timeout = "10s"
             auto_intention_id: None,
             patterns_linked_stable: Vec::new(),
             last_seen: None,
+            covered_by: None,
         };
         store
             .write_json("dreams/associations.json", &vec![assoc])

@@ -181,7 +181,15 @@ pub struct Association {
     /// `None` on rows older than the field, which count as oldest.
     #[serde(default)]
     pub last_seen: Option<DateTime<Utc>>,
+    /// What already says this, when Wake judged it a repeat: the association
+    /// behind a live rule (or that rule's own id), or `STANDING_RULES`. A
+    /// covered association is settled, so it never becomes a second rule.
+    #[serde(default)]
+    pub covered_by: Option<String>,
 }
+
+/// `covered_by` for a rule Claude already loads every session.
+const STANDING_RULES: &str = "standing-rules";
 
 /// How many associations the live store holds.
 const MAX_ASSOCIATIONS: usize = 300;
@@ -1550,6 +1558,7 @@ Output ONLY a JSON array. No commentary."#;
                             auto_intention_id: None,
                             patterns_linked_stable: Vec::new(),
                             last_seen: Some(Utc::now()),
+                            covered_by: None,
                         });
                     }
                 }
@@ -1598,6 +1607,7 @@ Output ONLY a JSON array. No commentary."#;
                                         auto_intention_id: None,
                                         patterns_linked_stable: Vec::new(),
                                         last_seen: Some(Utc::now()),
+                                        covered_by: None,
                                     });
                                 }
                             }
@@ -1820,11 +1830,49 @@ Output ONLY a JSON array. No commentary."#;
 
         // Collect candidates by cloning so we can mutate all_assocs afterward
         // without fighting the borrow checker. D3 v1: filter dismissed too.
-        let candidates: Vec<Association> = all_assocs
+        let mut candidates: Vec<Association> = all_assocs
             .iter()
             .filter(|a| promotable(a, threshold, yield_state.maintenance))
             .cloned()
             .collect();
+        let live: Vec<Intention> = match self.store.read_jsonl::<Intention>("intentions/registry.jsonl") {
+            Ok(rules) => {
+                let now = Utc::now();
+                rules.into_iter().filter(|i| i.expires > now && i.fire_count < i.max_fires).collect()
+            }
+            Err(e) => {
+                // Without the live rules every candidate looks new, so they wait.
+                warn!("Wake: rule registry unreadable, promoting nothing: {e:#}");
+                candidates.clear();
+                Vec::new()
+            }
+        };
+        let rule_expiry =
+            Utc::now() + chrono::Duration::days(self.config.modules.prospective.default_expiry_days as i64);
+        // A vote or a fresh sighting can reopen an association whose own rule is
+        // still live. That is neither a new rule nor a repeat, so it waits.
+        candidates.retain(|c| !live.iter().any(|i| rule_origin(i) == c.id));
+        let (candidates, covered) = settle_repeats(candidates, &live, &all_assocs, &standing_rules());
+        if !covered.is_empty() {
+            for a in all_assocs.iter_mut() {
+                if let Some(by) = covered.get(&a.id) {
+                    a.covered_by = Some(by.clone());
+                }
+            }
+            self.store.write_json("dreams/associations.json", &all_assocs)?;
+            // Dreaming the same thing again is evidence for the rule that says it.
+            let again: HashSet<&str> = covered.values().map(String::as_str).collect();
+            crate::modules::prospective::ProspectiveModule::new(self.config, self.store)
+                .renew(&again, rule_expiry)?;
+            let standing = covered.values().filter(|by| *by == STANDING_RULES).count();
+            let note = format!(
+                "{} repeat(s) held back: {} of a live rule, {standing} of a standing rule",
+                covered.len(),
+                covered.len() - standing
+            );
+            info!("Wake: {note}");
+            tracer.note(TracePhase::Wake, EventKind::InsightsPromoted, note)?;
+        }
 
         let promoted_count = candidates.len() as u64;
 
@@ -1996,12 +2044,7 @@ Output ONLY a JSON array. No commentary."#;
             // as Context-trigger intentions. This is the bridge that feeds
             // the intention matching engine — without it, the prospective
             // module's registry stays empty forever.
-            let expiry = Utc::now()
-                + chrono::Duration::days(
-                    self.config.modules.prospective.default_expiry_days as i64,
-                );
             let mut intentions_created = 0u32;
-            let standing_lines = standing_rule_lines();
             for assoc in all_assocs.iter() {
                 if !promoted_ids.contains(assoc.id.as_str()) {
                     continue;
@@ -2010,10 +2053,6 @@ Output ONLY a JSON array. No commentary."#;
                     Some(r) if !r.is_empty() && assoc.actionable => r,
                     _ => continue,
                 };
-                // Claude already loads this rule; delivering it again only spends a fire.
-                if restates_standing_rule(rule, &standing_lines) {
-                    continue;
-                }
                 // The trigger needs two matches, so two topic words at least.
                 let keywords = wake_keywords(rule);
                 if keywords.len() < 2 {
@@ -2036,7 +2075,7 @@ Output ONLY a JSON array. No commentary."#;
                         source: format!("dream-wake:{}", assoc.id),
                     },
                     created: Utc::now(),
-                    expires: expiry,
+                    expires: rule_expiry,
                     fire_count: 0,
                     max_fires: 5,
                     last_fired: None,
@@ -2326,7 +2365,7 @@ impl<'a> Module for DreamingModule<'a> {
 /// requires bypass confidence, so a clear, evidence-backed correction still
 /// gets through while ordinary candidate generation pauses.
 pub fn promotable(a: &Association, threshold: f64, maintenance: bool) -> bool {
-    if a.promoted || a.dismissed || !a.actionable || a.confidence < threshold {
+    if a.promoted || a.dismissed || a.covered_by.is_some() || !a.actionable || a.confidence < threshold {
         return false;
     }
     !maintenance
@@ -2402,13 +2441,201 @@ fn standing_rule_titles() -> Vec<String> {
     titles
 }
 
-/// The lines of the rules Claude already loads every session, in full: the
-/// global CLAUDE.md and every rules file. A line is the unit a candidate rule
-/// is compared with, because a rule restated in new words still shares most of
-/// its topic words with the one line that says it.
+/// Words that hedge an order or join its parts. Two rules sharing only these
+/// share a sentence shape, not a topic.
+const HEDGE_WORDS: &[&str] = &["avoid", "unless", "explicit", "explicitly", "while", "same", "both"];
+
+/// Short words that would break a phrase in two: "period after a path" and
+/// "path, then a period" should both hold "path" next to "period".
+const JOINING_WORDS: &[&str] = &[
+    "to", "of", "in", "or", "and", "the", "an", "is", "it", "be", "by", "on", "at", "as", "if", "no",
+    "not", "any", "are", "for", "has", "was", "its", "but", "so", "do", "we", "you", "all", "own",
+    "out", "can", "may",
+];
+
+fn is_topical(word: &str) -> bool {
+    !GENERIC_RULE_WORDS.contains(&word) && !HEDGE_WORDS.contains(&word)
+}
+
+/// The roots of the words that say what a text is about.
+pub(crate) fn topic_roots(text: &str) -> HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| w.len() >= 4 && is_topical(w))
+        .map(|w| crate::daemon::word_root(&w))
+        .collect()
+}
+
+/// The pairs of neighbouring words in a text, in either order. "em dash" or
+/// "path, period" names a rule far more surely than any one word does.
+fn phrases(text: &str) -> HashSet<(String, String)> {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| w.len() >= 2 && is_topical(w) && !JOINING_WORDS.contains(&w.as_str()))
+        .map(|w| crate::daemon::word_root(&w))
+        .collect();
+    words
+        .windows(2)
+        .filter(|w| w[0] != w[1])
+        .map(|w| if w[0] < w[1] { (w[0].clone(), w[1].clone()) } else { (w[1].clone(), w[0].clone()) })
+        .collect()
+}
+
+/// The rules Claude already loads: the global CLAUDE.md and every rules file.
+#[derive(Default)]
+pub(crate) struct StandingRules {
+    /// Each line that says something, with its content words, for rules
+    /// restated nearly word for word.
+    lines: Vec<(String, Vec<String>)>,
+    /// The phrases of each file, for rules restated in other sentences.
+    files: Vec<HashSet<(String, String)>>,
+    /// How many files use each phrase.
+    phrase_files: HashMap<(String, String), usize>,
+}
+
+impl StandingRules {
+    fn from_texts(texts: &[String]) -> Self {
+        let files: Vec<HashSet<(String, String)>> = texts.iter().map(|t| phrases(t)).collect();
+        let mut phrase_files = HashMap::new();
+        for p in files.iter().flatten() {
+            *phrase_files.entry(p.clone()).or_default() += 1;
+        }
+        let lines = texts
+            .iter()
+            .flat_map(|t| t.lines())
+            .map(|l| (l.to_string(), rule_content_words(l)))
+            .filter(|(_, words)| words.len() >= 3)
+            .collect();
+        Self { lines, files, phrase_files }
+    }
+
+    /// What finding a phrase in a standing file is worth: 1 when only that
+    /// file uses it, falling to 0 for one that every file uses.
+    fn phrase_weight(&self, phrase: &(String, String)) -> f64 {
+        let used = self.phrase_files.get(phrase).copied().unwrap_or(1) as f64;
+        1.0 - used.ln() / (self.files.len().max(2) as f64).ln()
+    }
+}
+
+/// The phrase weight one standing file must share with a rule before the rule
+/// counts as said there. Over 1,719 dream rules this catches 19, nearly all of
+/// them real restatements; shared words alone could not tell those apart.
+const RESTATED_PHRASE_WEIGHT: f64 = 3.4;
+
+/// How alike two rules are, by the words they share, where a word that few
+/// rules use counts for more than one that most use.
+pub(crate) struct TopicScale {
+    texts: usize,
+    used_in: HashMap<String, usize>,
+}
+
+/// The likeness at which two rules are about the same thing. Read by hand, about
+/// one match in nine from here up joined different topics, against more than one
+/// in four between 0.30 and here.
+const SAME_TOPIC: f64 = 0.35;
+
+impl TopicScale {
+    pub(crate) fn new<'a>(standing: &'a StandingRules, rules: impl Iterator<Item = &'a str>) -> Self {
+        let mut scale = Self { texts: 0, used_in: HashMap::new() };
+        for text in standing.lines.iter().map(|(line, _)| line.as_str()).chain(rules) {
+            scale.texts += 1;
+            for root in topic_roots(text) {
+                *scale.used_in.entry(root).or_default() += 1;
+            }
+        }
+        scale
+    }
+
+    fn weight<'a>(&self, roots: impl Iterator<Item = &'a String>) -> f64 {
+        roots
+            .map(|r| {
+                let used = self.used_in.get(r).copied().unwrap_or(0);
+                ((self.texts + 1) as f64 / (used + 1) as f64).ln() + 1.0
+            })
+            .sum()
+    }
+
+    /// How much of the shorter text's meaning the other text also holds, from
+    /// the `topic_roots` of each.
+    fn likeness(&self, a: &HashSet<String>, b: &HashSet<String>) -> f64 {
+        if a.is_empty() || b.is_empty() {
+            return 0.0;
+        }
+        self.weight(a.intersection(b)) / self.weight(a.iter()).min(self.weight(b.iter()))
+    }
+
+    pub(crate) fn same_topic(&self, a: &HashSet<String>, b: &HashSet<String>) -> bool {
+        self.likeness(a, b) >= SAME_TOPIC
+    }
+}
+
+/// The name a live rule goes by in `covered_by`: the association it came from,
+/// or its own id when dreaming did not make it.
+pub(crate) fn rule_origin(rule: &Intention) -> &str {
+    rule.action.source.strip_prefix("dream-wake:").unwrap_or(&rule.id)
+}
+
+/// Split this cycle's candidates into the ones that say something new and the
+/// ones already said, each of those with what says it.
+///
+/// Dreaming proposes the same few lessons night after night in new words, so a
+/// candidate is compared with every live rule and with the stronger candidates
+/// beside it, on the rule and on the hypothesis behind it.
+fn settle_repeats(
+    mut candidates: Vec<Association>,
+    live: &[Intention],
+    all: &[Association],
+    standing: &StandingRules,
+) -> (Vec<Association>, HashMap<String, String>) {
+    candidates.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+    let hypothesis_of: HashMap<&str, &str> = all.iter().map(|a| (a.id.as_str(), a.hypothesis.as_str())).collect();
+    let mut said: Vec<(String, HashSet<String>, HashSet<String>)> = live
+        .iter()
+        .map(|i| {
+            let origin = rule_origin(i);
+            let hypothesis = hypothesis_of.get(origin).copied().unwrap_or_default();
+            (origin.to_string(), topic_roots(&i.action.message), topic_roots(hypothesis))
+        })
+        .collect();
+    let scale = TopicScale::new(
+        standing,
+        live.iter()
+            .map(|i| i.action.message.as_str())
+            .chain(candidates.iter().filter_map(|c| c.suggested_rule.as_deref())),
+    );
+    let mut covered = HashMap::new();
+    let mut fresh = Vec::new();
+    for c in candidates {
+        let rule = c.suggested_rule.as_deref().unwrap_or_default();
+        if restates_standing_rule(rule, standing) {
+            covered.insert(c.id, STANDING_RULES.to_string());
+            continue;
+        }
+        let (rule, hypothesis) = (topic_roots(rule), topic_roots(&c.hypothesis));
+        let closest = said
+            .iter()
+            .map(|(origin, said_rule, said_hypothesis)| {
+                (scale.likeness(&rule, said_rule).max(scale.likeness(&hypothesis, said_hypothesis)), origin)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        match closest {
+            Some((likeness, origin)) if likeness >= SAME_TOPIC => {
+                covered.insert(c.id, origin.clone());
+            }
+            _ => {
+                said.push((c.id.clone(), rule, hypothesis));
+                fresh.push(c);
+            }
+        }
+    }
+    (fresh, covered)
+}
+
+/// The standing rules of this machine.
 #[cfg(not(test))]
-pub(crate) fn standing_rule_lines() -> Vec<String> {
-    dirs::home_dir().map(|home| standing_rule_lines_at(&home)).unwrap_or_default()
+pub(crate) fn standing_rules() -> StandingRules {
+    dirs::home_dir().map(|home| standing_rules_at(&home)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -2420,34 +2647,42 @@ thread_local! {
 /// In tests the standing rules are whatever the test set, never the rules of
 /// the machine the suite runs on, which change under it.
 #[cfg(test)]
-pub(crate) fn standing_rule_lines() -> Vec<String> {
-    TEST_STANDING_RULES.with(|r| r.borrow().clone())
+pub(crate) fn standing_rules() -> StandingRules {
+    TEST_STANDING_RULES.with(|r| StandingRules::from_texts(&r.borrow()))
 }
 
-/// The standing rule lines under one home folder.
-pub(crate) fn standing_rule_lines_at(home: &std::path::Path) -> Vec<String> {
+/// The standing rules under one home folder. The index and the README describe
+/// the other files, so counting them would make every phrase look common.
+pub(crate) fn standing_rules_at(home: &std::path::Path) -> StandingRules {
     let mut texts = vec![std::fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap_or_default()];
     if let Ok(dir) = std::fs::read_dir(home.join(".claude/rules")) {
-        let mut files: Vec<_> = dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect();
+        let mut files: Vec<_> = dir
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "md"))
+            .filter(|p| !p.ends_with("00-index.md") && !p.ends_with("README.md"))
+            .collect();
         files.sort();
         texts.extend(files.iter().map(|p| std::fs::read_to_string(p).unwrap_or_default()));
     }
-    texts.iter().flat_map(|t| t.lines()).map(str::to_string).filter(|l| rule_content_words(l).len() >= 3).collect()
+    StandingRules::from_texts(&texts)
 }
 
-/// Does a candidate rule say what one standing line already says? True when
-/// at least three of its topic words, and at least 60 percent of them, appear
-/// in a single standing line.
-pub(crate) fn restates_standing_rule(rule: &str, standing_lines: &[String]) -> bool {
+/// Does a candidate rule say what a standing rule already says? True when one
+/// standing line holds at least three of its topic words and 60 percent of
+/// them, or when one standing file holds enough of its phrases.
+pub(crate) fn restates_standing_rule(rule: &str, standing: &StandingRules) -> bool {
     let words = rule_content_words(rule);
-    if words.len() < 3 {
-        return false;
-    }
-    standing_lines.iter().any(|line| {
-        let theirs = rule_content_words(line);
-        let shared = words.iter().filter(|w| theirs.contains(w)).count();
-        shared >= 3 && shared * 10 >= words.len() * 6
-    })
+    let in_one_line = words.len() >= 3
+        && standing.lines.iter().any(|(_, theirs)| {
+            let shared = words.iter().filter(|w| theirs.contains(w)).count();
+            shared >= 3 && shared * 10 >= words.len() * 6
+        });
+    let ours = phrases(rule);
+    in_one_line
+        || standing.files.iter().any(|file| {
+            ours.intersection(file).map(|p| standing.phrase_weight(p)).sum::<f64>() >= RESTATED_PHRASE_WEIGHT
+        })
 }
 
 #[cfg(test)]
@@ -2458,12 +2693,102 @@ mod wake_rule_tests {
     fn a_candidate_that_restates_a_standing_line_is_caught_by_full_text_not_headings() {
         // Real pair: a dream rule of 27 Oct and the line of the standing
         // grep-scope rule it repeats. The body line is not a heading.
-        let standing = vec![
+        let standing = StandingRules::from_texts(&[
             "Before claiming there is no existing module, grep the full project tree and say what you excluded.".to_string(),
-        ];
+        ]);
         let rule = "Grep the full project tree before claiming a module does not exist";
         assert!(restates_standing_rule(rule, &standing));
         assert!(!restates_standing_rule("Prefer small commits when refactoring parsers", &standing));
+    }
+
+    #[test]
+    fn a_rule_whose_parts_a_standing_file_already_says_is_caught() {
+        // Real text: no line of the standing file holds 60 percent of the
+        // first rule, so only its phrases can give it away.
+        let standing = StandingRules::from_texts(&["### File paths in output: never directly followed by a period\n\
+             Follow every path with a space, a word or a comma.\n\
+             Human readers get a human voice, meaning first, with no em-dashes."
+            .to_string()]);
+        assert!(restates_standing_rule(
+            "Always scan the final reply text for em dashes, file paths followed by a period, and clustered bold \
+             spans before ending the turn when any format correction has occurred earlier in the session.",
+            &standing
+        ));
+        assert!(!restates_standing_rule(
+            "Always put the single most urgent ask with its full reason, cause and skip consequence in the reply when \
+             several approvals are pending, and move the remaining asks to a file cited by full path.",
+            &standing
+        ));
+    }
+
+    #[tokio::test]
+    async fn wake_makes_one_rule_per_topic_and_renews_the_rule_already_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf()).unwrap();
+        store.init_dirs().unwrap();
+        let config = Config::default();
+        // None is marked promoted: a vote can reopen one whose rule is still live.
+        let association = |id: &str, confidence: f64, rule: &str| -> Association {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "patterns_linked": [], "hypothesis": "", "confidence": confidence,
+                "actionable": true, "suggested_rule": rule
+            }))
+            .unwrap()
+        };
+        let gloss = "Always pair every machine identifier (ID, hash, file:line, count) with a plain-language gloss \
+                     when the output will be read by a human";
+        store
+            .write_json(
+                "dreams/associations.json",
+                &vec![
+                    association("gloss-live", 0.7, gloss),
+                    association("gloss-again", 0.6, "Always pair every machine identifier (tool call ID, task ID, \
+                        commit hash, file:line ref) with a human-readable gloss when it appears in user-visible text"),
+                    association("wake-weaker", 0.5, "Always reply with only the instructed word when a keep-warm wake \
+                        specifies an exact reply; execute pending owner-independent work only when the wake prompt does \
+                        not dictate the reply content."),
+                    association("wake", 0.6, "Always let the wake prompt's literal text choose the protocol when a \
+                        keep-warm wake arrives: if it dictates an exact reply word, output only that word and start no \
+                        work; execute pending work only if the prompt asks for it."),
+                ],
+            )
+            .unwrap();
+        let soon = Utc::now() + chrono::Duration::days(2);
+        store
+            .append_jsonl(
+                "intentions/registry.jsonl",
+                &Intention {
+                    id: "rule-1".into(),
+                    trigger: Trigger::Context { keywords: vec!["machine".into(), "identifier".into()], min_keyword_matches: 2 },
+                    action: Action {
+                        message: gloss.into(),
+                        priority: Priority::Medium,
+                        source: "dream-wake:gloss-live".into(),
+                    },
+                    created: Utc::now() - chrono::Duration::days(28),
+                    expires: soon,
+                    fire_count: 0,
+                    max_fires: 5,
+                    last_fired: None,
+                },
+            )
+            .unwrap();
+        let client = ClaudeClient::new_subprocess("/usr/bin/false");
+        let tracer = DreamTracer::new(&store);
+        let module = DreamingModule::new(&config, &store);
+
+        let (_, promoted) = module.run_wake(&client, 0, &tracer).await.unwrap();
+        assert_eq!(promoted, 1);
+        let rules: Vec<Intention> = store.read_jsonl("intentions/registry.jsonl").unwrap();
+        let origins: Vec<&str> = rules.iter().map(rule_origin).collect();
+        assert_eq!(origins, ["gloss-live", "wake"], "the stronger of two new rules on one topic");
+        assert!(rules[0].expires > soon, "a rule dreamed again gets a fresh term");
+        let kept: Vec<Association> = store.read_json("dreams/associations.json").unwrap();
+        let covered: Vec<Option<&str>> = kept.iter().map(|a| a.covered_by.as_deref()).collect();
+        assert_eq!(covered, [None, Some("gloss-live"), Some("wake"), None]);
+
+        let (_, again) = module.run_wake(&client, 0, &tracer).await.unwrap();
+        assert_eq!(again, 0, "a repeat is judged once");
     }
 
     #[test]
@@ -2473,9 +2798,9 @@ mod wake_rule_tests {
         std::fs::write(home.path().join(".claude/CLAUDE.md"), "Never chain shell commands with pipes\n").unwrap();
         std::fs::write(home.path().join(".claude/rules/a.md"), "Grep the full project tree before claiming absence\nok\n").unwrap();
         std::fs::write(home.path().join(".claude/rules/notes.txt"), "Only markdown rule files are read here\n").unwrap();
-        let lines = standing_rule_lines_at(home.path());
-        assert_eq!(lines.len(), 2, "one line per file, short lines and non-markdown dropped: {lines:?}");
-        assert!(restates_standing_rule("Grep the full project tree before claiming a module is absent", &lines));
+        let standing = standing_rules_at(home.path());
+        assert_eq!(standing.lines.len(), 2, "one line per file, short lines and non-markdown dropped: {:?}", standing.lines);
+        assert!(restates_standing_rule("Grep the full project tree before claiming a module is absent", &standing));
     }
 
     #[test]
@@ -2948,6 +3273,7 @@ mod tests {
             auto_intention_id: None,
             patterns_linked_stable: Vec::new(),
             last_seen: None,
+            covered_by: None,
         }
     }
 
@@ -3096,6 +3422,7 @@ mod wake_feedback_tests {
             auto_intention_id: None,
             patterns_linked_stable: vec![],
             last_seen: None,
+            covered_by: None,
         }
     }
 
