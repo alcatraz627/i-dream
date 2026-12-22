@@ -710,3 +710,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ls-item mark { color: inherit; background: var(--accent-soft); border-radius: 2px; }
 /* While the arrow keys are in use, only their row is lit (one-light.js). */
 :root.keyed :is(.ls-row, .ln-row, .ldg-row, .so-row):hover:not(.cursor, .sel, .open) { background: transparent; }
+/* While the pointer is in use, the arrow keys' row is lit only when the pointer is on it. */
+:root.pointing :is(.ls-row, .ln-row, .ldg-row).cursor:not(:hover, .open) { background: transparent; box-shadow: none; }
+:root.pointing :is(.ls-row, .ln-row, .ldg-row).cursor:not(:hover, .open)::before { content: none; }
+:root.pointing .rd-card.cursor:not(:hover, .open)::before { background: transparent; }

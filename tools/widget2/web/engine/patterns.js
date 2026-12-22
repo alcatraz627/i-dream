@@ -258,10 +258,11 @@ export function create(root, theme, api) {
     if (i < 0 || i === st.sel) { tip.hidden = true; api.hover(""); return; }
     const n = node(i);
     const [x, y] = cam.toS(n.x, n.y);
-    fill(tip, h("span", {}, shortText(n.text, 140)), h("span", { class: "k" }, `${T.wingName(n.category)} · ${n.strength.toFixed(2)} · ${g.nbr[i].size} links`));
+    fill(tip, h("span", {}, n.text), h("span", { class: "k" }, `${T.wingName(n.category)} · ${n.strength.toFixed(2)} · ${g.nbr[i].size} links`));
     tip.style.left = `${Math.min(cam.cam.W - 270, x + 14)}px`;
-    tip.style.top = `${Math.min(cam.cam.H - 80, y + 12)}px`;
     tip.hidden = false;
+    // Under the mark, or over it when the text would run off the map.
+    tip.style.top = `${y + 12 + tip.offsetHeight > cam.cam.H ? Math.max(4, y - 12 - tip.offsetHeight) : y + 12}px`;
     api.hover(`${n.category} · strength ${n.strength.toFixed(2)} · rank ${n.rank} of ${sec?.drawn ?? g.nodes.length} · ${n.trend} · click to open`);
   }
 

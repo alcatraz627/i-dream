@@ -204,10 +204,6 @@ async function remount() {
   settings?.setData({ theme, prefs });
 }
 
-/** A page that comes into view under a resting pointer opens no card until the pointer moves. */
-document.addEventListener("visibilitychange", () => { if (!document.hidden) root.classList.add("unmoved"); });
-document.addEventListener("pointermove", (e) => { if (e.movementX || e.movementY) root.classList.remove("unmoved"); }, { passive: true });
-
 /** Swift says which sections moved; fetch each newer one. */
 async function changed(v) {
   for (const [name, seq] of Object.entries(v || {})) {
