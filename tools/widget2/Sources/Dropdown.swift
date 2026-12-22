@@ -179,7 +179,7 @@ struct DropdownView: View {
                 Text(noun).font(F.meta).foregroundStyle(alert ? P.red : P.fg2)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LitButton())
         .hint(phrase, help)
     }
 
@@ -242,15 +242,15 @@ struct DropdownView: View {
                 .hint(running ? "Running now" : j.held != nil ? "Delayed" : j.lastRun == nil ? "Never run" : j.lastFailed ? "Last run failed" : "Last run ok", help)
             VStack(alignment: .leading, spacing: 1) {
                 Button {
-                    if open { model.openJobs.remove(j.name) } else { model.openJobs.insert(j.name) }
+                    withAnimation(Motion.slow) { if open { model.openJobs.remove(j.name) } else { model.openJobs.insert(j.name) } }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9)).foregroundStyle(P.fg3)
+                        Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(P.fg3).rotationEffect(.degrees(open ? 90 : 0))
                         Text(j.title).font(F.body).foregroundStyle(P.fg)
                         if j.running { Text("running now").font(F.meta).foregroundStyle(P.amber) }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LitButton())
                 .hint(open ? "Hide the command and log" : "Show the command and log", help)
                 Text("\(when) · \(last)").font(F.meta).foregroundStyle(j.lastFailed && !running ? P.red : P.fg2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -261,16 +261,16 @@ struct DropdownView: View {
                 Text(j.what).font(F.meta).foregroundStyle(P.fg3).lineLimit(open ? nil : 1).truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: open)
                     .hint(open ? "" : "Open the row to read all of it", help)
-                if model.confirmRun == j.name { runConfirm(j) }
-                if open { jobDetail(j) }
+                if model.confirmRun == j.name { runConfirm(j).transition(.opacity) }
+                if open { jobDetail(j).transition(.opacity) }
             }
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 3) {
-                Button { model.requestRun(j) } label: {
+                Button { withAnimation(Motion.slow) { model.requestRun(j) } } label: {
                     // Optional, so it reads as a link, not a call to action.
                     Text("Run early").font(F.meta).foregroundStyle(P.fg2)
                 }
-                .buttonStyle(.plain).disabled(started != nil || model.confirmRun == j.name || busyNow)
+                .buttonStyle(LitButton()).disabled(started != nil || model.confirmRun == j.name || busyNow)
                 .opacity(started != nil || model.confirmRun == j.name || busyNow ? 0.5 : 1)
                 .hint(runPhrase(j, started: started != nil), help)
                 // The command to run it yourself, without opening the row.
@@ -316,11 +316,11 @@ struct DropdownView: View {
             HStack(spacing: 12) {
                 Button { model.confirmRun = nil; model.runJob(j.name, title: j.title.lowercased()) } label: {
                     Text("Run it now").font(F.meta.weight(.semibold)).foregroundStyle(P.blue)
-                }.buttonStyle(.plain)
+                }.buttonStyle(LitButton())
                 .hint("Start it and spend the tokens it names", help)
                 Button { model.confirmRun = nil } label: {
                     Text("Not now").font(F.meta).foregroundStyle(P.fg2)
-                }.buttonStyle(.plain)
+                }.buttonStyle(LitButton())
                 .hint("Leave it on its schedule", help)
             }
         }
@@ -430,7 +430,7 @@ struct DropdownView: View {
     }
 
     private func runLine(_ title: String, dot: Color, _ text: String, _ d: Dive) -> some View {
-        Button { model.open(d) } label: {
+        HoverRow(action: { model.open(d) }) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Dot(color: dot)
                 Text(title).font(F.body).foregroundStyle(P.fg)
@@ -438,9 +438,7 @@ struct DropdownView: View {
                 Text(text).font(F.meta).foregroundStyle(P.fg2).lineLimit(1).truncationMode(.tail)
             }
             .padding(.horizontal, 14).padding(.vertical, 4)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .hint(title == "Daily read" ? "Open Cycles and runs" : "Open Reader", help)
     }
 
@@ -458,17 +456,34 @@ struct DropdownView: View {
                 Button { model.open(Dive(pane: .landing)) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(r.fixVerdict.word).font(F.body).foregroundStyle(r.fixVerdict.sev == .none ? P.fg : P.sev(r.fixVerdict.sev))
-                        Text(r.fixVerdict.detail).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                        if r.fixes.judged > 0 {
+                            share("Fixed", r.fixes, P.teal)
+                            share("Unfixed", r.unfixed, P.fg3)
+                        } else {
+                            Text(r.fixVerdict.detail).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
-                .buttonStyle(.plain)
-                .hint("Open Landing", help)
+                .buttonStyle(LitButton())
+                .hint("Mistakes that came up less (opens Landing)", help)
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .frame(width: 196, alignment: .leading)
+            .padding(.leading, 10).padding(.trailing, 14).padding(.vertical, 7)
+            .frame(width: 200, alignment: .leading)
             .overlay(alignment: .leading) { Rectangle().fill(P.hair).frame(width: 0.5) }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
+    }
+
+    /// One side of the comparison: how many of these mistakes came up less.
+    @ViewBuilder private func share(_ name: String, _ n: (judged: Int, dropped: Int), _ color: Color) -> some View {
+        if n.judged > 0 {
+            HStack(spacing: 6) {
+                Text(name).frame(width: 46, alignment: .leading)
+                ShareBar(share: Double(n.dropped) / Double(n.judged), color: color)
+                Text("\(n.dropped) of \(n.judged)").monospacedDigit().frame(width: 50, alignment: .trailing)
+            }
+            .font(F.meta).foregroundStyle(P.fg2)
+        }
     }
 
     // MARK: ribbon
@@ -513,7 +528,7 @@ struct DropdownView: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(P.card))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(P.hair, lineWidth: 0.5))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LitButton(pad: 0, radius: 8))
         .hint(phrase, help)
     }
 
@@ -630,10 +645,10 @@ private struct MenuFooter: View {
     var body: some View {
         HStack(spacing: 14) {
             Button { model.open(Dive(pane: .flow)) } label: { Label("Dashboard", systemImage: "moon.zzz").font(F.meta).fixedSize() }
-                .buttonStyle(.plain).foregroundStyle(P.fg2)
+                .buttonStyle(LitButton()).foregroundStyle(P.fg2)
                 .hint("Open the dashboard window", help)
             Button(action: openLogs) { Label("Logs", systemImage: "text.alignleft").font(F.meta).fixedSize() }
-                .buttonStyle(.plain).foregroundStyle(P.fg2)
+                .buttonStyle(LitButton()).foregroundStyle(P.fg2)
                 .hint("Open today's daemon log", help)
             if help.text.isEmpty || overAge { readingAge.onHover { inside in overAge = inside; help.text = inside ? readingPhrase : "" } }
             Spacer(minLength: 6)

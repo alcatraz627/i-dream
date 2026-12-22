@@ -173,6 +173,56 @@ struct AgeText: View {
     }
 }
 
+/// The app's two speeds and one curve, the same as the page's `--fast` and `--slow`:
+/// fast for a hover, a press or a value changing in place, slow for a row opening.
+/// Nil under Reduce Motion, so the change is instant.
+enum Motion {
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var fast: Animation? { reduced ? nil : .timingCurve(0.2, 0, 0, 1, duration: 0.13) }
+    static var slow: Animation? { reduced ? nil : .timingCurve(0.2, 0, 0, 1, duration: 0.26) }
+}
+
+/// A plain button that answers the pointer: a soft shade under it on hover, dimmer while pressed.
+/// The shade reaches past the label by `pad` and never moves the layout.
+struct LitButton: ButtonStyle {
+    var pad: CGFloat = 4
+    var radius: CGFloat = 5
+    func makeBody(configuration: Configuration) -> some View { Lit(configuration: configuration, pad: pad, radius: radius) }
+
+    private struct Lit: View {
+        var configuration: Configuration
+        var pad: CGFloat
+        var radius: CGFloat
+        @Environment(\.isEnabled) private var enabled
+        @State private var hover = false
+        var body: some View {
+            configuration.label
+                .contentShape(Rectangle())
+                .overlay(RoundedRectangle(cornerRadius: radius).fill(P.card2).opacity(hover && enabled ? 0.7 : 0).padding(-pad).allowsHitTesting(false))
+                .opacity(configuration.isPressed ? 0.65 : 1)
+                .animation(Motion.fast, value: hover)
+                .animation(Motion.fast, value: configuration.isPressed)
+                .onHover { hover = $0 }
+        }
+    }
+}
+
+/// How much of something, as a thin bar. It grows from the left when it first shows.
+struct ShareBar: View {
+    var share: Double
+    var color: Color
+    @State private var shown = Motion.reduced
+    var body: some View {
+        GeometryReader { g in
+            Capsule().fill(P.hair)
+            Capsule().fill(color).frame(width: max(4, g.size.width * min(1, max(0, share)) * (shown ? 1 : 0)))
+        }
+        .frame(height: 5)
+        .onAppear { withAnimation(Motion.slow) { shown = true } }
+        .accessibilityHidden(true)
+    }
+}
+
 /// A row-shaped button whose whole area is the target and lights on hover.
 struct HoverRow<Content: View>: View {
     var action: () -> Void
@@ -181,7 +231,8 @@ struct HoverRow<Content: View>: View {
     var body: some View {
         Button(action: action) { content.contentShape(Rectangle()) }
             .buttonStyle(.plain)
-            .background(hover ? P.card : Color.clear)
+            .background(P.card2.opacity(hover ? 1 : 0))
+            .animation(Motion.fast, value: hover)
             .onHover { hover = $0 }
     }
 }

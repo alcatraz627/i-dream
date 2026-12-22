@@ -282,6 +282,8 @@ impl Daemon {
         // stores. The first tick fires at startup.
         let mut timers = LoopTimers::new(check_interval);
         let mut last_extractor_retry = None;
+        raise_file_limit();
+        let mut refusing = false;
 
         let result: Result<()> = loop {
             tokio::select! {
@@ -301,6 +303,7 @@ impl Daemon {
                 accept = listener.accept() => {
                     match accept {
                         Ok((stream, _addr)) => {
+                            refusing = false;
                             // Touch in-memory activity before handling —
                             // we count "connection received" as activity
                             // whether or not the event parses.
@@ -317,7 +320,12 @@ impl Daemon {
                             });
                         }
                         Err(e) => {
-                            error!("Socket accept failed: {e:#}");
+                            // Out of file handles, accept fails again at once. Say it
+                            // once, then wait for a handler to finish and free one.
+                            if !std::mem::replace(&mut refusing, true) {
+                                error!("Socket accept failed: {e:#}");
+                            }
+                            tokio::time::sleep(Duration::from_millis(100)).await;
                         }
                     }
                 }
@@ -1739,6 +1747,25 @@ const EXTRACTOR_RETRY_CHECK: Duration = Duration::from_secs(5 * 60);
 /// The shortest gap between two retries started by the daemon, long enough
 /// for the previous one to finish and record its result.
 const EXTRACTOR_RETRY_SPACING: Duration = Duration::from_secs(20 * 60);
+
+/// How many files and connections the daemon may hold open. launchd starts a
+/// program with 256, and a few dozen sessions' hooks calling at once use that up.
+const OPEN_FILES: libc::rlim_t = 4096;
+
+/// Lets the daemon hold more connections at once, as far as the system allows.
+fn raise_file_limit() -> libc::rlim_t {
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only read or write the struct passed to them.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 && lim.rlim_cur < OPEN_FILES {
+            let want = libc::rlimit { rlim_cur: OPEN_FILES.min(lim.rlim_max), rlim_max: lim.rlim_max };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &want) == 0 {
+                return want.rlim_cur;
+            }
+        }
+    }
+    lim.rlim_cur
+}
 
 /// Run the nightly job again if it was held back or failed, and the machine
 /// can now finish it.
@@ -4204,5 +4231,10 @@ timeout = "10s"
     fn d19_notify_drift_does_not_panic_on_zero_drift_categories() {
         // Smoke-check: calling with an empty slice must be a no-op and not panic.
         Daemon::notify_drift(&[]);
+    }
+
+    #[test]
+    fn the_daemon_may_hold_more_than_launchds_256_files() {
+        assert!(raise_file_limit() > 256);
     }
 }

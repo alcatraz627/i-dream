@@ -67,7 +67,7 @@ export const flowHero = {
         h("span", { class: "cap" }, st.name),
         h("span", { class: "num", data: { role: "headline" } }, String(st.n)),
         h("span", { class: "lab" }, st.noun),
-        st.age ? h("span", { class: "age", title: st.ageTip }, `${st.age} ago`) : h("span", { class: "age none" }, ranged ? "not ranged" : ""),
+        st.age ? h("span", { class: "age", title: st.ageTip }, `${st.age} ago`) : h("span", { class: "age none" }, ranged ? "not ranged" : st.state ?? ""),
         h("span", { class: "pop", role: "presentation" },
           h("b", {}, `${st.name}: ${st.n} ${st.noun}`),
           st.lines.map((l) => h("span", { class: "pop-line" }, l)),

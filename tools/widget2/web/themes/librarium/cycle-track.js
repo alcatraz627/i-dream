@@ -8,14 +8,14 @@ import { h, clear, fill } from "../../engine/dom.js";
 
 const DAY = 86400000;
 
-function lanes(cycles) {
-  // Stamps closer than ~2 h on one line step down a lane so none hides another.
+function lanes(cycles, gap) {
+  // Stamps closer than their own width on one line step down a lane so none hides another.
   const out = new Map();
   const last = [];
   for (const c of cycles) {
     const f = ((c.t - c._day) / DAY);
     let lane = 0;
-    while (last[lane] != null && f - last[lane] < 0.09) lane++;
+    while (last[lane] != null && f - last[lane] < gap) lane++;
     last[lane] = f;
     out.set(c.id, lane);
   }
@@ -38,9 +38,12 @@ export const cycleTrack = {
       stamps.clear();
       rows = f.days.map((d) => ({ day: d, line: null, band: null, drag: null, el: null }));
       clear(rowsEl);
+      // A stamp is about 44 px and a line is what the day names leave; 0.2 stands in before layout.
+      const wide = rowsEl.clientWidth - 64;
+      const gap = wide > 60 ? Math.min(0.5, 46 / wide) : 0.2;
       for (const r of rows) {
         const mine = f.cycles.filter((c) => c.t >= r.day.t && c.t < r.day.t + DAY).map((c) => ({ ...c, _day: r.day.t }));
-        const lane = lanes(mine);
+        const lane = lanes(mine, gap);
         const depth = Math.max(0, ...lane.values());
         r.band = h("i", { class: "band", hidden: true });
         r.drag = h("i", { class: "band drag", hidden: true });

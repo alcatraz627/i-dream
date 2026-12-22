@@ -26,8 +26,8 @@ import { backlinks } from "./components/backlinks.js";
 const ELSEWHERE = new Set(["source", "log", "transcript"]);
 
 /** Each column's width, as today's list draws it; a narrow window lets them give way. */
-const WIDTH = { cited: 190, keywords: 180, "promoted by": 110, intention: 110, confidence: 110, job: 170, corrections: 160,
-  votes: 100, "shown to": 100, category: 90, domain: 120, status: 90, state: 90 };
+const WIDTH = { cited: 84, keywords: 180, "promoted by": 110, intention: 110, confidence: 110, job: 170, corrections: 160,
+  votes: 100, "shown to": 70, category: 90, domain: 120, status: 90, state: 90 };
 const width = (c) => WIDTH[c] ?? 70;
 /**
  * How narrow each column may get: wide enough for its longest word ("promoted", a CANDIDATE
@@ -35,12 +35,17 @@ const width = (c) => WIDTH[c] ?? 70;
  */
 const MIN = { sessions: 48, shown: 48, exit: 40, fires: 56, votes: 56, week: 64 };
 const minWidth = (c) => Math.min(MIN[c] ?? 76, width(c));
+/** A cell under a heading that already says the rest: "2 of 5" under Cited. The whole phrase stays on hover. */
+const BRIEF = {
+  cited: (v) => v.replace(/^cited (?:in )?(\d+ of \d+) .*$/, "$1").replace("not checked yet", "not checked"),
+  "shown to": (v) => v.replace(/ sessions?$/, ""),
+};
 /** Columns that say where an item stands. */
 const STATE_COLUMNS = new Set(["state", "status", "outcome"]);
 
 export function create(root, theme, api, paneId) {
   const st = { search: "", chip: null, cursor: 0, expanded: null };
-  let lists = null, copy = null, flip = null, rows = [], shown = [], waitSince = null, waitTimer = 0;
+  let lists = null, copy = null, flip = null, rows = [], shown = [], waitSince = null, waitTimer = 0, drawnAt = null;
   // Promotions this page asked for that Swift has not yet reported as running or done: a click on them does nothing.
   const pending = new Set();
   const localNote = new Map();
@@ -68,10 +73,13 @@ export function create(root, theme, api, paneId) {
   const filter = () => ({ search: st.search, chip: st.chip });
   const busy = (id) => (flip?.busy ?? []).includes(id) || pending.has(id);
 
-  index.on(() => { if (!el.hidden) render(); });
+  index.on(() => render());
 
   // ---- render ----
   function render() {
+    // Drawn on show, and only again when something changed; ages are redrawn after a minute.
+    if (el.hidden) { drawnAt = null; return; }
+    drawnAt = performance.now();
     const sp = spec();
     hdr.update({ copy, chips: [], status: "" });
     if (!sp) return;
@@ -161,7 +169,7 @@ export function create(root, theme, api, paneId) {
       // A column that says where an item stands is inked as a stamp; the rest are plain text.
       cells[c.key] = STATE_COLUMNS.has(c.key)
         ? h("span", { class: ["ls-stamp", `v-${v.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`], title: v }, v)
-        : h("span", { class: "ls-cell", title: v }, v);
+        : h("span", { class: "ls-cell", title: v }, BRIEF[c.key]?.(v) ?? v);
     }
     const i = rows.indexOf(e);
     const row = h("button", {
@@ -221,7 +229,7 @@ export function create(root, theme, api, paneId) {
   function onFlip(f) {
     flip = f;
     for (const id of [...pending]) if ((f?.busy ?? []).includes(id) || f?.note?.id === id) pending.delete(id);
-    if (!el.hidden) render();
+    render();
   }
   store.on("index.flip", onFlip);
 
@@ -289,14 +297,14 @@ export function create(root, theme, api, paneId) {
     setData(next) {
       if ("copy" in next) copy = next.copy;
       if ("lists" in next) lists = next.lists;
-      if (!el.hidden) render();
+      render();
     },
     show() {
       el.hidden = false; setShown(paneId, true); keys.setPaneKeys(paneKeys);
       index.want(paneId);
-      render();
+      if (drawnAt == null || performance.now() - drawnAt > 60000) render();
     },
-    hide() { el.hidden = true; setShown(paneId, false); index.want(paneId, false); clearTimeout(waitTimer); api.hover(""); },
+    hide() { el.hidden = true; if (!index.get()) drawnAt = null; setShown(paneId, false); index.want(paneId, false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({ search: st.search, chip: st.chip, cursor: rows[st.cursor]?.id ?? null, expanded: st.expanded, terms: hdr.isOpen(), scroll: scroll.scrollTop }),
     restore(s) {
       if (!s) return;

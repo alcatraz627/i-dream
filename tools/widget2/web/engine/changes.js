@@ -10,6 +10,8 @@ import * as header from "./pane-header.js";
 import { setShown, countDraw } from "./scheduler.js";
 
 export function create(root, theme, api) {
+  // Set when something arrived while the pane was away: an unchanged pane comes back as it was drawn.
+  let stale = true;
   let sec = null, copy = null, meta = null, waitSince = null, waitTimer = 0;
 
   const el = h("section", { class: "pane pane-changes", data: { id: "changes" }, "aria-label": "Changes", hidden: true });
@@ -27,7 +29,8 @@ export function create(root, theme, api) {
 
   function render() {
     // Drawn on show, from the latest data.
-    if (el.hidden) return;
+    if (el.hidden) { stale = true; return; }
+    stale = false;
     hdr.update({ copy, chips: [], status: "" });
     if (!sec) { renderEmpty(); return; }
     clearTimeout(waitTimer);
@@ -82,8 +85,8 @@ export function create(root, theme, api) {
       if ("changes" in next) sec = next.changes;
       render();
     },
-    show() { el.hidden = false; setShown("changes", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("changes", false); clearTimeout(waitTimer); api.hover(""); },
+    show() { el.hidden = false; setShown("changes", true); keys.setPaneKeys(paneKeys); if (stale) render(); },
+    hide() { el.hidden = true; if (!sec) stale = true; setShown("changes", false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({ terms: hdr.isOpen(), scroll: scroll.scrollTop }),
     restore(s) {
       if (!s) return;

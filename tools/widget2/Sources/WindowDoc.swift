@@ -180,6 +180,8 @@ final class WindowDoc {
             "verifyError": m.verifyError ?? NSNull(),
             "verify": verify,
             "attention": attention,
+            // The menu's red rows, each with the pane that explains it.
+            "broken": (r?.system ?? []).filter { $0.sev == .bad }.map { ["title": $0.title, "detail": $0.detail, "dive": diveDict($0.dive)] as [String: Any] },
             "lastSearch": last,
             "panes": Pane.allCases.map { ["id": $0.rawValue, "title": $0.title,
                                           "key": Pane.work.firstIndex(of: $0).map { "⌘\($0 + 1)" } ?? NSNull()] as [String: Any] },
@@ -325,7 +327,9 @@ final class WindowDoc {
                   age(r.armed.compactMap { parseDate($0.ts) }.max().map { r.now.timeIntervalSince($0) }, "latest gate armed"),
                   ["gates armed from your answers", "\(r.interventions.live) live nudges overall"],
                   Dive(pane: .landing)),
-            stage("effect", "Effect", r.fixes.dropped, "of \(r.fixes.judged) fixes", false, [:],
+            stage("effect", "Effect", r.fixes.dropped, "of \(r.fixes.judged) fixes", false,
+                  // One number alone reads as success; the verdict beside it says whether it is.
+                  ["state": r.fixBrief],
                   [r.fixVerdict.word, r.fixVerdict.detail, r.recordingShort],
                   Dive(pane: .landing)),
         ]
@@ -453,8 +457,8 @@ final class WindowDoc {
             else if let o = fd.outcome { landing = ["word": landingWord(o, status: fd.proposalStatus), "tone": sevWord(landingSev(o, status: fd.proposalStatus))] }
             return [
                 "id": fd.id, "cluster": fd.cluster, "week": fd.week, "kind": fd.kind, "title": fd.title, "why": fd.why,
-                "key": fd.key ?? NSNull(), "domains": fd.joinedDomains, "evidence": evidence,
-                "joinLine": fd.key.map { "joined on: \($0) across \(fd.joinedDomains.joined(separator: ", "))" } ?? NSNull(),
+                "key": fd.key ?? NSNull(), "keyText": fd.key.map(keyText) ?? NSNull(), "domains": fd.joinedDomains, "evidence": evidence,
+                "joinLine": fd.key.map { "joined on: \(keyText($0)) across \(fd.joinedDomains.joined(separator: ", "))" } ?? NSNull(),
                 "change": (fd.target != nil && fd.change != nil) ? "\(fd.target!): \(fd.change!)" : NSNull(),
                 "awaiting": fd.awaiting, "pageURL": fd.awaiting ? (fd.pageURL?.absoluteString ?? NSNull()) : NSNull(),
                 "landing": landing, "effect": fd.key.map { slugs.contains($0) } ?? false,
@@ -500,7 +504,9 @@ final class WindowDoc {
             ]
         }
         return [
-            "note": "\(r.fixVerdict.word). \(r.fixVerdict.detail). Below, \(r.recordingNote).",
+            "effect": ["word": r.fixVerdict.word, "sev": sevWord(r.fixVerdict.sev),
+                       "fixed": [r.fixes.dropped, r.fixes.judged], "unfixed": [r.unfixed.dropped, r.unfixed.judged]] as [String: Any],
+            "weeks": r.atoneWeeks.map { ["week": $0.week, "count": $0.count] as [String: Any] },
             "interventions": "\(i.live) live nudges · \(i.candidate) candidates · \(i.shadow) in shadow · \(i.fired_7d) matched in the last 7 days",
             "armed": r.armed.count,
             "filed": r.filed.count,
@@ -520,6 +526,18 @@ final class WindowDoc {
         return "\(f.string(from: rg.lowerBound)) to \(f.string(from: rg.upperBound))"
     }
 
+    /// What joined a finding's evidence, for a person: a slug or a path as it is, a session without its 36 characters.
+    static func keyText(_ key: String) -> String {
+        UUID(uuidString: key) == nil ? key : "one session"
+    }
+
+    /// "answered 16 Dec": when the owner ruled on a finding.
+    static func answeredText(_ r: Record, _ f: Finding) -> String {
+        guard let at = r.runs.first(where: { $0.week == f.week })?.landed.first(where: { $0.cluster == f.cluster }).flatMap({ parseDate($0.ts) }) else { return "answered on the page" }
+        let d = DateFormatter(); d.dateFormat = "d MMM"
+        return "answered \(d.string(from: at))"
+    }
+
     /// One row of the landing chain: the finding, where it landed, what moved.
     /// Each cell carries its state and where it leads, as `ChainRow` decides today.
     static func chainRow(_ r: Record, _ f: Finding) -> [String: Any] {
@@ -528,10 +546,10 @@ final class WindowDoc {
         var landing: [String: Any]
         if let o = f.outcome {
             landing = ["state": "answered", "text": landingWord(o, status: f.proposalStatus),
-                       "sub": "answered on \(f.pageSlug ?? "the page")", "tone": sevWord(landingSev(o, status: f.proposalStatus)),
+                       "sub": answeredText(r, f), "tone": sevWord(landingSev(o, status: f.proposalStatus)),
                        "dest": ["dive": diveDict(Dive(pane: .landing))]]
         } else if f.awaiting, let url = f.pageURL {
-            landing = ["state": "awaiting", "text": "awaiting you", "sub": "on \(f.pageSlug ?? "the page"), opens it",
+            landing = ["state": "awaiting", "text": "awaiting you", "sub": "opens the page",
                        "tone": "wait", "dest": ["url": url.absoluteString]]
         } else {
             landing = ["state": f.pageSlug == nil ? "never-paged" : "page-closed", "text": "not landed",
@@ -546,7 +564,7 @@ final class WindowDoc {
                       "tone": e.landing == nil ? "none" : (e.delta < 0 ? "ok" : "warn"),
                       "dest": ["dive": diveDict(Dive(pane: .landing, scope: .slug(e.slug)))]]
         } else {
-            effect = ["state": "none", "text": "no slug to measure", "sub": f.key.map { "joined on \($0)" } ?? "",
+            effect = ["state": "none", "text": "no slug to measure", "sub": f.key.map { "joined on \(keyText($0))" } ?? "",
                       "tone": "none", "dest": NSNull()]
         }
         return ["id": f.id, "finding": finding, "landing": landing, "effect": effect]

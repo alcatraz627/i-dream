@@ -16,6 +16,8 @@ import { setShown, countDraw } from "./scheduler.js";
 
 export function create(root, theme, api) {
   const st = { range: null, rangeText: null, stages: null, picked: null, cursor: -1 };
+  // Set when something arrived while the pane was away: an unchanged pane comes back as it was drawn.
+  let stale = true;
   let flow = null, meta = null, copy = null, emptyTimer = 0, waitSince = null;
   const parts = [];
 
@@ -84,7 +86,8 @@ export function create(root, theme, api) {
   function render() {
     clearTimeout(emptyTimer);
     // Drawn on show, from the latest data; geometry measured while hidden is zero.
-    if (el.hidden) return;
+    if (el.hidden) { stale = true; return; }
+    stale = false;
     if (!flow) { renderEmpty(); return; }
     waitSince = null;
     empty.hidden = true;
@@ -111,7 +114,9 @@ export function create(root, theme, api) {
     if (!rows.length) { chainKept ??= [...chainEl.childNodes]; chainEl.replaceChildren(h("div", { class: "muted" }, "no named findings yet")); }
     const chips = [];
     if (flow.latest) chips.push({ text: flow.latest.text, title: "The latest cycle", tone: flow.latest.produced ? "ok" : null });
-    if (meta?.verify) chips.push({ text: meta.verify.text, tone: meta.verify.sev === "ok" ? "ok" : "bad" });
+    // What is broken by name, each a way to its pane; one count when nothing is.
+    if (meta?.broken?.length) for (const b of meta.broken) chips.push({ text: b.title, title: b.detail, tone: "bad", onClick: () => api.follow({ dive: b.dive }) });
+    else if (meta?.verify) chips.push({ text: meta.verify.text, tone: meta.verify.sev === "ok" ? "ok" : "bad" });
     hdr.update({ copy, chips, status: flow.since + (st.range ? ` Showing ${st.rangeText ?? "the range"}. Esc clears the range.` : "") });
   }
 
@@ -201,8 +206,8 @@ export function create(root, theme, api) {
       if ("copy" in next) copy = next.copy;
       render();
     },
-    show() { el.hidden = false; setShown("flow", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("flow", false); clearTimeout(emptyTimer); },
+    show() { el.hidden = false; setShown("flow", true); keys.setPaneKeys(paneKeys); if (stale) render(); },
+    hide() { el.hidden = true; if (!flow) stale = true; setShown("flow", false); clearTimeout(emptyTimer); },
     capture: () => ({ range: st.range, picked: st.picked, cursor: st.cursor, terms: hdr.isOpen() }),
     restore(s) {
       if (!s) return;

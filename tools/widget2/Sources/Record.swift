@@ -383,6 +383,8 @@ struct Record {
     var logErrors: Int
     var logWarns: Int
     var logFile: String?
+    /// Today's daemon errors as a row, when there are any.
+    var logRow: Row? = nil
     var weeklyHeldSince: Date?
     /// Set when the weekly review failed or has not produced a page in 8 days.
     var weeklyBroken: (title: String, detail: String, at: Date?)? = nil
@@ -416,15 +418,13 @@ struct Record {
         return gain >= 0.15 ? ("Fixes are working", detail, .ok) : gain <= -0.15 ? ("Fixes are not working", detail, .warn) : ("No clear effect yet", detail, .none)
     }
 
-    /// What the weekly moves on Landing count, in numbers from the atone log.
-    var recordingNote: String {
-        guard let lo = atoneWeeks.map(\.count).min(), let hi = atoneWeeks.map(\.count).max(), !atoneWeeks.isEmpty else {
-            return "weekly moves count atone recordings, not mistakes"
-        }
-        let span = "\(atoneWeeks.first!.week) to \(atoneWeeks.last!.week)"
-        return "weekly moves count atone recordings, which ranged from \(lo) to \(hi) a week over \(span) (\(atoneWeeks.map { String($0.count) }.joined(separator: " · ")))"
+    /// The verdict in two or three words, for under a number.
+    var fixBrief: String {
+        guard fixes.judged > 0, unfixed.judged > 0 else { return "too early" }
+        switch fixVerdict.sev { case .ok: return "working"; case .warn: return "not working"; default: return "no clear gain" }
     }
-    /// The same in one short line, for places too small for the numbers.
+
+    /// What the weekly moves count, for places too small for the week-by-week chart.
     var recordingShort: String {
         guard let lo = atoneWeeks.map(\.count).min(), let hi = atoneWeeks.map(\.count).max() else {
             return "weekly moves count atone recordings, not mistakes"
@@ -750,6 +750,7 @@ enum RecordBuilder {
         rec.sourceAhead = s.build?.binary_behind_source == true && s.build?.daemon_stale != true
         rec.atoneWeeks = s.reader.atone_weeks ?? []
         rec.you = youRows(rec)
+        rec.logRow = logRow(s, now: now)
         rec.system = systemRows(rec, status: s)
         rec.quiet = quietRows(rec)
         rec.checks = checks(rec, status: s, reader: r)
@@ -849,7 +850,7 @@ enum RecordBuilder {
         s.jobs.compactMap { j in
             guard let name = j.name else { return nil }
             let (title, what): (String, String) =
-                name == "gcc-daily" ? ("Daily run", "backups, i-dream's daily read, triage and the mistake review, one at a time")
+                name == "gcc-daily" ? ("Daily run", "backups, the daily read, triage, mistake review")
                 : name == "gcc-daily-second" ? ("Second try", "runs only what the first run did not finish")
                 : name == "gcc-tuesday" ? ("Tuesday run", "weekly and monthly jobs, ready for your review")
                 : name.hasSuffix("reader-daily") ? ("Daily recon", "reads every signal, runs the pattern extractors, picks up your answers")
@@ -916,6 +917,21 @@ enum RecordBuilder {
         }
     }
 
+    /// Today's errors in the daemon's log. They read as broken while the last is under an hour
+    /// old; a burst that ended moves to Quiet, so one bad minute does not colour the whole day.
+    static func logRow(_ s: StatusDoc, now: Date) -> Row? {
+        guard let log = s.log, log.error_count > 0 else { return nil }
+        // "2026-12-22T00:20:05.162575Z ERROR Socket accept failed: ..."
+        let parts = (log.last_error ?? "").split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true).map(String.init)
+        let at = parts.first.flatMap(parseDate)
+        let text = parts.count == 3 && at != nil ? parts[2] : (log.last_error ?? log.file)
+        let age = at.map { now.timeIntervalSince($0) }
+        let recent = (age ?? 0) < 3600
+        return Row(id: "log", icon: "xmark.octagon", title: recent ? "Daemon errors" : "Daemon errors, stopped",
+                   detail: "\(text) · \(log.error_count) today", sev: recent ? .bad : .none,
+                   age: age, ageNote: "last", dive: Dive(pane: .flow))
+    }
+
     static func systemRows(_ r: Record, status s: StatusDoc) -> [Row] {
         var rows: [Row] = []
         if let w = r.weeklyBroken {
@@ -952,10 +968,7 @@ enum RecordBuilder {
                             detail: "the daily recon retries it within 48 hours", sev: .warn,
                             age: r.now.timeIntervalSince(held), ageNote: "held", dive: Dive(pane: .reader)))
         }
-        if r.logErrors > 0 {
-            rows.append(Row(id: "log", icon: "xmark.octagon", title: "\(plural(r.logErrors, "error")) in today's daemon log",
-                            detail: s.log?.last_error ?? (s.log?.file ?? ""), sev: .bad, dive: Dive(pane: .flow)))
-        }
+        if let row = r.logRow, row.sev == .bad { rows.append(row) }
         // The installed build is newer than the running daemon: a real fault.
         // Source newer than the build is a change in progress, and goes under Quiet.
         if s.build?.daemon_stale == true {
@@ -995,6 +1008,7 @@ enum RecordBuilder {
                             age: e.last.map { r.now.timeIntervalSince($0) }, ageNote: "last",
                             dive: Dive(pane: .landing, scope: .slug(e.slug))))
         }
+        if let row = r.logRow, row.sev != .bad { rows.append(row) }
         if r.sourceAhead {
             rows.append(Row(id: "source-ahead", icon: "hammer", title: "A change to i-dream is in progress",
                             detail: "its source is newer than the installed build; the next install brings it in. Nothing for you to do.",

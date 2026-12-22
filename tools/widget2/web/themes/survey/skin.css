@@ -170,7 +170,7 @@
 .ldg-mark.h-fresh { color: var(--text-3); }
 .ldg-mark.h-idle { color: var(--text-3); border-style: dashed; border-width: 1px; }
 .ldg-mark.h-retired { color: var(--text-3); border-style: dotted; border-width: 1px; }
-.ldg-row { color: var(--text-2); font-size: 12px; transition: background .15s; }
+.ldg-row { color: var(--text-2); font-size: 12px; transition: background var(--fast) var(--ease); }
 .ldg-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .ldg-row.cursor { background: var(--surface-hover); box-shadow: inset 2px 0 0 var(--accent); }
 .ldg-name { font-size: 14px; font-weight: 600; color: var(--text); line-height: 1.25; }

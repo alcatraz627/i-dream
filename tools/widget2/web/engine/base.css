@@ -2,7 +2,11 @@
    frame, the status line and the wait states. Colours come from the active
    palette's tokens; a look's skin.css gives the parts their character. */
 
-:root { --mono: ui-monospace, Menlo, monospace; --serif: "Iowan Old Style", Georgia, serif; }
+:root {
+  /* Two speeds and one curve for everything that moves; a longer move needs a reason beside it. */
+  --fast: 130ms; --slow: 260ms; --ease: cubic-bezier(.2, 0, 0, 1);
+  --mono: ui-monospace, Menlo, monospace; --serif: "Iowan Old Style", Georgia, serif;
+}
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -96,6 +100,38 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .sk-hero { height: 220px; } .sk-row { display: grid; grid-template-columns: 300px 1fr; gap: 18px; } .sk-card { height: 240px; }
 .busy { color: var(--text-3); font-size: 12px; }
 .muted { color: var(--text-3); }
+
+/* What is broken, on the pane that explains it. */
+.pbroken { margin-top: 10px; padding: 7px 12px; border-radius: 8px; background: color-mix(in srgb, var(--err) 11%, transparent); font-size: 12.5px; }
+.pbroken p { display: flex; align-items: baseline; gap: 8px; margin: 2px 0; }
+.pbroken .dot { margin: 0; align-self: center; }
+.pbroken b { font-weight: 600; color: var(--text); white-space: nowrap; } .pbroken span { color: var(--text-2); }
+
+/* Do fixes work: two bars to compare, and the weeks the moves ride on. */
+.fx { display: flex; flex-wrap: wrap; gap: 12px 44px; margin: 12px 0 10px; }
+.fx-main { flex: 0 1 380px; min-width: 260px; } .fx-weeks { flex: 0 1 auto; }
+.fx-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 11.5px; color: var(--text-3); }
+.fx-head b { font-size: 14px; font-weight: 600; color: var(--text); }
+.fx-head .tone-ok { color: var(--ok); } .fx-head .tone-warn { color: var(--warn); }
+.fx-row { display: grid; grid-template-columns: 78px 1fr 58px; align-items: center; gap: 10px; height: 18px; font-size: 12px; color: var(--text-2); }
+.fx-bar { height: 7px; border-radius: 4px; background: var(--hair); overflow: hidden; }
+.fx-bar i { display: block; height: 100%; border-radius: 4px; transform-origin: left; animation: fx-grow var(--slow) var(--ease) both; }
+.fx-bar .with { background: var(--accent); } .fx-bar .without { background: var(--text-3); }
+.fx-n { font-variant-numeric: tabular-nums; }
+.fx-cols { display: flex; align-items: flex-end; gap: 5px; height: 42px; }
+.fx-col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; width: 18px; height: 100%; }
+.fx-col em { font: normal 10px/1 var(--mono); color: var(--text-3); } .fx-col i { width: 12px; border-radius: 2px 2px 0 0; background: var(--text-3); opacity: .55; }
+.fx-col.last i { background: var(--accent); opacity: 1; } .fx-col.last em { color: var(--text); }
+@keyframes fx-grow { from { transform: scaleX(0); } }
+
+/* A pane arrives and a row opens; hover and press answer at once. */
+.pane { animation: pane-in var(--fast) var(--ease); }
+@keyframes pane-in { from { opacity: .35; } }
+.ls-detail, .ldg-detail, .rd-detail, .ln-detail { animation: open-in var(--slow) var(--ease); }
+@keyframes open-in { from { opacity: 0; transform: translateY(-4px); } }
+.nav-item, .fchip, .chip-btn, .btn, .pref-opt, .prow { transition: background var(--fast) var(--ease), color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.nav-item:active, .fchip:active, .chip-btn:active, .btn:active, .pref-opt:active { opacity: .7; }
+.fchip.lit { box-shadow: inset 0 0 0 1.5px var(--c, var(--accent)); color: var(--text); }
 
 /* Motion off: reduced motion, and still frames in the browser lane. */
 .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
@@ -436,8 +472,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .st-row.off .st-words { opacity: .6; }
 .st-select { height: 26px; min-width: 96px; padding: 0 8px; border-radius: 6px; font: inherit; font-size: 12.5px; color: var(--text); background: var(--surface); border: 1px solid var(--hair-2); }
 .st-select:disabled, .st-number:disabled, .st-switch:disabled { opacity: .45; }
-.st-switch { position: relative; width: 34px; height: 20px; border-radius: 10px; flex: none; transition: background .15s; }
-.st-switch i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; transition: transform .15s; }
+.st-switch { position: relative; width: 34px; height: 20px; border-radius: 10px; flex: none; transition: background var(--fast) var(--ease); }
+.st-switch i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; transition: transform var(--fast) var(--ease); }
 .st-switch.on i { transform: translateX(14px); }
 .st-numwrap { display: inline-flex; align-items: center; gap: 8px; }
 .st-number { width: 110px; height: 26px; padding: 0 8px; border-radius: 6px; text-align: right; font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--text); background: var(--surface); border: 1px solid var(--hair-2); }
@@ -527,7 +563,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   & :is(.ln-cap, .ls-cap) .n { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
   & :is(.ln-row, .ls-row).cursor { background: var(--surface-hover); box-shadow: inset 2px 0 0 var(--accent); }
   & :is(.ln-row, .ls-row, .so-row):focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
-  & :is(.ln-row, .ls-row, .ch-row, .so-row) { transition: background .15s; }
+  & :is(.ln-row, .ls-row, .ch-row, .so-row) { transition: background var(--fast) var(--ease); }
   & .ln-slug { font-size: 13.5px; font-weight: 550; color: var(--text); line-height: 1.25; }
   & .ln-gate { color: var(--warn); display: inline-grid; place-items: center; cursor: help; }
   & :is(.ln-n, .ln-move, .ln-age, .ls-age, .ch-age) { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-2); }

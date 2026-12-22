@@ -29,6 +29,8 @@ const NONE = "–";
 
 export function create(root, theme, api) {
   const st = { search: "", states: new Set(), kinds: new Set(), cursor: 0, expanded: null };
+  // Set when something arrived while the pane was away: an unchanged pane comes back as it was drawn.
+  let stale = true;
   let sec = null, copy = null, meta = null, rows = [], waitSince = null, waitTimer = 0;
 
   const el = h("section", { class: "pane pane-ledger", data: { id: "ledger" }, "aria-label": "Ledger", hidden: true });
@@ -68,7 +70,8 @@ export function create(root, theme, api) {
   // ---- render ----
   function render() {
     // Drawn on show, from the latest data.
-    if (el.hidden) return;
+    if (el.hidden) { stale = true; return; }
+    stale = false;
     if (!sec) { renderEmpty(); return; }
     clearTimeout(waitTimer);
     waitSince = null;
@@ -257,8 +260,8 @@ export function create(root, theme, api) {
       if ("ledger" in next) sec = next.ledger;
       render();
     },
-    show() { el.hidden = false; setShown("ledger", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("ledger", false); clearTimeout(waitTimer); api.hover(""); },
+    show() { el.hidden = false; setShown("ledger", true); keys.setPaneKeys(paneKeys); if (stale) render(); },
+    hide() { el.hidden = true; if (!sec) stale = true; setShown("ledger", false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({
       search: st.search, states: [...st.states], kinds: [...st.kinds], cursor: rows[st.cursor]?.id ?? null,
       expanded: st.expanded, terms: hdr.isOpen(), scroll: scroll.scrollTop,

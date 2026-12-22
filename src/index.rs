@@ -493,9 +493,9 @@ fn runs(home: &Path, jobs: &[crate::status::JobStatus], out: &mut Vec<Entry>) {
             "run",
             format!("run:{name}@{}", s("ts")),
             match s("outcome").as_str() {
-                "ok" => format!("{name} ran"),
-                "failed" => format!("{name} failed"),
-                other => format!("{name} ran, outcome not recorded ({})", if other.is_empty() { "none" } else { other }),
+                "ok" => format!("{} ran", job_title(&name)),
+                "failed" => format!("{} failed", job_title(&name)),
+                other => format!("{} ran, outcome not recorded ({})", job_title(&name), if other.is_empty() { "none" } else { other }),
             },
             format!(
                 "{} · exit {}{}{} · log {}",
@@ -547,6 +547,16 @@ fn runs(home: &Path, jobs: &[crate::status::JobStatus], out: &mut Vec<Entry>) {
     }
 }
 
+/// What an i-dream job is called in the menu, whichever scheduler ran it.
+fn job_title(name: &str) -> &str {
+    match name {
+        "idream-daily" | "i-dream-reader-daily" => "Daily read",
+        "idream-weekly" | "i-dream-reader-weekly" => "Weekly page",
+        n if n.ends_with("audit-monthly") => "Monthly audit",
+        n => n,
+    }
+}
+
 /// No i-dream job is allowed to run longer than this.
 const LONGEST_RUN: chrono::Duration = chrono::Duration::hours(2);
 
@@ -580,9 +590,9 @@ fn daily_runs(home: &Path, out: &mut Vec<Entry>) {
             "run",
             format!("run:{name}@{}", s("started")),
             match state.as_str() {
-                "done" => format!("{name} ran"),
-                "failed" => format!("{name} failed"),
-                _ => format!("{name} was held"),
+                "done" => format!("{} ran", job_title(&name)),
+                "failed" => format!("{} failed", job_title(&name)),
+                _ => format!("{} was held", job_title(&name)),
             },
             format!(
                 "{outcome} · took {took}{} · started by the daily run · log {log_path}",
@@ -656,12 +666,13 @@ fn sessions_at(home: &Path, firings: &Firings, transcripts: &BTreeMap<String, St
         s.1 = s.1.min(ts);
         s.2 = s.2.max(ts);
     }
+    let mut projects = Default::default();
     for (sid, (items, first, last)) in by {
         let when = |t: i64| DateTime::from_timestamp(t, 0).map(|d| d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
         let mut e = entry(
             "session",
             &sid,
-            format!("session {}", sid.chars().take(8).collect::<String>()),
+            session_title(&sid, transcripts.get(&sid), &mut projects),
             format!("shown {} live item(s) between {} and {} UTC", items.len(), when(first), when(last)),
         );
         e.at = DateTime::from_timestamp(last, 0);
@@ -670,6 +681,18 @@ fn sessions_at(home: &Path, firings: &Firings, transcripts: &BTreeMap<String, St
         e.fields.insert("transcript", transcripts.get(&sid).cloned().unwrap_or_else(|| "transcript not found".into()));
         e.related = items.into_iter().collect();
         out.push(e);
+    }
+}
+
+/// A session by the project it worked in and the start of its id: "i-dream · 5287acf8".
+fn session_title(sid: &str, transcript: Option<&String>, seen: &mut std::collections::HashMap<String, Option<String>>) -> String {
+    let short: String = sid.chars().take(8).collect();
+    let project = transcript
+        .and_then(|t| Path::new(t).parent()?.file_name()?.to_str().map(String::from))
+        .and_then(|dir| crate::reader::evidence::project_leaf(&dir, seen));
+    match project {
+        Some(p) => format!("{p} · {short}"),
+        None => format!("session {short}"),
     }
 }
 
@@ -701,11 +724,12 @@ fn fill_from_evidence(firings: &Firings, transcripts: &BTreeMap<String, String>,
         e.related = ev;
         out.push(e);
     }
+    let mut names = Default::default();
     for (sid, (ev, at, projects)) in sessions {
         let mut e = entry(
             "session",
             &sid,
-            format!("session {}", sid.chars().take(8).collect::<String>()),
+            session_title(&sid, transcripts.get(&sid), &mut names),
             format!("named by {} evidence row(s){}; i-dream showed it nothing live", ev.len(),
                 if projects.is_empty() { String::new() } else { format!(" in {}", projects.into_iter().collect::<Vec<_>>().join(", ")) }),
         );
@@ -878,7 +902,7 @@ mod tests {
         let mut out = vec![];
         daily_runs(d.path(), &mut out);
         let seen: Vec<_> = out.iter().map(|e| (e.title.as_str(), e.fields["outcome"].as_str())).collect();
-        assert_eq!(seen, [("idream-daily ran", "ok"), ("idream-daily failed", "failed")]);
+        assert_eq!(seen, [("Daily read ran", "ok"), ("Daily read failed", "failed")]);
         assert!(out[0].fields["log"].contains("read 9 events"));
         assert!(!out[1].fields["log"].contains("read 9 events"), "a hung run must not borrow the last one's lines");
         assert_eq!(out[1].fields["reason"], "stopped after its 60 min limit");

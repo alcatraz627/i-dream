@@ -10,6 +10,7 @@ import * as nav from "./nav.js";
 import * as snapshot from "./snapshot.js";
 import * as statusline from "./statusline.js";
 import * as sidebar from "./sidebar.js";
+import { setBroken } from "./pane-header.js";
 import { HINTS } from "./keys.js";
 import { stats, animate, reducedMotion, forceReduced } from "./scheduler.js";
 import { watchCount, observeResize } from "./observe.js";
@@ -284,7 +285,7 @@ async function boot() {
   };
   store.on("prefs", onPrefs);
   if (store.get("prefs")) onPrefs(store.get("prefs"));
-  store.on("meta", (m) => { side.update({ meta: m }); statusline.setMeta(m); for (const p of [flow, ledger, reader, landing, changes]) p.setData({ meta: m }); });
+  store.on("meta", (m) => { setBroken(m?.broken); side.update({ meta: m }); statusline.setMeta(m); for (const p of [flow, ledger, reader, landing, changes]) p.setData({ meta: m }); });
   store.on("copy", (c) => { for (const p of [flow, patterns, ledger, reader, landing, changes, settings, ...Object.values(lists)]) p.setData({ copy: c }); });
   store.on("settings", (s) => settings.setData({ settings: s }));
   store.on("lists", (l) => { for (const p of Object.values(lists)) p.setData({ lists: l }); });

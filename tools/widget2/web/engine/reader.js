@@ -18,6 +18,8 @@ const cardId = (cluster) => `cluster:${cluster}`;
 
 export function create(root, theme, api) {
   const st = { run: null, search: "", kinds: new Set(), domains: new Set(), cursor: 0, expanded: null };
+  // Set when something arrived while the pane was away: an unchanged pane comes back as it was drawn.
+  let stale = true;
   let sec = null, copy = null, meta = null, cards = [], waitSince = null, waitTimer = 0;
 
   const el = h("section", { class: "pane pane-reader", data: { id: "reader" }, "aria-label": "Reader", hidden: true });
@@ -54,7 +56,8 @@ export function create(root, theme, api) {
 
   function render() {
     // Drawn on show, from the latest data.
-    if (el.hidden) return;
+    if (el.hidden) { stale = true; return; }
+    stale = false;
     if (!sec) { renderEmpty(); return; }
     clearTimeout(waitTimer);
     waitSince = null;
@@ -144,7 +147,7 @@ export function create(root, theme, api) {
     h("span", { class: "rd-top" }, h("i", { class: ["rd-mark", `k-${c.kind}`] }), h("span", { class: "rd-kind" }, c.kind), stampFor(c)),
     h("span", { class: "rd-title" }, c.title),
     h("span", { class: "rd-why" }, c.why),
-    h("span", { class: "rd-evn" }, `${c.evidence.length} evidence ${c.evidence.length === 1 ? "row" : "rows"}${c.key ? ` · joined on ${c.key}` : ""}`));
+    h("span", { class: "rd-evn" }, `${c.evidence.length} evidence ${c.evidence.length === 1 ? "row" : "rows"}${c.key ? ` · joined on ${c.keyText ?? c.key}` : ""}`));
     return h("article", { class: ["rd-card", i === st.cursor && "cursor", open && "open", `k-${c.kind}`], role: "listitem", data: { id: cardId(c.cluster) } },
       face, open ? detail(c) : null,
       h("div", { class: "rd-foot" },
@@ -267,8 +270,8 @@ export function create(root, theme, api) {
       if ("reader" in next) sec = next.reader;
       render();
     },
-    show() { el.hidden = false; setShown("reader", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("reader", false); clearTimeout(waitTimer); api.hover(""); },
+    show() { el.hidden = false; setShown("reader", true); keys.setPaneKeys(paneKeys); if (stale) render(); },
+    hide() { el.hidden = true; if (!sec) stale = true; setShown("reader", false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({
       run: st.run, search: st.search, kinds: [...st.kinds], domains: [...st.domains], cursor: cards[st.cursor]?.cluster ?? null,
       expanded: st.expanded, terms: hdr.isOpen(), scroll: scroll.scrollTop,

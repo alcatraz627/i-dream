@@ -539,8 +539,8 @@ window.__drive = async function (name, expected, opts = {}) {
     ok(same(want.map((r) => r.key), st().rows.map((r) => r.key)), `every control Swift sends is drawn, in order (${want.length})`, JSON.stringify(st().rows.map((r) => r.key)));
     const off = want.filter((r) => { const p = st().rows.find((x) => x.key === r.key); return !p || String(p.value) !== String(r.value) || p.enabled !== r.enabled; });
     ok(!off.length, "each control shows Swift's value and whether it can be used", JSON.stringify(off.map((r) => r.key)));
-    const tags = want.filter((r) => r.applies).every((r) => document.querySelector(`.st-row[data-key="${r.key}"] .st-applies`)?.textContent ===
-      { live: "applies now", "next-recon": "next daily recon", restart: "after daemon restart" }[r.applies]);
+    const tags = want.filter((r) => r.applies).every((r) => (document.querySelector(`.st-row[data-key="${r.key}"] .st-applies`)?.textContent ?? "") ===
+      { live: "", "next-recon": "next daily recon", restart: "after daemon restart" }[r.applies]);
     ok(tags, "each control says when a change takes effect, in the native words");
     ok(document.querySelector('.st-card[data-group="window"]') && document.querySelector(".st-path")?.textContent === sec.window.cli,
       "the Window group carries the refresh note, the CLI path and the open log path", sec.window.cli);
@@ -1113,7 +1113,8 @@ window.__drive = async function (name, expected, opts = {}) {
     const tips = Object.fromEntries([...document.querySelectorAll(".ldg-book .tbl-h")].map((c) => [c.dataset.col, c.title]));
     ok(tips.state === "Fresh, stale, dead, idle or retired" && tips.written === "When the source last wrote" && tips.read === "When its consumer last read it"
       && tips.events === "Events in the 28-day window" && tips.consumer === "What reads the source", "column tooltips match today's", JSON.stringify(tips));
-    const firstRow = document.querySelector(".ldg-row");
+    // A source that has never written has no time to show, so the first row that has one.
+    const firstRow = [...document.querySelectorAll(".ldg-row")].find((r) => r.querySelector(".col-written .ldg-age")?.title);
     const stamp = firstRow?.querySelector(".ldg-stamp"), bar = firstRow?.querySelector(".ldg-bar"), age = firstRow?.querySelector(".col-written .ldg-age");
     ok(/^(fresh|stale|dead|idle|retired): ./.test(stamp?.title ?? "") && bar?.title === "Age of the last write, log scale" && /^Written \w{3} \d{1,2} \w{3} \d\d:\d\d$/.test(age?.title ?? ""),
       "state, age-bar and written-time tooltips present", `${stamp?.title} | ${bar?.title} | ${age?.title}`);

@@ -12,11 +12,13 @@ import * as header from "./pane-header.js";
 import { THEMES, paletteFor } from "./looks.js";
 import { setShown, countDraw } from "./scheduler.js";
 
-/** When a change takes effect, as the tag beside its control says it. */
-const APPLIES = { live: ["applies now", "ok"], "next-recon": ["next daily recon", "info"], restart: ["after daemon restart", "warn"] };
+/** When a change takes effect, where that is not at once: most controls work straight away, so only the others are tagged. */
+const APPLIES = { "next-recon": ["next daily recon", "info"], restart: ["after daemon restart", "warn"] };
 const SCHEMES = { dark: "dark", light: "light" };
 
 export function create(root, theme, api) {
+  // Set when something arrived while the pane was away: an unchanged pane comes back as it was drawn.
+  let stale = true;
   let sec = null, prefs = null, copy = null, look = theme, waitSince = null, waitTimer = 0, asked = false;
   let revision = null;
   // A number field keeps what is typed across redraws, until Return saves it or Swift's revision moves.
@@ -40,7 +42,8 @@ export function create(root, theme, api) {
   // ---- render ----
   function render() {
     // Drawn on show, from the latest data.
-    if (el.hidden) return;
+    if (el.hidden) { stale = true; return; }
+    stale = false;
     hdr.update({ copy, chips: [], status: "" });
     renderTabs();
     renderStatus();
@@ -265,9 +268,9 @@ export function create(root, theme, api) {
       el.hidden = false; setShown("settings", true); keys.setPaneKeys(paneKeys);
       // The report is read when Settings first opens, as today's pane does on appear.
       if (sec && !sec.loaded && !sec.error && !asked) { asked = true; post("settings.load"); }
-      render();
+      if (stale) render();
     },
-    hide() { el.hidden = true; setShown("settings", false); clearTimeout(waitTimer); api.hover(""); },
+    hide() { el.hidden = true; if (!sec?.loaded) stale = true; setShown("settings", false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({ terms: hdr.isOpen(), scroll: scroll.scrollTop }),
     restore(s) {
       if (!s) return;

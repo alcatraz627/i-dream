@@ -34,7 +34,7 @@ const NEIGHBOURS_SHOWN = 6;
 
 export function create(root, theme, api) {
   const T = theme.patterns;
-  const st = { search: "", cats: new Set(), trends: new Set(), sel: -1, cursor: -1, hov: -1, kf: -1, group: null, xrefAll: false, nAll: false, cmd: null };
+  const st = { search: "", cats: new Set(), trends: new Set(), sel: -1, cursor: -1, hov: -1, kf: -1, group: null, xrefAll: false, nAll: false, cmd: null, hot: null };
   let sec = null, copy = null, g = buildGraph(null), rows = [], rowPos = new Map(), shown = new Set(), match = null;
   let laid = false, shownNow = false, pendingCam = null, colorsKey = "", C = {}, dpr = 1, nlist = [];
   let fitStale = true, fitSize = "", fitKValue = 0;
@@ -87,7 +87,11 @@ export function create(root, theme, api) {
   const node = (i) => g.nodes[i];
   const idx = (id) => g.byId.get(id) ?? -1;
 
+  /** The category under the pointer in the chips: the map dims the rest while it is there. */
+  function setHot(c) { if (st.hot === c) return; st.hot = c; drawMain(); }
+
   function refilter() {
+    st.hot = null;
     const f = { search: st.search, cats: st.cats, trends: st.trends };
     rows = patternRows(g.nodes, f);
     rowPos = new Map(rows.map((n, k) => [n.i, k]));
@@ -129,7 +133,8 @@ export function create(root, theme, api) {
     const chip = (kind, v, label, count, on, color) => h("button", {
       class: ["fchip", `f-${kind}`, on && "on"], "aria-pressed": String(on), data: { chip: `${kind}:${v}` },
       style: color ? { "--c": color } : null, title: `${on ? "Remove" : "Add"} ${label}`,
-      on: { click: () => { const s = kind === "cat" ? st.cats : st.trends; s.has(v) ? s.delete(v) : s.add(v); refilter(); api.changed(); } },
+      on: { mouseenter: () => { if (kind === "cat") setHot(v); }, mouseleave: () => setHot(null),
+        click: () => { const s = kind === "cat" ? st.cats : st.trends; s.has(v) ? s.delete(v) : s.add(v); refilter(); api.changed(); } },
     }, color ? h("i") : null, label, h("b", {}, String(count)));
     const any = st.cats.size || st.trends.size || st.search;
     // Only the chips re-render; the field stays put, so typing keeps its focus and caret.
@@ -249,6 +254,8 @@ export function create(root, theme, api) {
   function setHover(i) {
     st.hov = i;
     drawOver();
+    const cat = i >= 0 ? `cat:${node(i).category}` : null;
+    for (const c of chips.querySelectorAll(".f-cat")) c.classList.toggle("lit", c.dataset.chip === cat);
     if (i < 0 || i === st.sel) { tip.hidden = true; api.hover(""); return; }
     const n = node(i);
     const [x, y] = cam.toS(n.x, n.y);
@@ -369,8 +376,8 @@ export function create(root, theme, api) {
     return {
       g, W: cam.cam.W, H: cam.cam.H, k: cam.cam.k, fitK: fitK(), dpr, c: C, scratch, toS: cam.toS,
       sel, lit, match, hov: st.hov, kf: st.kf, group: st.group, cursor: rows[st.cursor]?.i ?? -1,
-      shown: (i) => shown.has(i),
-      catOn: (c) => !st.cats.size || st.cats.has(c),
+      shown: (i) => shown.has(i) && (!st.hot || node(i).category === st.hot),
+      catOn: (c) => (st.hot ? c === st.hot : !st.cats.size || st.cats.has(c)),
       categories: sec?.categories ?? [],
       placer: createPlacer(), regionLabels: [],
       hull(c) {

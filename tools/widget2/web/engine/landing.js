@@ -12,6 +12,7 @@ import * as chain from "./chain-model.js";
 import { landingEffects, landingChipCounts, effectScale } from "./select.js";
 import { setShown, countDraw } from "./scheduler.js";
 import { filterChip, highlightChip } from "./components/chip.js";
+import { effectMeter } from "./components/effect-meter.js";
 import { openInClaude } from "./components/open-in-claude.js";
 import { tableHead, tableCells } from "./components/table.js";
 
@@ -29,12 +30,15 @@ const rowId = (slug) => `slug:${slug}`;
 
 export function create(root, theme, api) {
   const st = { search: "", groups: new Set(), cursor: 0, focus: null };
+  // Set when something arrived while the pane was away: an unchanged pane comes back as it was drawn.
+  let stale = true;
   let sec = null, copy = null, meta = null, rows = [], waitSince = null, waitTimer = 0, mini = null;
 
   const el = h("section", { class: "pane pane-landing", data: { id: "landing" }, "aria-label": "Landing", hidden: true });
   const scroll = h("div", { class: "pane-scroll" });
   const head = h("header", { class: "pane-head" });
   const empty = h("div", { class: "pane-empty", hidden: true });
+  const fx = h("div", { class: "ln-fx" });
   const line = h("p", { class: "ln-line" });
   const high = h("div", { class: "ln-high" });
   const filedEl = h("p", { class: "ln-filed" });
@@ -46,7 +50,7 @@ export function create(root, theme, api) {
   const chainEl = h("div", { class: "chain" });
   const chainCard = h("div", { class: "card card-chain ln-chain", data: { id: "landing-chain" } }, chainHead, chainEl);
   const book = h("div", { class: "ln-book", role: "table", "aria-label": "Effects" });
-  const body = h("div", { class: "ln-body" }, line, high, filedEl, chainCard, tools, book);
+  const body = h("div", { class: "ln-body" }, fx, line, high, filedEl, chainCard, tools, book);
   scroll.append(head, empty, body);
   el.append(scroll);
   root.append(el);
@@ -67,7 +71,8 @@ export function create(root, theme, api) {
 
   function render() {
     // Drawn on show, from the latest data.
-    if (el.hidden) return;
+    if (el.hidden) { stale = true; return; }
+    stale = false;
     if (!sec) { renderEmpty(); return; }
     clearTimeout(waitTimer);
     waitSince = null;
@@ -75,7 +80,8 @@ export function create(root, theme, api) {
     body.hidden = false;
     rows = landingEffects(sec, filter());
     st.cursor = Math.max(0, Math.min(st.cursor, rows.length - 1));
-    hdr.update({ copy, chips: [], status: sec.note });
+    hdr.update({ copy, chips: [], status: "" });
+    fill(fx, sec.effect ? effectMeter(sec.effect, sec.weeks) : null);
     line.textContent = sec.interventions;
     renderHighlights();
     filedEl.textContent = sec.filedLine ?? "";
@@ -249,8 +255,8 @@ export function create(root, theme, api) {
       if ("landing" in next) sec = next.landing;
       render();
     },
-    show() { el.hidden = false; setShown("landing", true); keys.setPaneKeys(paneKeys); render(); },
-    hide() { el.hidden = true; setShown("landing", false); clearTimeout(waitTimer); api.hover(""); },
+    show() { el.hidden = false; setShown("landing", true); keys.setPaneKeys(paneKeys); if (stale) render(); },
+    hide() { el.hidden = true; if (!sec) stale = true; setShown("landing", false); clearTimeout(waitTimer); api.hover(""); },
     capture: () => ({
       search: st.search, groups: [...st.groups], cursor: rows[st.cursor]?.slug ?? null, focus: st.focus, terms: hdr.isOpen(), scroll: scroll.scrollTop,
     }),
