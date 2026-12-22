@@ -9,7 +9,9 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - `tools/widget2/AGENTS.md`, the setup guide for working on the widget.
 - The dashboard is now a web page inside the menu bar app, with four looks (Librarium, Star Atlas, Survey, Culture), each dark and light. It has every pane the old window had, plus search across everything and the daily run's controls in Settings.
 - The menu shows i-dream's own daily read and weekly page, and compares mistakes that got a fix with mistakes that did not.
+- The weekly review reads what metacog found, as a model's note beside what you and your sessions recorded.
 - `i-dream verify` has rows for the weekly review and for the rules ready for sessions.
+- A nudge whose mistake comes back on a file it was shown for now holds the first matching call of a session. `i-dream promotions --gate` and `--ungate` set it by hand.
 - i-dream can be paused from Switchboard: for good, until a time, or while a condition holds. The menu says so, and a pause does not read as broken.
 
 ### Changed
@@ -18,6 +20,14 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - `verify` answers in under a second (it took 8). Hovering the menu and switching panes are 2 to 6 times faster.
 - Dreaming makes one rule per topic and renews the one that already says it. A rule you voted down is not renewed.
 - A config file may hold only the lines you changed.
+- Nudges skip read-only commands and scratch files, and can look at what a file holds. Hints stay quiet when you say halt, stop, wait or ask me.
+- A dream rule goes out only with a prompt that asks for its kind of thing.
+- A new rule that a standing rule already says in other words is held back. A small model compares them, only on nights with a new rule.
+- Agreeing to a rising mistake on the weekly page files its fix.
+- The daily run says when a week had nothing to review, and marks a week failed when its problems were found but never named.
+
+### Removed
+- Four settings that did nothing: `[daemon] socket_path` and `log_level`, `journal_max_entries` and the introspection `sample_rate`. A config file that still holds them loads as before.
 
 ### Fixed
 - New insights are kept until they are judged. Since 17 December a full store had dropped every one first.
@@ -25,6 +35,13 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The metacog health row no longer turns red after three quiet days with no new session.
 - The daily read no longer looks inside Documents, Desktop or Downloads to name a project.
 - The daemon may hold 4,096 open files, up from macOS's default.
+- The nightly reads take the newest sessions first. They went by folder name, so the same old ones filled the window.
+- Metacog sends your corrections first and no longer marks a session read while one of them is unsent.
+- Metacog saves each sample once. A session waiting its turn was saved again every night.
+- Every overflow archive now has a size limit, and so do the fired and expired intention logs and the insights archive. Past the limit, the oldest entries go to the Trash.
+- The daemon's upkeep cycle runs when the account usage gate is closed. It makes no model calls.
+- An accepted fix counts as built only when the proposal that was closed asks for the text you agreed to. A fix folded into an older proposal shows as "done for another change".
+- The weekly page covers everything since the last page, up to four weeks. A late run used to lose what fell between.
 
 ---
 

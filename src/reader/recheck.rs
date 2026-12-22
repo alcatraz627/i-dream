@@ -340,6 +340,7 @@ pub fn apply(
                 outcome: outcome.into(),
                 detail: Some(detail),
                 ts: now,
+                accepted: None,
                 proposal_status: None,
             }
         })

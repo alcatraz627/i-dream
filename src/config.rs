@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Config {
-    pub daemon: DaemonConfig,
     pub idle: IdleConfig,
     pub budget: BudgetConfig,
     pub modules: ModulesConfig,
@@ -71,12 +70,6 @@ impl Default for IngestionConfig {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct DaemonConfig {
-    pub socket_path: PathBuf,
-    pub log_level: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 pub struct IdleConfig {
     pub threshold_hours: u64,
     pub check_interval_minutes: u64,
@@ -130,7 +123,6 @@ pub struct DreamingConfig {
     pub rem_enabled: bool,
     pub wake_enabled: bool,
     pub min_sessions_since_last: u64,
-    pub journal_max_entries: u64,
     /// Minimum confidence score for Wake phase to promote an association to insights.md.
     #[serde(default = "default_wake_threshold")]
     pub wake_promotion_threshold: f64,
@@ -190,7 +182,6 @@ pub struct IntuitionConfig {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct IntrospectionConfig {
     pub enabled: bool,
-    pub sample_rate: f64,
     pub report_interval_days: u64,
     pub min_chains_for_report: u64,
 }
@@ -282,10 +273,6 @@ impl Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            daemon: DaemonConfig {
-                socket_path: PathBuf::from("~/.claude/subconscious/daemon.sock"),
-                log_level: "info".into(),
-            },
             idle: IdleConfig {
                 threshold_hours: 4,
                 check_interval_minutes: 15,
@@ -307,7 +294,6 @@ impl Default for Config {
                     rem_enabled: true,
                     wake_enabled: true,
                     min_sessions_since_last: 1,
-                    journal_max_entries: 500,
                     wake_promotion_threshold: 0.5,
                     auto_prune_weekly: false,
                     auto_intentions_after_cycle: false,
@@ -329,7 +315,6 @@ impl Default for Config {
                 },
                 introspection: IntrospectionConfig {
                     enabled: true,
-                    sample_rate: 0.25,
                     report_interval_days: 7,
                     min_chains_for_report: 10,
                 },
@@ -486,6 +471,22 @@ mod tests {
         assert_eq!(c.modules.metacog.max_samples_per_session, 50);
         assert_eq!(c.idle.threshold_hours, 4);
         assert!(Config::parse("[idle]\nthreshold_hours = \"four\"\n").is_err());
+    }
+
+    #[test]
+    fn a_file_that_still_holds_a_removed_key_loads() {
+        let c = Config::parse(
+            "[daemon]\nsocket_path = \"/tmp/x.sock\"\nlog_level = \"debug\"\n\
+             [modules.dreaming]\njournal_max_entries = 100\nrem_enabled = false\n\
+             [modules.introspection]\nsample_rate = 0.1\nreport_interval_days = 9\n",
+        )
+        .unwrap();
+        assert!(!c.modules.dreaming.rem_enabled);
+        assert_eq!(c.modules.introspection.report_interval_days, 9);
+        let written = toml::Value::try_from(&c).unwrap();
+        assert!(written.get("daemon").is_none());
+        assert!(written["modules"]["dreaming"].get("journal_max_entries").is_none());
+        assert!(written["modules"]["introspection"].get("sample_rate").is_none());
     }
 
     // ── Config::load / save with tempdir ──────────────────────

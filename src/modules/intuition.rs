@@ -270,7 +270,7 @@ impl<'a> IntuitionModule<'a> {
         let mut new_outcomes: Vec<(Vec<String>, Outcome)> = Vec::new();
         let mut sessions_seen: Vec<String> = Vec::new();
 
-        for file in files.iter().rev() {
+        for file in &files {
             if sessions_scanned as usize >= max_sessions {
                 break;
             }

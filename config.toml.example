@@ -7,15 +7,6 @@
 # Run `i-dream config` at any time to dump the current effective config.
 
 # ─────────────────────────────────────────────────────────────────────
-#  [daemon] — process-level wiring
-# ─────────────────────────────────────────────────────────────────────
-[daemon]
-# Read by nothing: the socket is always <data dir>/daemon.sock.
-socket_path = "~/.claude/subconscious/daemon.sock"
-# Read by nothing: use --log-level or RUST_LOG.
-log_level = "info"
-
-# ─────────────────────────────────────────────────────────────────────
 #  [idle] — when to fire a consolidation cycle
 # ─────────────────────────────────────────────────────────────────────
 [idle]
@@ -92,8 +83,6 @@ rem_enabled           = true       # REM: cross-pattern associations
 wake_enabled          = true       # Wake: promote insights + intentions
 # Min new sessions since last cycle before a fresh cycle fires.
 min_sessions_since_last = 1
-# Read by nothing.
-journal_max_entries     = 500
 # Confidence threshold for Wake to promote an association to insights.md.
 # Lower = more permissive (more insights, more noise).
 wake_promotion_threshold = 0.5
@@ -131,7 +120,6 @@ max_valence_entries   = 1000
 # ─────────────────────────────────────────────────────────────────────
 [modules.introspection]
 enabled               = true
-sample_rate           = 0.25      # only printed by `inspect`
 report_interval_days  = 7
 min_chains_for_report = 10
 

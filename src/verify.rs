@@ -546,7 +546,7 @@ pub fn reader_check(state: Option<&ReaderState>, now: DateTime<Utc>) -> Check {
         if days <= READER_MAX_WAIT_DAYS { Verdict::Pass } else { Verdict::Fail },
         format!(
             "{} waiting {days} day(s) on the owner (limit {READER_MAX_WAIT_DAYS})",
-            s.pending_pages.join(", ")
+            s.pending_pages.iter().map(|p| crate::status::page_link(p)).collect::<Vec<_>>().join(" , ")
         ),
     )
 }
@@ -1177,6 +1177,7 @@ mod tests {
             outcome: outcome.into(),
             detail: id.map(str::to_string),
             ts: day(n),
+            accepted: None,
             proposal_status: None,
         };
         let run = |rows: Vec<crate::reader::land::Landed>| crate::reader::WeeklyRun { landed: rows, ..Default::default() };

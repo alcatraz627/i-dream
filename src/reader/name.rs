@@ -6,7 +6,7 @@
 //! output is checked against the batch: an evidence id the cluster does not
 //! own is dropped, and an item left with none is rejected (docs/32 §4).
 
-use super::evidence::Evidence;
+use super::evidence::{Evidence, is_model};
 use super::join::Cluster;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -184,8 +184,11 @@ it is appended to this file and read next week.
 ## Amendments
 "#;
 
+/// How many of metacog's notes ride along when no cluster holds them.
+const NOTES_SHOWN: usize = 10;
+
 /// The batch the model sees: each cluster with at most `per_cluster` evidence
-/// lines, newest first.
+/// lines, newest first, then what metacog noticed that no cluster picked up.
 pub fn render_batch(clusters: &[Cluster], rows: &[Evidence], per_cluster: usize) -> String {
     let by_id: HashMap<&str, &Evidence> = rows.iter().map(|e| (e.id.as_str(), e)).collect();
     let mut out = String::new();
@@ -198,7 +201,8 @@ pub fn render_batch(clusters: &[Cluster], rows: &[Evidence], per_cluster: usize)
             c.summary
         ));
         let mut ev: Vec<&Evidence> = c.evidence.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect();
-        ev.sort_by(|a, b| b.ts.cmp(&a.ts));
+        // A model's notes come last, so they never push out what was witnessed.
+        ev.sort_by(|a, b| is_model(&a.provenance).cmp(&is_model(&b.provenance)).then(b.ts.cmp(&a.ts)));
         for e in ev.iter().take(per_cluster) {
             out.push_str(&format!(
                 "- {} | {} | {} | {} | {} | {}\n",
@@ -214,6 +218,20 @@ pub fn render_batch(clusters: &[Cluster], rows: &[Evidence], per_cluster: usize)
             out.push_str(&format!("- (+{} more)\n", c.evidence.len() - per_cluster));
         }
         out.push('\n');
+    }
+    let clustered: HashSet<&str> = clusters.iter().flat_map(|c| c.evidence.iter().map(String::as_str)).collect();
+    let mut notes: Vec<&Evidence> =
+        rows.iter().filter(|e| is_model(&e.provenance) && !clustered.contains(e.id.as_str())).collect();
+    notes.sort_by(|a, b| b.ts.cmp(&a.ts));
+    let mut said = HashSet::new();
+    notes.retain(|e| said.insert(e.text.as_str()));
+    if !notes.is_empty() {
+        out.push_str(
+            "## What metacog noticed in recent sessions (a model's reading, not a cluster and not evidence; use it only to explain a cluster above)\n",
+        );
+        for e in notes.iter().take(NOTES_SHOWN) {
+            out.push_str(&format!("- {} | {}\n", e.ts.format("%Y-%m-%d"), e.text));
+        }
     }
     out
 }
@@ -284,8 +302,10 @@ pub fn validate(raw: RawNaming, clusters: &[Cluster]) -> Validated {
             continue;
         }
         let before = item.happened.len();
-        item.happened
-            .retain(|h| ids.contains(h.evidence_id.as_str()) && !h.what.trim().is_empty());
+        // A model's note is not a time the problem happened.
+        item.happened.retain(|h| {
+            ids.contains(h.evidence_id.as_str()) && !h.evidence_id.starts_with("metacog:") && !h.what.trim().is_empty()
+        });
         v.dropped_ids += before - item.happened.len();
         if let Some(g) = &item.guard
             && !["yes", "partly", "no"].contains(&g.verdict.as_str())
@@ -522,6 +542,32 @@ mod tests {
         assert!(v.items.is_empty());
         assert_eq!(v.rejected.len(), 2);
         assert_eq!(v.dropped_ids, 1, "the foreign instance is counted as dropped");
+    }
+
+    #[test]
+    fn a_models_note_is_not_a_dated_instance() {
+        let cs = vec![cluster("c-1", &["atone:a", "metacog:n"])];
+        let mut noted = item("c-1", "repeat", &["atone:a", "metacog:n"]);
+        noted.happened = vec![Instance { evidence_id: "metacog:n".into(), what: "x".into() }];
+        let v = validate(RawNaming { items: vec![noted], ..Default::default() }, &cs);
+        assert!(v.items.is_empty());
+        assert_eq!(v.dropped_ids, 1);
+    }
+
+    #[test]
+    fn metacogs_notes_reach_the_batch_even_when_no_cluster_holds_them() {
+        let note = |id: &str, provenance: &str, text: &str| -> Evidence {
+            serde_json::from_value(serde_json::json!({"id": id, "domain": "metacog", "ts": Utc::now(), "provenance": provenance,
+                "paths": [], "text": text}))
+            .unwrap()
+        };
+        let rows = [note("metacog:1", "model", "bias: anchoring"), note("metacog:2", "model", "bias: anchoring"),
+            note("metacog:3", "model", "bias: held by c-1"), note("atone:a", "human", "not a note")];
+        let batch = render_batch(&[cluster("c-1", &["metacog:3"])], &rows, 8);
+        let (_, notes) = batch.split_once("## What metacog noticed").unwrap();
+        assert_eq!(notes.matches("bias:").count(), 1, "said once, and not repeated from the cluster: {notes}");
+        assert!(!notes.contains("not a note"));
+        assert!(!render_batch(&[], &rows[3..], 8).contains("metacog noticed"), "no heading without notes");
     }
 
     #[test]

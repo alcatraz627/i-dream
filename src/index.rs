@@ -418,7 +418,8 @@ fn interventions(home: &Path, firings: &Firings, out: &mut Vec<Entry>) {
             (Some(t), _) => format!(" · went live on its evidence {}", t.format("%Y-%m-%d")),
             _ => String::new(),
         };
-        let mut e = entry(kind, &i.id, &i.body, format!("{} · about {}{}", i.state, i.slug, how));
+        let state = if i.gate.is_some() { "gate" } else { i.state.as_str() };
+        let mut e = entry(kind, &i.id, &i.body, format!("{state} · about {}{}", i.slug, how));
         e.at = i.promoted.or(Some(i.created));
         e.related = vec![i.slug.clone()];
         e.fields.insert("state", i.state.clone());

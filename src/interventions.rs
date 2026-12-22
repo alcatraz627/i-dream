@@ -16,7 +16,8 @@
 //! `live` flows through the evidence bar and the owner's flip surface
 //! (`i-dream promotions`), per the 2026-07-22 absence ladder: hints may
 //! auto-promote on evidence, advisory nudges only after 2+ missed weekly
-//! reviews, blocking tiers never (and no blocking form exists here at all).
+//! reviews. A live nudge becomes a gate when its mistake is recorded again on
+//! a file it was shown for.
 //!
 //! Store: `~/.claude/i-dream/interventions.json` (one small JSON array —
 //! rewritten whole, client hooks read it with plain python). Would-fire
@@ -69,6 +70,26 @@ pub struct Trigger {
     /// (PreToolUse surface, requires `tool`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_pattern: Option<String>,
+    /// Regex for content that already does what the nudge asks, so it stays quiet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_pattern: Option<String>,
+    /// Regex the content must match before the nudge has anything to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_pattern: Option<String>,
+    /// Only for a file that is already there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_existing: bool,
+    /// The lesson is about a command that only reads. Other nudges skip those.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads: bool,
+}
+
+/// Why a nudge holds the call instead of only adding a note.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Gate {
+    pub since: DateTime<Utc>,
+    /// The recorded mistake that came back, or "owner" when set by hand.
+    pub repeat: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,6 +116,11 @@ pub struct Intervention {
     /// pass as a pure function of fires+age, never incremented (replay-safe).
     #[serde(default = "uninitialized_strength")]
     pub strength: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<Gate>,
+    /// When the owner last took the gate off. Only a later repeat brings it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ungated: Option<DateTime<Utc>>,
 }
 
 /// Never-stamped sentinel, distinguishable from fully-decayed 0.0 — the
@@ -282,11 +308,16 @@ fn validate(v: &serde_json::Value) -> Option<(String, Trigger, String)> {
             Some(_) => None,
         }
     };
+    let flag = |k: &str| t.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
     let trigger = Trigger {
         project: field("project")?,
         prompt_pattern: field("prompt_pattern")?,
         tool: field("tool")?,
         input_pattern: field("input_pattern")?,
+        done_pattern: field("done_pattern")?,
+        content_pattern: field("content_pattern")?,
+        on_existing: flag("on_existing"),
+        reads: flag("reads"),
     };
     // A nudge is tool-scoped by definition; its tool must be allowlisted.
     // A hint must carry a prompt_pattern (a hint with no trigger would fire
@@ -315,10 +346,17 @@ fn compile_prompt(batch: &[QualifiedSlug]) -> String {
          \"trigger\": {\"project\": null|\"dirname\", \
          \"prompt_pattern\": null|\"python-regex\", \
          \"tool\": null|\"Bash|Write|Edit|Read|Glob|Grep|WebFetch\", \
-         \"input_pattern\": null|\"python-regex\"}, \
+         \"input_pattern\": null|\"python-regex\", \
+         \"content_pattern\": null|\"python-regex\", \
+         \"done_pattern\": null|\"python-regex\", \
+         \"on_existing\": false, \"reads\": false}, \
          \"body\": \"imperative, <=200 chars\"}\n\
          Rules: a nudge fires at tool time — set tool (+ input_pattern \
-         matching the command or file path); a hint fires on the user's \
+         matching the command or file path); a path alone rarely \
+         shows the mistake, so set content_pattern when the content must hold \
+         something for the lesson to apply, done_pattern when it can show the \
+         lesson is already followed, and on_existing when only an existing \
+         file matters; set reads only for a lesson about a command that changes nothing; a hint fires on the user's \
          prompt — set prompt_pattern. Patterns are case-insensitive python \
          regex; be CONSERVATIVE (a false fire costs trust; when in doubt, \
          narrower). body distills the precheck into one actionable line. \
@@ -409,6 +447,8 @@ pub fn parse_compiled(
                 promoted: None,
                 promoted_by: None,
                 strength: BIRTH_STRENGTH,
+                gate: None,
+                ungated: None,
             }),
             None => rejected += 1,
         }
@@ -540,6 +580,51 @@ pub fn promote_on_evidence(
     changed
 }
 
+/// Turn a live nudge into a gate when the mistake it warns of was recorded
+/// again, in the same session, on a file the nudge had been shown for. The same
+/// session alone is not enough: one mistake name covers many situations.
+/// Returns the slugs that became gates.
+pub fn gate_repeats(items: &mut [Intervention], ledger: &str, mistakes: &str, now: DateTime<Utc>) -> Vec<String> {
+    let rows = |body: &str| -> Vec<serde_json::Value> { body.lines().filter_map(|l| serde_json::from_str(l).ok()).collect() };
+    let text = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
+    let shown: Vec<serde_json::Value> = rows(ledger).into_iter().filter(|r| r["file"].is_string()).collect();
+    let mistakes = rows(mistakes);
+    let mut gated = vec![];
+    for it in items.iter_mut().filter(|i| i.state == "live" && i.form == "nudge" && i.gate.is_none()) {
+        let after = it.ungated.or(it.promoted).unwrap_or(it.created);
+        let came_back = |m: &&serde_json::Value| {
+            let Ok(at) = text(m, "ts").parse::<DateTime<Utc>>() else { return false };
+            let named: Vec<&str> = m["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str()).collect();
+            let about = |file: &str| named.iter().any(|f| file == *f || file.ends_with(&format!("/{}", f.trim_start_matches("~/"))));
+            text(m, "slug") == it.slug
+                && at > after
+                && shown.iter().any(|r| {
+                    text(r, "id") == it.id
+                        && !text(r, "sid").is_empty()
+                        && text(r, "sid") == text(m, "session_id")
+                        && r["ts"].as_i64().is_some_and(|t| t < at.timestamp())
+                        && about(&text(r, "file"))
+                })
+        };
+        if let Some(m) = mistakes.iter().find(came_back) {
+            let repeat = text(m, "id");
+            it.gate = Some(Gate { since: now, repeat });
+            gated.push(it.slug.clone());
+        }
+    }
+    gated
+}
+
+/// Put the gate on one live nudge by id, or take it off. False when the id is
+/// not exactly one live nudge.
+pub fn set_gate(items: &mut [Intervention], id: &str, on: bool, now: DateTime<Utc>) -> bool {
+    let mut hits = items.iter_mut().filter(|i| i.id.starts_with(id) && i.form == "nudge" && i.state == "live");
+    let (Some(it), None) = (hits.next(), hits.next()) else { return false };
+    it.gate = on.then(|| Gate { since: now, repeat: "owner".into() });
+    it.ungated = (!on).then_some(now);
+    true
+}
+
 /// Owner flip: promote or demote one intervention by id (the
 /// non-interactive surface `i-dream promotions --promote/--demote` uses).
 pub fn flip(items: &mut [Intervention], id: &str, to_live: bool, now: DateTime<Utc>) -> bool {
@@ -561,6 +646,7 @@ pub fn flip(items: &mut [Intervention], id: &str, to_live: bool, now: DateTime<U
             } else {
                 it.state = "shadow".into();
                 it.promoted = None;
+                it.gate = None;
                 // The latch promote_on_evidence honors: a demoted item never
                 // auto-revives, whatever its evidence.
                 it.promoted_by = Some("owner-demoted".into());
@@ -594,6 +680,8 @@ pub fn render_promotions(items: &[Intervention], fires: &HashMap<String, HashSet
         // A live hint reaches nobody while hints have no delivering surface.
         let state = if it.state == "live" && it.form == "hint" && !HINTS_DELIVERED {
             "live*".to_string()
+        } else if it.gate.is_some() {
+            "gate".to_string()
         } else {
             it.state.clone()
         };
@@ -608,7 +696,7 @@ pub fn render_promotions(items: &[Intervention], fires: &HashMap<String, HashSet
         ));
     }
     out.push_str(&format!(
-        "\npromote: i-dream promotions --promote <id8> · demote: --demote <id8>\n\
+        "\npromote: i-dream promotions --promote <id8> · demote: --demote <id8> · hold the call: --gate <id8> · note only: --ungate <id8>\n\
          evidence bar: {EVIDENCE_BAR_FIRES} distinct sessions\n"
     ));
     if !HINTS_DELIVERED {
@@ -908,6 +996,8 @@ mod tests {
             promoted: None,
             promoted_by: None,
             strength: 0.0,
+            gate: None,
+            ungated: None,
         };
         let mut items = vec![mk("hint-hot", "hint"), mk("nudge-hot", "nudge"), mk("cold", "hint")];
         let mut fires: HashMap<String, HashSet<String>> = HashMap::new();
@@ -974,6 +1064,8 @@ garbage
             promoted: None,
             promoted_by: None,
             strength: 0.0,
+            gate: None,
+            ungated: None,
         }];
         assert!(flip(&mut items, "abcdef12", true, now()), "prefix flip");
         assert_eq!(items[0].state, "live");
@@ -1025,6 +1117,8 @@ garbage
             promoted: None,
             promoted_by: None,
             strength: 0.0,
+            gate: None,
+            ungated: None,
         }];
         let mut fires: HashMap<String, HashSet<String>> = HashMap::new();
         fires.insert(
@@ -1109,6 +1203,8 @@ garbage
             promoted: None,
             promoted_by: None,
             strength: 0.0,
+            gate: None,
+            ungated: None,
         };
         let mut items = vec![mk("fired", 10), mk("young", 0), mk("expired", DECAY_WINDOW_DAYS + 1)];
         let mut fires: HashMap<String, HashSet<String>> = HashMap::new();
@@ -1139,6 +1235,8 @@ garbage
             promoted: None,
             promoted_by: None,
             strength: 0.0,
+            gate: None,
+            ungated: None,
         };
         let mut items = vec![mk("abcd1111aaaaaaaa"), mk("abcd2222bbbbbbbb")];
         assert!(!flip(&mut items, "abcd", true, now()), "ambiguous → refuse");
@@ -1163,6 +1261,8 @@ garbage
             promoted: None,
             promoted_by: None,
             strength: 0.0,
+            gate: None,
+            ungated: None,
         };
         let items = vec![
             mk("liveaaaa11111111", "hint", "live", "cite file:line <always>"),
@@ -1236,11 +1336,39 @@ garbage
             promoted: None,
             promoted_by: None,
             strength: 0.0,
+            gate: None,
+            ungated: None,
         }];
         save_interventions(&p, &items).unwrap();
         let back = load_interventions(&p).unwrap();
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].trigger.prompt_pattern.as_deref(), Some("deploy"));
         assert!(!p.with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn a_nudge_becomes_a_gate_only_when_its_mistake_comes_back_on_a_file_it_was_shown_for() {
+        let item = |id: &str, slug: &str, tool: &str| -> Intervention {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "slug": slug, "source": "atone-precheck", "form": "nudge", "state": "live",
+                "trigger": {"tool": tool}, "body": "b", "created": "2026-11-01T00:00:00Z"
+            }))
+            .unwrap()
+        };
+        // Two real repeats: a page written without its theme switch right after the note, and a
+        // wrong step told to the owner in a session where the commit note had also been shown.
+        let ledger = r#"{"id":"theme","sid":"efc4","ts":1797349239,"file":"/Users/a/.claude/assets/reports/layouts/mock.html"}
+{"id":"commit","sid":"d7d4","ts":1797390000}"#;
+        let mistakes = r#"{"id":"mist-1","ts":"2026-12-15T17:03:22Z","slug":"no-theme-switch","session_id":"efc4","files":["/Users/a/.claude/assets/reports/layouts/mock.html"]}
+{"id":"mist-2","ts":"2026-12-16T05:57:49Z","slug":"declared-ready","session_id":"d7d4","files":["ItemActions.java:290"]}"#;
+        let now: DateTime<Utc> = "2026-12-22T00:00:00Z".parse().unwrap();
+        let mut items = vec![item("theme", "no-theme-switch", "Write"), item("commit", "declared-ready", "Bash")];
+        assert_eq!(gate_repeats(&mut items, ledger, mistakes, now), ["no-theme-switch"]);
+        assert_eq!(items[0].gate.as_ref().map(|g| g.repeat.as_str()), Some("mist-1"));
+        assert!(items[1].gate.is_none());
+
+        assert!(set_gate(&mut items, "theme", false, now));
+        assert!(gate_repeats(&mut items, ledger, mistakes, now).is_empty(), "the owner took it off, and nothing has come back since");
+        assert!(!set_gate(&mut items, "nothing", true, now));
     }
 }

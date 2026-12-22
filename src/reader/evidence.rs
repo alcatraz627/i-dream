@@ -11,6 +11,7 @@ use crate::store::Store;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -21,7 +22,7 @@ pub struct Evidence {
     pub id: String,
     pub domain: String,
     pub ts: DateTime<Utc>,
-    /// Who made it: human, agent, residue-review, pin, seat, telemetry, echo.
+    /// Who made it: human, agent, residue-review, pin, seat, telemetry, echo, model.
     pub provenance: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
@@ -40,9 +41,16 @@ pub struct Evidence {
 }
 
 /// Provenance classes that copy another stream's event instead of witnessing
-/// something new. They never count toward a repeat's independence.
+/// something new, or are a model's own reading of it. They never count toward
+/// a repeat's independence.
 pub fn is_echo(provenance: &str) -> bool {
-    matches!(provenance, "echo")
+    provenance == "echo" || is_model(provenance)
+}
+
+/// A note a model wrote about sessions. It can support a finding, never weigh
+/// on one.
+pub fn is_model(provenance: &str) -> bool {
+    provenance == "model"
 }
 
 fn s(v: &Value, key: &str) -> Option<String> {
@@ -412,6 +420,14 @@ pub fn load_all(store: &Store, since: DateTime<Utc>) -> (Vec<Evidence>, Vec<Stre
         newest: signals.iter().map(|e| e.ts).max(),
     });
     out.extend(signals);
+    let notes = load_metacog(store, since);
+    reads.push(StreamRead {
+        domain: "metacog".into(),
+        path: store.path("metacog/calibration.jsonl").display().to_string(),
+        events_in_window: notes.len(),
+        newest: notes.iter().map(|e| e.ts).max(),
+    });
+    out.extend(notes);
     out.sort_by(|a, b| a.ts.cmp(&b.ts).then(a.id.cmp(&b.id)));
     out.dedup_by(|a, b| a.id == b.id);
     (out, reads)
@@ -453,6 +469,42 @@ fn load_signals(store: &Store, since: DateTime<Utc>) -> Vec<Evidence> {
             })
         })
         .collect()
+}
+
+/// The biases and recommendations metacog wrote down, one row each. A damaged
+/// line is passed over.
+fn load_metacog(store: &Store, since: DateTime<Utc>) -> Vec<Evidence> {
+    let body = std::fs::read_to_string(store.path("metacog/calibration.jsonl")).unwrap_or_default();
+    let mut out = Vec::new();
+    for row in body.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        let Some(day) = s(&row, "date").and_then(|d| chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()) else {
+            continue;
+        };
+        let ts = day.and_time(chrono::NaiveTime::MIN).and_utc();
+        if ts < since {
+            continue;
+        }
+        let session = s(&row, "session_id");
+        let biases = strs(&row, "biases_detected").into_iter().map(|t| format!("bias: {t}"));
+        let advice = strs(&row, "recommendations").into_iter().map(|t| format!("suggests: {t}"));
+        for finding in biases.chain(advice) {
+            let hash = Sha256::digest(format!("{}\n{finding}", session.as_deref().unwrap_or("")).as_bytes());
+            let tag: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+            out.push(Evidence {
+                id: format!("metacog:{day}-{tag}"),
+                domain: "metacog".into(),
+                ts,
+                provenance: "model".into(),
+                slug: None,
+                session: session.clone(),
+                project: None,
+                paths: paths_in(&finding),
+                text: clip(&format!("a model's note, {finding}"), 200),
+                fires_week: None,
+            });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -503,6 +555,26 @@ mod tests {
         let a = n("claude-ipc", json!({"id":"m","ts":1791133835,"body":"b"}));
         let b = n("claude-ipc", json!({"id":"m","ts":1791133835000_i64,"body":"b"}));
         assert_eq!(a.ts, b.ts);
+    }
+
+    #[test]
+    fn metacog_findings_arrive_as_model_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(store.path("metacog")).unwrap();
+        let line = |date: &str| {
+            json!({"date": date, "session_id": "s1", "biases_detected": ["anchoring"],
+                "recommendations": ["read /Users/x/a.rs first"]})
+            .to_string()
+        };
+        let body = [line("2026-12-01"), "not json".into(), "{}".into(), line("2026-12-21")].join("\n");
+        std::fs::write(store.path("metacog/calibration.jsonl"), body).unwrap();
+        let since = DateTime::parse_from_rfc3339("2026-12-10T00:00:00Z").unwrap().with_timezone(&Utc);
+        let rows = load_metacog(&store, since);
+        assert_eq!(rows.len(), 2, "the old, damaged and empty lines give nothing");
+        assert!(rows.iter().all(|e| e.provenance == "model" && e.session.as_deref() == Some("s1")));
+        assert_eq!(rows[1].paths, vec!["/Users/x/a.rs".to_string()]);
+        assert!(rows[0].text.contains("anchoring"));
     }
 
     #[test]

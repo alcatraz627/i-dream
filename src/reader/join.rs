@@ -6,7 +6,7 @@
 //! rising week over week. A cluster's id is a hash of its kind and key, so the
 //! same finding keeps its id across weeks and the widget can show its history.
 
-use super::evidence::{Evidence, is_echo};
+use super::evidence::{Evidence, is_echo, is_model};
 use chrono::{DateTime, Datelike, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -67,18 +67,20 @@ fn cluster_id(kind: ClusterKind, key: &str) -> String {
 }
 
 fn build(kind: ClusterKind, key: &str, summary: String, rows: &[&Evidence], now: DateTime<Utc>) -> Cluster {
-    let domains: BTreeSet<&str> = rows.iter().map(|e| e.domain.as_str()).collect();
+    // A model's note is listed as evidence and adds nothing to the weight.
+    let counted: Vec<&Evidence> = rows.iter().copied().filter(|e| !is_model(&e.provenance)).collect();
+    let domains: BTreeSet<&str> = counted.iter().map(|e| e.domain.as_str()).collect();
     let provs: BTreeSet<&str> = rows.iter().map(|e| e.provenance.as_str()).collect();
-    let independent: BTreeSet<&str> = rows
+    let independent: BTreeSet<&str> = counted
         .iter()
         .filter(|e| !is_echo(&e.provenance))
         .map(|e| e.provenance.as_str())
         .collect();
-    let first = rows.iter().map(|e| e.ts).min().unwrap_or(now);
-    let last = rows.iter().map(|e| e.ts).max().unwrap_or(now);
+    let first = counted.iter().map(|e| e.ts).min().unwrap_or(now);
+    let last = counted.iter().map(|e| e.ts).max().unwrap_or(now);
     let days_since = (now - last).num_hours().max(0) as f64 / 24.0;
     let recency = 1.0 / (1.0 + days_since / 7.0);
-    let volume = 1.0 + (rows.len() as f64 / 5.0).min(2.0);
+    let volume = 1.0 + (counted.len() as f64 / 5.0).min(2.0);
     let score = kind.weight()
         * domains.len() as f64
         * independent.len().max(1) as f64
@@ -140,12 +142,13 @@ pub fn path_hotspots(rows: &[Evidence], now: DateTime<Utc>) -> Vec<Cluster> {
     }
     let mut out = vec![];
     for (path, group) in by_path {
-        let domains: BTreeSet<&str> = group.iter().map(|e| e.domain.as_str()).collect();
+        let witnesses: Vec<&Evidence> = group.iter().copied().filter(|e| !is_model(&e.provenance)).collect();
+        let domains: BTreeSet<&str> = witnesses.iter().map(|e| e.domain.as_str()).collect();
         let atone = group.iter().filter(|e| e.domain == "atone").count();
         if domains.len() >= 2 || atone >= 3 {
             let summary = format!(
                 "{path} is named by {} event(s) in {}",
-                group.len(),
+                witnesses.len(),
                 domains.iter().copied().collect::<Vec<_>>().join(", ")
             );
             out.push(build(ClusterKind::PathHotspot, path, summary, &group, now));
@@ -195,7 +198,7 @@ pub fn session_clusters(rows: &[Evidence], now: DateTime<Utc>) -> Vec<Cluster> {
             let relevant: Vec<&Evidence> = group
                 .iter()
                 .copied()
-                .filter(|e| matches!(e.domain.as_str(), "signals" | "checkpoints" | "atone" | "proposals"))
+                .filter(|e| matches!(e.domain.as_str(), "signals" | "checkpoints" | "atone" | "proposals" | "metacog"))
                 .collect();
             out.push(build(ClusterKind::SessionCluster, sid, summary, &relevant, now));
         }
@@ -292,12 +295,12 @@ pub fn join(rows: &[Evidence], now: DateTime<Utc>) -> Vec<Cluster> {
     all
 }
 
-/// The clusters worth a model's attention this week: evidence in the last
-/// seven days, strongest first, at most `n`.
-pub fn forward(clusters: &[Cluster], now: DateTime<Utc>, n: usize) -> Vec<Cluster> {
+/// The clusters worth a model's attention this week: evidence inside
+/// `window`, strongest first, at most `n`.
+pub fn forward(clusters: &[Cluster], now: DateTime<Utc>, window: Duration, n: usize) -> Vec<Cluster> {
     clusters
         .iter()
-        .filter(|c| now - c.last_ts < Duration::days(7))
+        .filter(|c| now - c.last_ts < window)
         .take(n)
         .cloned()
         .collect()
@@ -436,6 +439,35 @@ mod tests {
     }
 
     #[test]
+    fn a_models_note_supports_a_cluster_and_never_makes_one() {
+        let note = |n: u32| {
+            let mut e = ev(&format!("metacog:{n}"), "metacog", "model", 0);
+            e.session = Some("s".into());
+            e.slug = Some("x".into());
+            e.paths = vec!["/r/a.rs".into()];
+            e
+        };
+        let notes: Vec<Evidence> = (0..5).map(note).collect();
+        assert!(join(&notes, now()).is_empty(), "its own repeats are one voice, not five");
+
+        let mut atone = with_slug(ev("atone:1", "atone", "human", 9), "x");
+        atone.paths = vec!["/r/a.rs".into()];
+        atone.session = Some("s".into());
+        let mut signal = ev("signals:1", "signals", "human", 9);
+        signal.session = Some("s".into());
+        let mut rows = vec![atone, signal];
+        let without = join(&rows, now());
+        rows.extend(notes);
+        let with = join(&rows, now());
+        assert_eq!(with.len(), without.len(), "no new repeat or hotspot");
+        assert_eq!(with.len(), 1);
+        assert_eq!(with[0].kind, ClusterKind::SessionCluster);
+        assert!(with[0].evidence.contains(&"metacog:0".to_string()));
+        assert_eq!(with[0].score, without[0].score);
+        assert_eq!(with[0].last_ts, without[0].last_ts, "a note does not make an old problem new");
+    }
+
+    #[test]
     fn forward_keeps_only_this_weeks_clusters() {
         let old: Vec<Evidence> = (0..3)
             .map(|i| with_slug(ev(&format!("atone:o{i}"), "atone", "human", 10 + i), "old"))
@@ -444,7 +476,7 @@ mod tests {
             .map(|i| with_slug(ev(&format!("atone:n{i}"), "atone", "human", i), "new"))
             .collect();
         let all: Vec<Evidence> = old.into_iter().chain(new).collect();
-        let f = forward(&join(&all, now()), now(), 20);
+        let f = forward(&join(&all, now()), now(), Duration::days(7), 20);
         assert!(!f.is_empty());
         assert!(
             f.iter().all(|c| c.key.ends_with("new")),

@@ -11,7 +11,7 @@ use crate::modules::Module;
 use crate::modules::prospective::{Action, Intention, Priority, Trigger};
 use crate::store::Store;
 use crate::transcript;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -47,6 +47,11 @@ pub fn govern_interventions_pass(store: &crate::store::Store) -> anyhow::Result<
         );
         for f in &composted {
             store.append_jsonl("dreams/forgotten.jsonl", f)?;
+        }
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default();
+        let mistakes = dirs::home_dir().unwrap_or_default().join(".claude/atone/events.jsonl");
+        for slug in crate::interventions::gate_repeats(&mut items, &read(&wf_path), &read(&mistakes), Utc::now()) {
+            info!("nudge {slug} is now a gate: its mistake came back on a file it was shown for");
         }
         crate::interventions::save_interventions(&ipath, &items)?;
         composted
@@ -1269,7 +1274,7 @@ Output ONLY a JSON array of objects. No preamble, no commentary."#;
         let mut sessions_seen: Vec<(String, u64)> = Vec::new();
         let mut scanned = 0usize;
 
-        for file in files.iter().rev() {
+        for file in &files {
             if scanned >= max_sessions {
                 break;
             }
@@ -1663,11 +1668,12 @@ Output ONLY a JSON array. No commentary."#;
     /// and marks them as promoted in `dreams/associations.json` so they aren't
     /// re-emitted on the next cycle.
     ///
-    /// Returns `(tokens_used, insights_promoted)`. Tokens are always 0 — Wake is
-    /// local file operations only, no API calls.
+    /// Returns `(tokens_used, insights_promoted)`. The only model call asks a
+    /// small model whether a new rule repeats a standing one, and a night with
+    /// no new rule makes none.
     pub async fn run_wake(
         &self,
-        _client: &ClaudeClient,
+        client: &ClaudeClient,
         _budget: u64,
         tracer: &DreamTracer<'_>,
     ) -> Result<(u64, u64)> {
@@ -1816,7 +1822,22 @@ Output ONLY a JSON array. No commentary."#;
         // A vote or a fresh sighting can reopen an association whose own rule is
         // still live. That is neither a new rule nor a repeat, so it waits.
         candidates.retain(|c| !live.iter().any(|i| rule_origin(i) == c.id));
-        let (candidates, covered) = settle_repeats(candidates, &live, &all_assocs, &standing_rules());
+        let standing = standing_rules();
+        let (mut candidates, mut covered) = settle_repeats(candidates, &live, &all_assocs, &standing);
+        let mut tokens = 0;
+        match said_by_standing_rules(client, &candidates, &standing).await {
+            Ok((said, used)) => {
+                tokens = used;
+                candidates.retain(|c| !said.contains(&c.id));
+                covered.extend(said.into_iter().map(|id| (id, STANDING_RULES.to_string())));
+            }
+            // A rule let through costs a line of context; one held back by a
+            // failed call would be lost, so they all go on.
+            Err(e) => {
+                warn!("Wake: could not compare new rules with the standing ones: {e:#}");
+                tracer.note(TracePhase::Wake, EventKind::InsightsPromoted, "new rules not compared with the standing ones by meaning")?;
+            }
+        }
         if !covered.is_empty() {
             for a in all_assocs.iter_mut() {
                 if let Some(by) = covered.get(&a.id) {
@@ -2073,7 +2094,7 @@ Output ONLY a JSON array. No commentary."#;
         )?;
 
         tracer.note(TracePhase::Wake, EventKind::PhaseEnd, "complete")?;
-        Ok((0, promoted_count))
+        Ok((tokens, promoted_count))
     }
 }
 
@@ -2643,6 +2664,101 @@ fn settle_repeats(
     (fresh, covered)
 }
 
+/// Judges whether two texts ask for the same thing, which takes little.
+const REPEAT_MODEL: &str = "haiku";
+
+/// How many standing lines the model sees beside each new rule.
+const NEAREST_LINES: usize = 12;
+
+/// How many new rules go in one call. More, and the model starts to skip some.
+const RULES_PER_CALL: usize = 8;
+
+const REPEAT_PROMPT: &str = r#"Each lesson below may be handed to a coding agent. Under it are the lines of the agent's standing instructions that come closest. The agent already reads those lines.
+
+For each lesson, decide whether the lines already tell the agent to do the same thing in the same situation. Then the lesson is a repeat.
+- One line can say it, or a few lines together.
+- Different wording is still a repeat.
+- The same topic with a different instruction is not a repeat.
+- A lesson that adds a concrete step, case or limit the lines do not hold is not a repeat.
+- When unsure, it is not a repeat.
+
+Answer with one JSON object and nothing else: {"lessons": [{"lesson": 1, "said_by": [3]}]}
+List every lesson once. "said_by" holds the numbers of the lines that say it, or is empty when it is not a repeat.
+"#;
+
+/// The standing lines that share the most telling words with a rule, closest first.
+fn nearest_lines<'a>(rule: &str, standing: &'a StandingRules, scale: &TopicScale) -> Vec<&'a str> {
+    let ours = topic_roots(rule);
+    let mut lines: Vec<(f64, &str)> = standing
+        .lines
+        .iter()
+        .map(|(line, _)| (scale.weight(ours.intersection(&topic_roots(line))), line.trim()))
+        .filter(|(shared, _)| *shared > 0.0)
+        .collect();
+    lines.sort_by(|a, b| b.0.total_cmp(&a.0));
+    lines.into_iter().take(NEAREST_LINES).map(|(_, line)| line).collect()
+}
+
+/// Which new rules a standing rule already says in other words, and the tokens
+/// it took to ask. Shared words cannot tell: of 17 known repeats they gave away one.
+async fn said_by_standing_rules(
+    client: &ClaudeClient,
+    candidates: &[Association],
+    standing: &StandingRules,
+) -> Result<(HashSet<String>, u64)> {
+    let scale = TopicScale::new(standing, std::iter::empty());
+    let to_ask: Vec<(&str, &str, Vec<&str>)> = candidates
+        .iter()
+        .filter_map(|c| {
+            let rule = c.suggested_rule.as_deref()?;
+            let near = nearest_lines(rule, standing, &scale);
+            (!near.is_empty()).then_some((c.id.as_str(), rule, near))
+        })
+        .collect();
+    let (mut said, mut tokens) = (HashSet::new(), 0);
+    for batch in to_ask.chunks(RULES_PER_CALL) {
+        let mut prompt = REPEAT_PROMPT.to_string();
+        for (n, (_, rule, near)) in batch.iter().enumerate() {
+            prompt.push_str(&format!("\n## Lesson {}\n{rule}\n", n + 1));
+            for (i, line) in near.iter().enumerate() {
+                let line: String = line.chars().take(400).collect();
+                prompt.push_str(&format!("{}. {line}\n", i + 1));
+            }
+        }
+        let resp = client
+            .analyze("You compare instructions given to a coding agent.", &prompt, REPEAT_MODEL, 2000, 0.0)
+            .await?;
+        tokens += resp.tokens_used;
+        said.extend(repeats_named(&resp.content, batch)?);
+    }
+    Ok((said, tokens))
+}
+
+/// The rules an answer calls repeats. One counts only when the answer points at
+/// a line that rule was really shown.
+fn repeats_named(answer: &str, batch: &[(&str, &str, Vec<&str>)]) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Judged {
+        lesson: usize,
+        #[serde(default)]
+        said_by: Vec<usize>,
+    }
+    #[derive(Deserialize)]
+    struct Answer {
+        lessons: Vec<Judged>,
+    }
+    let json = crate::modules::parse_json_codeblock(answer).context("the comparison answer held no JSON")?;
+    let answer: Answer = serde_json::from_str(&json).context("the comparison answer was not the documented JSON")?;
+    Ok(answer
+        .lessons
+        .iter()
+        .filter_map(|j| {
+            let (id, _, near) = batch.get(j.lesson.checked_sub(1)?)?;
+            j.said_by.iter().any(|n| (1..=near.len()).contains(n)).then(|| id.to_string())
+        })
+        .collect())
+}
+
 /// The standing rules of this machine.
 #[cfg(not(test))]
 pub(crate) fn standing_rules() -> StandingRules {
@@ -2811,6 +2927,57 @@ mod wake_rule_tests {
         assert_eq!(third, 0);
         let rules: Vec<Intention> = store.read_jsonl("intentions/registry.jsonl").unwrap();
         assert_eq!((rules.len(), rules[0].expires), (2, term), "a rule voted down runs out its term");
+    }
+
+    /// Shared words miss this pair, so only the model's answer can hold it back.
+    #[tokio::test]
+    async fn a_rule_a_standing_line_says_in_other_words_is_held_back_and_a_failed_call_holds_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let line = "Report outcomes faithfully: if tests fail, say so with the output.";
+        let rules = [
+            "Never describe failing tests as passing; paste what the runner printed",
+            "Always name the port when tests need a running server",
+        ];
+        assert!(!restates_standing_rule(rules[0], &StandingRules::from_texts(&[line.to_string()])));
+        TEST_STANDING_RULES.with(|r| *r.borrow_mut() = vec![line.to_string()]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        // Lesson 2 points at a line it was never shown, which must not count.
+        let answer = r#"{\"lessons\":[{\"lesson\":1,\"said_by\":[1]},{\"lesson\":2,\"said_by\":[9]}]}"#;
+        std::fs::write(
+            &claude,
+            format!("#!/bin/sh\ncat > /dev/null\necho '{{\"result\":\"{answer}\",\"usage\":{{\"input_tokens\":40,\"output_tokens\":2}}}}'\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let config = Config::default();
+        for (binary, want) in [(claude.to_str().unwrap(), (42, 1)), ("/usr/bin/false", (0, 2))] {
+            let home = tempfile::tempdir().unwrap();
+            let store = Store::new(home.path().to_path_buf()).unwrap();
+            store.init_dirs().unwrap();
+            let made: Vec<Association> = rules
+                .iter()
+                .enumerate()
+                .map(|(i, rule)| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": format!("r{i}"), "patterns_linked": [], "hypothesis": "", "confidence": 0.9 - i as f64 / 10.0,
+                        "actionable": true, "suggested_rule": rule
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            store.write_json("dreams/associations.json", &made).unwrap();
+            let tracer = DreamTracer::new(&store);
+            let got = DreamingModule::new(&config, &store)
+                .run_wake(&ClaudeClient::new_subprocess(binary), 0, &tracer)
+                .await
+                .unwrap();
+            assert_eq!(got, want, "{binary}");
+            let kept: Vec<Association> = store.read_json("dreams/associations.json").unwrap();
+            assert_eq!(kept[0].covered_by.as_deref(), (want.1 == 1).then_some(STANDING_RULES), "{binary}");
+        }
     }
 
     #[test]

@@ -573,6 +573,9 @@ pub struct Landed {
     pub outcome: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The fix as the owner read it when they accepted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<String>,
     pub ts: DateTime<Utc>,
     /// The filed proposal's status as of reading (open, done, rejected, …).
     /// Filled when the view is served, never stored in the landed log.
@@ -599,6 +602,7 @@ pub fn apply(
             outcome: outcome.into(),
             detail,
             ts: now,
+            accepted: matches!(outcome, "filed" | "already-filed").then(|| shown_fix(n).to_string()),
             proposal_status: None,
         };
         if !verdicts.get(&n.cluster).copied().unwrap_or(true) {
@@ -614,7 +618,8 @@ pub fn apply(
             out.push(landed("armed", Some(mute.display().to_string())));
             continue;
         }
-        if n.kind != "repeat" && n.kind != "structural-need" {
+        // Noise has nothing to fix, and a covered problem already has the check its fix asks for.
+        if n.kind == "noise" || n.kind == "covered" {
             out.push(landed("noted", None));
             continue;
         }
@@ -878,17 +883,19 @@ mod tests {
     fn a_rerun_never_refiles_and_declines_file_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let ledger = dir.path().join("filed.jsonl");
-        let items = vec![named("c-1", "structural-need", "~/x/hook.sh"), named("c-2", "repeat", "~/y.md"), named("c-3", "drift", "")];
+        let items = vec![named("c-1", "structural-need", "~/x/hook.sh"), named("c-2", "repeat", "~/y.md"), named("c-3", "drift", ""), named("c-4", "drift", "~/z.sh"), named("c-5", "covered", "~/w.sh")];
         let mut verdicts: HashMap<String, bool> = items.iter().map(|n| (n.cluster.clone(), true)).collect();
         verdicts.insert("c-2".into(), false);
         let mut filed = 0;
         let now = Utc::now();
         let first = apply(&items, &verdicts, &ledger, now, |_| { filed += 1; Ok(format!("prop-{filed}")) }, |_| Ok(())).unwrap();
-        assert_eq!(first.iter().map(|l| l.outcome.as_str()).collect::<Vec<_>>(), vec!["filed", "declined", "noted"]);
+        assert_eq!(first.iter().map(|l| l.outcome.as_str()).collect::<Vec<_>>(), vec!["filed", "declined", "noted", "filed", "noted"], "a rising mistake with a drafted fix is filed");
+        assert_eq!(first[0].accepted.as_deref(), Some("Add a gate"));
+        assert_eq!(first[1].accepted, None, "a declined fix was not agreed to");
         let second = apply(&items, &verdicts, &ledger, now, |_| { filed += 1; Ok(format!("prop-{filed}")) }, |_| Ok(())).unwrap();
         assert_eq!(second[0].outcome, "already-filed");
         assert_eq!(second[0].detail.as_deref(), Some("prop-1"));
-        assert_eq!(filed, 1, "filed exactly once across two runs");
+        assert_eq!(filed, 2, "filed exactly once across two runs");
         let later = now + Duration::days(REFILE_TTL_DAYS + 1);
         let third = apply(&items, &verdicts, &ledger, later, |_| { filed += 1; Ok("prop-x".into()) }, |_| Ok(())).unwrap();
         assert_eq!(third[0].outcome, "filed", "the fingerprint expires after its TTL");

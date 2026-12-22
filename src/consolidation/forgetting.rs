@@ -298,6 +298,8 @@ mod tests {
             promoted: None,
             promoted_by: if demoted { Some("owner-demoted".into()) } else { None },
             strength: 0.0,
+            gate: None,
+            ungated: None,
         }
     }
 
