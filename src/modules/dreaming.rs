@@ -1321,7 +1321,7 @@ Output ONLY a JSON array of objects. No preamble, no commentary."#;
 
     /// Run only the REM creative recombination phase.
     ///
-    /// Returns `(tokens_used, associations_found)`.
+    /// Returns `(tokens_used, associations_stored)`.
     /// Skips (returning `(0, 0)`) if no patterns have been accumulated yet —
     /// sending a blank prompt to Opus wastes tokens and produces no signal.
     pub async fn run_rem(
@@ -1583,6 +1583,7 @@ Output ONLY a JSON array. No commentary."#;
         }
 
         let assoc_count = new_assocs.len() as u64;
+        let mut stored = 0;
         if assoc_count > 0 {
             let mut all: Vec<Association> = if self.store.exists("dreams/associations.json") {
                 self.store
@@ -1592,65 +1593,19 @@ Output ONLY a JSON array. No commentary."#;
                 Vec::new()
             };
 
-            // Deduplicate: merge associations whose normalized hypothesis matches
-            // an existing entry, same approach as SWS pattern dedup.
-            let mut existing_key_to_idx: HashMap<String, usize> = all
-                .iter()
-                .enumerate()
-                .map(|(i, a)| (normalize_pattern(&a.hypothesis), i))
-                .collect();
-
-            let mut truly_new: Vec<Association> = Vec::new();
-            for a in new_assocs {
-                let key = normalize_pattern(&a.hypothesis);
-                if let Some(&idx) = existing_key_to_idx.get(&key) {
-                    // Merge: absorb higher confidence, union patterns_linked.
-                    if a.confidence > all[idx].confidence {
-                        all[idx].confidence = a.confidence;
-                    }
-                    for pid in &a.patterns_linked {
-                        if !all[idx].patterns_linked.contains(pid) {
-                            all[idx].patterns_linked.push(pid.clone());
-                        }
-                    }
-                    // Absorb suggested_rule if the existing one is empty.
-                    if all[idx].suggested_rule.is_none() && a.suggested_rule.is_some() {
-                        all[idx].suggested_rule = a.suggested_rule;
-                    }
-                    // Re-enable promotion if a merged observation pushes confidence up.
-                    if all[idx].promoted && a.confidence > 0.8 {
-                        all[idx].promoted = false;
-                    }
-                } else {
-                    existing_key_to_idx.insert(key, all.len() + truly_new.len());
-                    truly_new.push(a);
-                }
-            }
-            all.extend(truly_new);
-
-            // Cap total associations at 300, keeping highest confidence.
-            const MAX_ASSOCIATIONS: usize = 300;
-            if all.len() > MAX_ASSOCIATIONS {
-                all.sort_by(|a, b| {
-                    b.confidence
-                        .partial_cmp(&a.confidence)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-                all.truncate(MAX_ASSOCIATIONS);
-            }
-
+            stored = store_associations(&mut all, new_assocs);
             self.store.write_json("dreams/associations.json", &all)?;
         }
 
         tracer.note(
             TracePhase::Rem,
             EventKind::AssociationsFound,
-            format!("{assoc_count} associations found and saved"),
+            format!("{assoc_count} associations found, {stored} stored"),
         )?;
 
         info!("REM phase complete ({} tokens used)", response.tokens_used);
         tracer.note(TracePhase::Rem, EventKind::PhaseEnd, "complete")?;
-        Ok((response.tokens_used, assoc_count))
+        Ok((response.tokens_used, stored))
     }
 
     /// Run only the Wake integration phase.
@@ -2287,6 +2242,48 @@ impl<'a> Module for DreamingModule<'a> {
 
         Ok(total_tokens)
     }
+}
+
+/// Add this cycle's associations to the stored ones and return how many of
+/// them the store still holds.
+///
+/// One that repeats a stored hypothesis is folded into it. The store keeps its
+/// most confident rows, so a full one can drop everything a cycle found, and
+/// counting the proposals would then report links nobody can use.
+fn store_associations(all: &mut Vec<Association>, found: Vec<Association>) -> u64 {
+    const MAX_ASSOCIATIONS: usize = 300;
+    let mut row_of: HashMap<String, usize> =
+        all.iter().enumerate().map(|(i, a)| (normalize_pattern(&a.hypothesis), i)).collect();
+    let mut from_this_cycle: HashSet<String> = HashSet::new();
+    for a in found {
+        let key = normalize_pattern(&a.hypothesis);
+        let Some(&idx) = row_of.get(&key) else {
+            row_of.insert(key, all.len());
+            from_this_cycle.insert(a.id.clone());
+            all.push(a);
+            continue;
+        };
+        let row = &mut all[idx];
+        from_this_cycle.insert(row.id.clone());
+        row.confidence = row.confidence.max(a.confidence);
+        for pid in a.patterns_linked {
+            if !row.patterns_linked.contains(&pid) {
+                row.patterns_linked.push(pid);
+            }
+        }
+        if row.suggested_rule.is_none() {
+            row.suggested_rule = a.suggested_rule;
+        }
+        // A repeat this confident earns the row another look from Wake.
+        if row.promoted && a.confidence > 0.8 {
+            row.promoted = false;
+        }
+    }
+    if all.len() > MAX_ASSOCIATIONS {
+        all.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
+        all.truncate(MAX_ASSOCIATIONS);
+    }
+    all.iter().filter(|a| from_this_cycle.contains(&a.id)).count() as u64
 }
 
 /// Whether an association may be promoted to insights.md this cycle. Normal
@@ -2973,6 +2970,22 @@ mod tests {
             promotable(&strong, THRESHOLD, true),
             "bypass confidence still promotes in maintenance"
         );
+    }
+
+    #[test]
+    fn associations_a_full_store_drops_are_not_counted_as_stored() {
+        let named = |hypothesis: &str, confidence: f64| {
+            let mut a = make_assoc(confidence, true, false);
+            a.hypothesis = hypothesis.into();
+            a
+        };
+        let full = || (0..300).map(|i| named(&format!("settled link number{i}"), 0.7)).collect::<Vec<_>>();
+        let mut all = full();
+        assert_eq!(store_associations(&mut all, vec![named("weak one", 0.5), named("weak two", 0.6)]), 0);
+        assert_eq!(all.len(), 300);
+        let mut all = full();
+        let found = vec![named("strong", 0.9), named("strong", 0.8), named("settled link number7", 0.5)];
+        assert_eq!(store_associations(&mut all, found), 2, "a repeat counts once, as the row it joined");
     }
 
     // ── backfill_occurrence_history ────────────────────────────────────────
