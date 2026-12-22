@@ -752,10 +752,11 @@ async fn run_weekly_inner(
     let gates = if dry_run { vec![] } else { gate::awaiting_verdict(&gate::store_dir()?) };
     // Backlog cleanup cards ride on whatever page the week has; a week with
     // nothing else to ask does not get a page for them alone.
-    let (triage_rows, triage_hidden) = match triage::sidecar_path() {
+    let (mut triage_rows, triage_hidden) = match triage::sidecar_path() {
         Some(p) => triage::load_rows(&p, backlog_text().as_deref()),
         None => (vec![], 0),
     };
+    triage::mark_kept(&mut triage_rows, &std::fs::read_to_string(reader_dir()?.join("landed.jsonl")).unwrap_or_default());
     run.triage = triage_rows;
     run.triage_hidden = triage_hidden;
     // Closed backlog items owed a re-check. Reading the ledger counts nothing;

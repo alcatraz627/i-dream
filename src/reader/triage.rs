@@ -73,16 +73,35 @@ pub struct TriageRow {
     pub title: String,
     /// Why it surfaced, in plain words.
     pub reason: String,
+    /// The owner kept this on an earlier page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 impl TriageRow {
-    /// The answer the page starts on: build candidates stay open, stale ones
-    /// are rejected. Untouched means agreed.
+    /// The answer the page starts on: build candidates and anything the owner
+    /// kept before stay open, other stale ones are rejected. Untouched means
+    /// agreed, so a draft must never undo what the owner last said.
     pub fn default_pick(&self) -> Pick {
         match self.kind {
-            Kind::Promote => Pick::Keep,
-            Kind::DropReview => Pick::Reject,
+            Kind::DropReview if !self.kept => Pick::Reject,
+            _ => Pick::Keep,
         }
+    }
+}
+
+/// Mark the rows the owner kept on an earlier page. `landed` is the log of what
+/// each answer did.
+pub fn mark_kept(rows: &mut [TriageRow], landed: &str) {
+    let kept: HashSet<String> = landed
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Landed>(l).ok())
+        .filter(|l| l.outcome == "triage-kept")
+        .flat_map(|l| l.detail.unwrap_or_default().split(", ").map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    for r in rows.iter_mut().filter(|r| r.ids.iter().any(|id| kept.contains(id))) {
+        r.kept = true;
+        r.reason.push_str(" You kept it open on an earlier page.");
     }
 }
 
@@ -162,6 +181,7 @@ fn rows_from(v: &Value, report: Option<&str>, open_proposals: Option<&str>) -> (
             ids: c.ids.clone(),
             title: c.title.clone(),
             reason: reason(c, kind),
+            kept: false,
         });
     }
     let hidden = total - rows.len();
@@ -540,6 +560,19 @@ mod tests {
         );
         assert!(rows[0].reason.contains("6 independent sources") && rows[0].reason.contains("3 filings merged"), "{}", rows[0].reason);
         assert!(rows[3].reason.contains("102 days"), "{}", rows[3].reason);
+    }
+
+    #[test]
+    fn a_stale_item_the_owner_kept_is_never_drafted_as_a_drop_again() {
+        let mut rows = rows();
+        let landed = |detail: &str, outcome: &str| {
+            json!({"cluster": "x", "title": "t", "outcome": outcome, "detail": detail, "ts": "2026-12-22T00:00:00Z"}).to_string()
+        };
+        mark_kept(&mut rows, &[landed("prop-zz, prop-d1", "triage-kept"), landed("prop-d2", "triage-rejected")].join("\n"));
+        let picks: Vec<(&str, Pick)> = rows[3..].iter().map(|r| (r.ids[0].as_str(), r.default_pick())).collect();
+        assert_eq!(picks, vec![("prop-d1", Pick::Keep), ("prop-d2", Pick::Reject), ("prop-d3", Pick::Reject)]);
+        let rec = decisions(&rows)[3]["options"][0]["rec"].clone();
+        assert_eq!(rec, json!(true), "the page shows keep as the drafted answer");
     }
 
     #[test]

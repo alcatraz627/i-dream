@@ -40,6 +40,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - Metacog saves each sample once. A session waiting its turn was saved again every night.
 - Every overflow archive now has a size limit, and so do the fired and expired intention logs and the insights archive. Past the limit, the oldest entries go to the Trash.
 - The daemon's upkeep cycle runs when the account usage gate is closed. It makes no model calls.
+- A backlog item you kept is no longer drafted as a drop on the next weekly page, where leaving it untouched deleted it.
 - Agreeing to a new fix for a problem whose earlier proposal is closed files it. It used to count as already filed, and nothing was built. While the earlier one is open, the new text is added to it.
 - An accepted fix counts as built only when the proposal that was closed asks for the text you agreed to. A fix folded into an older proposal shows as "done for another change".
 - The weekly page covers everything since the last page, up to four weeks. A late run used to lose what fell between.
