@@ -311,7 +311,7 @@ impl<'a> ProjectBriefsModule<'a> {
         // insight digest did.
         let resolutions = grounding::load_resolutions(self.store);
         let project_pattern_ids: HashSet<&str> = matched.iter().map(|p| p.id.as_str()).collect();
-        let promoted_assocs: Vec<&Association> = associations
+        let mut promoted_assocs: Vec<&Association> = associations
             .iter()
             .filter(|a| a.promoted && !a.dismissed)
             .filter(|a| !grounding::is_resolved(&a.hypothesis, &resolutions))
@@ -320,8 +320,8 @@ impl<'a> ProjectBriefsModule<'a> {
                     .iter()
                     .any(|pid| project_pattern_ids.contains(pid.as_str()))
             })
-            .take(10)
             .collect();
+        keep_strongest(&mut promoted_assocs, 10);
 
         if matched.is_empty() && promoted_assocs.is_empty() {
             anyhow::bail!("no patterns or associations found for project {project_id}");
@@ -540,9 +540,31 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
+/// Keep the `n` insights with the highest confidence, the most recently dreamed
+/// first among equals. The store keeps its own order, for its own reasons.
+fn keep_strongest(insights: &mut Vec<&Association>, n: usize) {
+    insights.sort_by(|a, b| b.confidence.total_cmp(&a.confidence).then(b.last_seen.cmp(&a.last_seen)));
+    insights.truncate(n);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_brief_takes_the_most_confident_insights_whatever_the_file_order() {
+        let insight = |id: &str, confidence: f64| -> Association {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "patterns_linked": [], "hypothesis": "", "confidence": confidence,
+                "actionable": true, "suggested_rule": null
+            }))
+            .unwrap()
+        };
+        let stored = [insight("new-weak", 0.5), insight("old-strong", 0.9), insight("middle", 0.7)];
+        let mut picked: Vec<&Association> = stored.iter().collect();
+        keep_strongest(&mut picked, 2);
+        assert_eq!(picked.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["old-strong", "middle"]);
+    }
 
     #[test]
     fn briefs_only_for_ids_a_session_can_start_in() {

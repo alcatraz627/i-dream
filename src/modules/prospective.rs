@@ -66,10 +66,17 @@ pub struct FiredRecord {
     pub was_relevant: Option<bool>,
 }
 
-/// Which live intentions to drop so at most `cap` remain: the lowest priority
-/// first, then the oldest. An intention that has expired or spent its fires is
-/// not live and does not count.
-fn over_cap_ids(registry: &[Intention], cap: usize, now: DateTime<Utc>) -> std::collections::HashSet<String> {
+/// Which live intentions to drop so at most `cap` remain. One that repeats
+/// another live rule goes before any that says something on its own. Within
+/// each group the lowest priority goes first, then the one that lapses
+/// soonest, which is the one dreaming has gone longest without repeating. An
+/// intention that has expired or spent its fires is not live and does not count.
+fn over_cap_ids(
+    registry: &[Intention],
+    cap: usize,
+    now: DateTime<Utc>,
+    repeats: impl Fn(&Intention, &Intention) -> bool,
+) -> std::collections::HashSet<String> {
     let mut live: Vec<&Intention> = registry
         .iter()
         .filter(|i| i.expires > now && i.fire_count < i.max_fires)
@@ -81,9 +88,14 @@ fn over_cap_ids(registry: &[Intention], cap: usize, now: DateTime<Utc>) -> std::
             Priority::Medium => 1,
             Priority::High => 2,
         };
-        (rank, i.created)
+        (rank, i.expires)
     });
-    live.into_iter().take(excess).map(|i| i.id.clone()).collect()
+    let mut dropped = std::collections::HashSet::new();
+    for _ in 0..excess {
+        let repeat = live.iter().position(|i| live.iter().any(|other| other.id != i.id && repeats(i, other)));
+        dropped.insert(live.remove(repeat.unwrap_or(0)).id.clone());
+    }
+    dropped
 }
 
 pub struct ProspectiveModule<'a> {
@@ -203,6 +215,26 @@ impl<'a> ProspectiveModule<'a> {
         Ok(())
     }
 
+    /// Give the rules dreaming has just proposed again a fresh term. `origins`
+    /// names them as `rule_origin` does.
+    pub fn renew(&self, origins: &std::collections::HashSet<&str>, expires: DateTime<Utc>) -> Result<()> {
+        let mut registry: Vec<Intention> = self
+            .store
+            .read_jsonl("intentions/registry.jsonl")
+            .unwrap_or_default();
+        let mut renewed = false;
+        for i in registry.iter_mut() {
+            if i.expires < expires && origins.contains(crate::modules::dreaming::rule_origin(i)) {
+                i.expires = expires;
+                renewed = true;
+            }
+        }
+        if renewed {
+            self.rewrite_registry(&registry)?;
+        }
+        Ok(())
+    }
+
     /// Hold the registry to its configured size, moving what no longer fits
     /// into the archive. Returns how many were moved.
     pub fn enforce_active_cap(&self) -> Result<usize> {
@@ -211,7 +243,20 @@ impl<'a> ProspectiveModule<'a> {
             .read_jsonl("intentions/registry.jsonl")
             .unwrap_or_default();
         let cap = self.config.modules.prospective.max_active_intentions as usize;
-        let over = over_cap_ids(&registry, cap, Utc::now());
+        if registry.len() <= cap {
+            return Ok(0);
+        }
+        let topics: std::collections::HashMap<&str, _> = registry
+            .iter()
+            .map(|i| (i.id.as_str(), crate::modules::dreaming::topic_roots(&i.action.message)))
+            .collect();
+        let scale = crate::modules::dreaming::TopicScale::new(
+            &crate::modules::dreaming::standing_rules(),
+            registry.iter().map(|i| i.action.message.as_str()),
+        );
+        let over = over_cap_ids(&registry, cap, Utc::now(), |a, b| {
+            scale.same_topic(&topics[a.id.as_str()], &topics[b.id.as_str()])
+        });
         if over.is_empty() {
             return Ok(0);
         }
@@ -687,6 +732,7 @@ mod tests {
         );
         i.action.priority = priority;
         i.created = Utc::now() - chrono::Duration::days(age_days);
+        i.expires = i.created + chrono::Duration::days(30);
         i
     }
 
@@ -713,6 +759,28 @@ mod tests {
         assert_eq!(kept, vec!["high-old", "medium-new"]);
         let archived: Vec<Intention> = store.read_jsonl("intentions/expired.jsonl").unwrap();
         assert_eq!(archived.len(), 2);
+    }
+
+    #[test]
+    fn over_the_cap_a_repeated_rule_goes_before_an_older_one_nothing_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf()).unwrap();
+        store.init_dirs().unwrap();
+        for (id, age, message) in [
+            ("sources", 20, "Always read primary sources before acting on any structural claim"),
+            ("consumers-old", 10, "Always audit all consumers of a shared component before modifying it"),
+            ("consumers-new", 1, "Audit every consumer of a shared component or surface before modifying it"),
+        ] {
+            let mut i = context_intention(id, Priority::Medium, age);
+            i.action.message = message.into();
+            store.append_jsonl("intentions/registry.jsonl", &i).unwrap();
+        }
+        let mut config = Config::default();
+        config.modules.prospective.max_active_intentions = 2;
+        ProspectiveModule::new(&config, &store).enforce_active_cap().unwrap();
+        let kept: Vec<Intention> = store.read_jsonl("intentions/registry.jsonl").unwrap();
+        let kept: Vec<&str> = kept.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(kept, ["sources", "consumers-new"]);
     }
 
     #[test]
