@@ -25,6 +25,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The metacog health row no longer turns red after three quiet days with no new session.
 - The daily read no longer looks inside Documents, Desktop or Downloads to name a project.
 - The daemon may hold 4,096 open files, up from macOS's default.
+- The nightly reads take the newest sessions first. They went by folder name, so the same old ones filled the window.
 
 ---
 

@@ -424,7 +424,7 @@ impl<'a> MetacogModule<'a> {
 
         let mut batch = SampleBatch::default();
 
-        for file in files.iter().rev() {
+        for file in &files {
             if batch.sessions_scanned as usize >= max_sessions {
                 break;
             }
@@ -1439,6 +1439,42 @@ mod tests {
         assert_eq!(module.run(&client, 10_000).await.unwrap(), 0);
         let quiet: Vec<serde_json::Value> = store.read_jsonl(QUIET_LEDGER).unwrap();
         assert_eq!(quiet.len(), 1);
+    }
+
+    /// A transcript with one turn per prompt, last written `age_secs` ago.
+    fn write_session(projects: &std::path::Path, folder: &str, sid: &str, prompts: &[&str], age_secs: u64) {
+        let dir = projects.join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        let body: String = prompts
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "type": "user", "uuid": "u", "sessionId": sid, "timestamp": Utc::now(),
+                    "message": { "role": "user", "content": p },
+                })
+                .to_string()
+                    + "\n"
+            })
+            .collect();
+        let path = dir.join(format!("{sid}.jsonl"));
+        std::fs::write(&path, body).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs)).unwrap();
+    }
+
+    #[test]
+    fn the_scan_window_goes_to_the_newest_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store")).unwrap();
+        let projects = dir.path().join("projects");
+        write_session(&projects, "a-proj", "s-new", &["add a login page"], 0);
+        write_session(&projects, "z-proj", "s-old", &["add a logout page"], 3600);
+        let mut config = Config::default();
+        config.ingestion.projects_dir = projects;
+        config.ingestion.max_sessions_per_scan = 1;
+        let batch = MetacogModule::new(&config, &store).load_new_samples().unwrap();
+        let ids: Vec<&str> = batch.sessions_seen.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(ids, vec!["s-new"]);
     }
 
     #[test]

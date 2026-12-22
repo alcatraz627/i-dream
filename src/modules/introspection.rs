@@ -108,7 +108,7 @@ impl<'a> IntrospectionModule<'a> {
         let mut sessions_seen = Vec::new();
         let mut scanned = 0usize;
 
-        for file in files.iter().rev() {
+        for file in &files {
             if scanned >= max_sessions {
                 break;
             }
