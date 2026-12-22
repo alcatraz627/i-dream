@@ -581,7 +581,7 @@ if not isinstance(prompt, str) or not prompt:
 # Machine-written prompts (task notifications, seat briefs) are not the owner
 # talking, whatever the entrypoint says.
 if re.match(r"\s*(<(task-notification|teammate-message|cross-session-message|system-reminder|command-|local-command)"
-            r"|You are |You enforce|\[seat |\[gcc-|This session is being continued|Base directory for this skill:|Stop hook feedback)", prompt):
+            r"|The \S+ plugin sent a message|You are |You enforce|\[seat |\[gcc-|This session is being continued|Base directory for this skill:|Stop hook feedback)", prompt):
     sys.exit(0)
 # A long paste is a log or a doc, not what is being asked. A short one is often the owner's own notes.
 PASTE = 2000
@@ -596,6 +596,7 @@ cwd = data.get("cwd", "") or ""
 proj = _p.basename(cwd.rstrip("/")) if cwd else ""
 sid = data.get("session_id", "") or ""
 
+ASKS = __IDREAM_ASKS__
 def _rules():
     # The daemon answers with the rules this prompt is about, and spends their
     # fires only after writing them. Give up quickly: a prompt must never wait.
@@ -607,7 +608,8 @@ def _rules():
         s.connect("__IDREAM_SOCKET__")
         s.sendall((json.dumps({"event": "prompt_rules", "session_id": sid, "cwd": cwd,
             "entrypoint": os.environ.get("CLAUDE_CODE_ENTRYPOINT") or None,
-            "prompt_words": words}) + "\n").encode())
+            "prompt_words": words,
+            "asks": [k for k, pat in ASKS.items() if re.search(pat, prompt, re.IGNORECASE)]}) + "\n").encode())
         reply = b""
         while True:
             chunk = s.recv(65536)
@@ -729,7 +731,9 @@ exit 0
     let path = dir.join("user-prompt-hint.sh");
     std::fs::write(
         &path,
-        with_priming(script, priming_hours).replace("__IDREAM_SOCKET__", &socket.display().to_string()),
+        with_priming(script, priming_hours)
+            .replace("__IDREAM_SOCKET__", &socket.display().to_string())
+            .replace("__IDREAM_ASKS__", &crate::asks::prompt_patterns()),
     )?;
     #[cfg(unix)]
     {
@@ -1543,12 +1547,13 @@ mod tests {
             .stdin
             .take()
             .unwrap()
-            .write_all(br#"{"prompt":"reconcile the ledger exports","session_id":"s","cwd":"/x"}"#)
+            .write_all(br#"{"prompt":"reconcile the ledger exports, then what is left to do?","session_id":"s","cwd":"/x"}"#)
             .unwrap();
         let out = child.wait_with_output().unwrap();
         let asked: serde_json::Value = serde_json::from_str(daemon.join().unwrap().trim()).unwrap();
         assert_eq!(asked["event"], "prompt_rules");
         assert!(asked["prompt_words"].as_array().unwrap().iter().any(|w| w == "ledger"), "{asked}");
+        assert_eq!(asked["asks"], serde_json::json!(["status"]), "{asked}");
         let shown: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert!(
             shown["hookSpecificOutput"]["additionalContext"]

@@ -81,6 +81,9 @@ pub enum HookEvent {
         entrypoint: Option<String>,
         #[serde(default)]
         prompt_words: Vec<String>,
+        /// The kinds of thing the prompt asks for (`asks.rs`). Absent from an older hook.
+        #[serde(default)]
+        asks: Option<Vec<String>>,
     },
 }
 

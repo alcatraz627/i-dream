@@ -1988,8 +1988,8 @@ async fn handle_hook_connection(stream: UnixStream, store: &Store, settings: Mat
         {
             (String::new(), vec![], None)
         }
-        HookEvent::PromptRules { session_id, prompt_words, .. } => {
-            let (text, ids) = rules_for_prompt(store, session_id.as_deref(), prompt_words, settings);
+        HookEvent::PromptRules { session_id, prompt_words, asks, .. } => {
+            let (text, ids) = rules_for_prompt(store, session_id.as_deref(), prompt_words, asks.as_deref(), settings);
             (text, ids, session_id.clone())
         }
         _ => (String::new(), vec![], None),
@@ -2423,7 +2423,8 @@ const FOCUSED_PROMPT_WORDS: f64 = 25.0;
 ///
 /// A rule's keywords describe behaviour, so the owner's words are what can match
 /// them. Two shared topic words are always needed, because one is chance, and
-/// together they must reach the configured score. A session sees a rule once, a
+/// together they must reach the configured score. The rule must also be about the
+/// kind of thing the prompt asks for (`asks`). A session sees a rule once, a
 /// rule just shown elsewhere waits out the priming window, and the strongest
 /// matches win the two places. Spending a fire is left to the caller, once the
 /// text has been handed over.
@@ -2431,6 +2432,7 @@ fn rules_for_prompt(
     store: &Store,
     session_id: Option<&str>,
     prompt_words: &[String],
+    asks: Option<&[String]>,
     settings: MatchSettings,
 ) -> (String, Vec<String>) {
     let said: std::collections::HashSet<String> =
@@ -2472,6 +2474,7 @@ fn rules_for_prompt(
     let mut matched: Vec<(f64, &Intention)> = candidates
         .iter()
         .filter(|(i, _, _)| !seen.contains(&i.id))
+        .filter(|(i, _, _)| asks.is_none_or(|asked| crate::asks::rule_answers(&i.action.message, asked)))
         .filter(|(i, _, _)| i.last_fired.is_none_or(|fired| now - fired >= priming_window))
         .filter_map(|(i, roots, min_matches)| {
             let shared: Vec<&String> = roots.intersection(&said).collect();
@@ -3414,7 +3417,7 @@ timeout = "10s"
     /// The matcher with its default settings: no priming window, so these
     /// tests see per-session behaviour alone.
     fn rules_for_prompt(store: &Store, sid: Option<&str>, said: &[String]) -> (String, Vec<String>) {
-        super::rules_for_prompt(store, sid, said, MatchSettings::default())
+        super::rules_for_prompt(store, sid, said, None, MatchSettings::default())
     }
 
     #[test]
@@ -3459,7 +3462,7 @@ timeout = "10s"
         let (_dir, store) = mk_store();
         add_context_rule(&store, "dw-1", "Reconcile ledger exports", &["ledger", "export"]);
         let strict = MatchSettings { threshold: 0.99, priming_hours: 0.0 };
-        let (_, ids) = super::rules_for_prompt(&store, Some("sess-A"), &words(&["ledger", "exports"]), strict);
+        let (_, ids) = super::rules_for_prompt(&store, Some("sess-A"), &words(&["ledger", "exports"]), None, strict);
         assert!(ids.is_empty(), "{ids:?}");
     }
 
@@ -3469,10 +3472,10 @@ timeout = "10s"
         add_context_rule(&store, "dw-1", "Reconcile ledger exports", &["ledger", "export"]);
         let said = words(&["ledger", "exports"]);
         let primed = MatchSettings { priming_hours: 4.0, ..MatchSettings::default() };
-        let (_, first) = super::rules_for_prompt(&store, Some("sess-A"), &said, primed);
+        let (_, first) = super::rules_for_prompt(&store, Some("sess-A"), &said, None, primed);
         assert_eq!(first.len(), 1);
         record_surfacings(&store, &first, Some("sess-A"));
-        let (_, other) = super::rules_for_prompt(&store, Some("sess-B"), &said, primed);
+        let (_, other) = super::rules_for_prompt(&store, Some("sess-B"), &said, None, primed);
         assert!(other.is_empty(), "inside the window: {other:?}");
 
         let mut reg: Vec<Intention> = store.read_jsonl("intentions/registry.jsonl").unwrap();
@@ -3482,7 +3485,7 @@ timeout = "10s"
             format!("{}\n", serde_json::to_string(&reg[0]).unwrap()),
         )
         .unwrap();
-        let (_, later) = super::rules_for_prompt(&store, Some("sess-C"), &said, primed);
+        let (_, later) = super::rules_for_prompt(&store, Some("sess-C"), &said, None, primed);
         assert_eq!(later.len(), 1, "after the window it may return");
     }
 
@@ -3511,6 +3514,22 @@ timeout = "10s"
         assert!(ids.is_empty(), "one topic word is chance: {ids:?}");
         let (_, ids) = rules_for_prompt(&store, Some("sess-A"), &words(&["always", "users"]));
         assert!(ids.is_empty(), "a generic word is no match: {ids:?}");
+    }
+
+    #[test]
+    fn two_shared_words_are_not_enough_when_the_prompt_asks_for_something_else() {
+        let (_dir, store) = mk_store();
+        // Real text: this rule arrived with a question on cloud permissions.
+        let rule = "Always ask 'can the reader see and understand this without access to my internal state?' before treating \
+                    any recorded artifact as communicated";
+        add_context_rule(&store, "dw-1", rule, &["access", "internal", "reader"]);
+        let said = words(&["access", "internal", "deploy"]);
+        let asked = |kinds: &[&str]| {
+            super::rules_for_prompt(&store, Some("sess-A"), &said, Some(&words(kinds)), MatchSettings::default()).1
+        };
+        assert!(asked(&[]).is_empty());
+        assert!(asked(&["change", "status"]).is_empty());
+        assert_eq!(asked(&["writing"]), ["dw-1"]);
     }
 
     #[test]
