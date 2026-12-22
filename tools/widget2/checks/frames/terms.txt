@@ -46,8 +46,8 @@ web-terms-reader-noise-dark|t=dark&p=reader&terms=1&term=noise|1240x820
 web-terms-reader-noise-light|t=light&p=reader&terms=1&term=noise|1240x820
 web-terms-landing-slug-dark|t=dark&p=landing&terms=1&term=slug|1240x820
 web-terms-landing-slug-light|t=light&p=landing&terms=1&term=slug|1240x820
-web-terms-landing-gate-candidate-dark|t=dark&p=landing&terms=1&term=gate+candidate|1240x820
-web-terms-landing-gate-candidate-light|t=light&p=landing&terms=1&term=gate+candidate|1240x820
+web-terms-landing-needs-a-hook-dark|t=dark&p=landing&terms=1&term=needs+a+hook|1240x820
+web-terms-landing-needs-a-hook-light|t=light&p=landing&terms=1&term=needs+a+hook|1240x820
 web-terms-landing-shadow-dark|t=dark&p=landing&terms=1&term=shadow|1240x820
 web-terms-landing-shadow-light|t=light&p=landing&terms=1&term=shadow|1240x820
 web-terms-changes-went-live-dark|t=dark&p=changes&terms=1&term=went+live|1240x820

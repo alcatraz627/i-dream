@@ -119,7 +119,7 @@ patterns|drawn|strongest patterns and the ones they link to
 reader|join key|What the rows in a cluster share
 reader|noise|not worth your time
 landing|slug|A mistake type from the atone log
-landing|gate candidate|needs a hook, not more text
+landing|needs a hook|more text has not worked
 landing|shadow|only being counted
 settings|usage guard|account-wide usage gate is missing
 changes|went live|either because you approved it

@@ -462,14 +462,6 @@ struct Record {
     var cycleFields: [StatusCycleFields]
     var cycleWindowDays: Int
     var patterns: [PatternNode]
-    /// The dropdown's small map: the strongest rows plus the first two members of
-    /// each association, the set it drew before the CLI sent every member.
-    var compactPatterns: [PatternNode] {
-        let ends = Set(associations.flatMap { [$0.a, $0.b] })
-        return patterns.filter { $0.rank <= Record.compactTop || ends.contains($0.id) }
-    }
-    /// The CLI's PATTERN_TOP (src/status.rs): how many of the strongest it always sends.
-    static let compactTop = 80
     var patternTotal: Int
     var patternsByCategory: [String: Int]
     var associations: [StatusDoc.Association]
@@ -920,12 +912,10 @@ enum RecordBuilder {
     static func youRows(_ r: Record) -> [Row] {
         var rows: [Row] = []
         for p in r.awaitingPages {
-            let items = r.findings.filter { $0.pageSlug == p.slug && $0.awaiting }
-            let kinds = Dictionary(grouping: items, by: \.kind).map { "\($0.value.count) \($0.key)" }.sorted().joined(separator: ", ")
             rows.append(Row(
                 id: "page-" + p.slug, icon: "person.crop.circle.badge.exclamationmark",
-                title: "Reader page \(p.week ?? p.slug) waits on you",
-                detail: "\(plural(p.items, "item")) to rule on" + (kinds.isEmpty ? "" : ": \(kinds)"),
+                title: "Weekly page \(p.week ?? p.slug)",
+                detail: "\(plural(p.items, "item")) to rule on",
                 sev: .wait, age: p.at.map { r.now.timeIntervalSince($0) }, action: "Open page", url: p.url,
                 dive: Dive(pane: .reader, scope: .run(p.week ?? ""))))
         }

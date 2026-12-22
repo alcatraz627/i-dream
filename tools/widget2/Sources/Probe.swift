@@ -66,10 +66,10 @@ enum Probe {
             guard FileManager.default.isExecutableFile(atPath: lm) else { log.append("NOTE dropdown 540 \(name): lm not installed, You not read"); return }
             let res = Runner.run(lm, ["see", file.path, "--ocr"], timeout: 90)
             let text = String(decoding: res.out, as: UTF8.self).lowercased()
-            // The section holds a waiting page, a mistake that needs a hook, or neither.
-            let seen = text.contains("waits on you") || text.contains("nothing waits") || text.contains("needs a hook")
-            log.append(seen ? "PASS dropdown 540 \(name): the You section is on screen without scrolling"
-                            : "FAIL dropdown 540 \(name): no You section in the first 540 pt (read: \(text.replacingOccurrences(of: "\n", with: " ").prefix(160)))")
+            // The headline says what waits, what is broken, or that nothing does.
+            let seen = text.contains("for you") || text.contains("nothing needs you") || text.contains("nothing is broken") || text.contains("broken")
+            log.append(seen ? "PASS dropdown 540 \(name): the headline is on screen without scrolling"
+                            : "FAIL dropdown 540 \(name): no headline in the first 540 pt (read: \(text.replacingOccurrences(of: "\n", with: " ").prefix(160)))")
         }
 
         // Status item and dropdown, first look.
@@ -179,8 +179,8 @@ enum Probe {
         func panelHeight(_ cap: CGFloat) -> CGFloat {
             NSHostingView(rootView: DropdownView(model: model(status, reader), height: cap, heightOverride: cap)).fittingSize.height
         }
-        let (tall, short) = (panelHeight(4000), panelHeight(400))
-        log.append(tall > 500 && tall < 3000 && short == 400 ? "PASS panel height: \(Int(tall)) at most, 400 when dragged to 400" : "FAIL panel height: \(tall) under a 4000 cap, \(short) under 400")
+        let (tall, short) = (panelHeight(4000), panelHeight(300))
+        log.append(tall > 300 && tall < 700 && short == 300 ? "PASS panel height: \(Int(tall)) at most, 300 when dragged to 300" : "FAIL panel height: \(tall) under a 4000 cap, \(short) under 300")
 
         // Health states today's data may lack, each read the way the menu reads it:
         // i-dream's own failure is red everywhere, another tool's never is.
@@ -767,7 +767,7 @@ enum Probe {
 
     static func render<V: View>(_ view: V, _ ap: NSAppearance, _ url: URL, width: CGFloat? = nil) {
         let scheme: ColorScheme = ap.name == .darkAqua ? .dark : .light
-        let w0 = width ?? 424
+        let w0 = width ?? DropdownView.width
         // Lay the view out at its ideal height for this width: flexible lenses
         // would otherwise grow to fill whatever height the measurement offers.
         let inner = view.environment(\.colorScheme, scheme).frame(width: w0).fixedSize(horizontal: false, vertical: true)
@@ -775,7 +775,7 @@ enum Probe {
         let host = NSHostingView(rootView: sized)
         host.sizingOptions = []
         host.appearance = ap
-        let w = width ?? 424
+        let w = width ?? DropdownView.width
         host.frame = NSRect(x: 0, y: 0, width: w, height: 400)
         // Measure the height the content wants at this width, then lay out once.
         let fit = NSHostingController(rootView: inner)

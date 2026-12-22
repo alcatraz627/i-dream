@@ -22,6 +22,8 @@ enum P {
     /// A card on the dashboard's translucent backdrop: near-solid, so its text
     /// reads on any wallpaper while the backdrop around it shows through.
     static let card = dyn(0x2A2A2E, 0xFFFFFF, 0.94, 0.92)
+    /// A card on the menu's system material: light enough that the blur shows through.
+    static let glass = dyn(0xFFFFFF, 0xFFFFFF, 0.055, 0.62)
     static let card2 = dyn(0xFFFFFF, 0x000000, 0.10, 0.08)
     static let hair = dyn(0xFFFFFF, 0x000000, 0.10, 0.10)
     static let fg = dyn(0xECECF0, 0x1D1D1F)
@@ -76,6 +78,9 @@ enum F {
     static var label: Font { .system(size: 10 * k, weight: .semibold) }
     static var title: Font { .system(size: 13 * k, weight: .semibold) }
     static var head: Font { .system(size: 15 * k, weight: .semibold) }
+    /// The menu's headline and the line under it.
+    static var hero: Font { .system(size: 16 * k, weight: .semibold) }
+    static var heroSub: Font { .system(size: 12 * k) }
     static var big: Font { .system(size: 20 * k, weight: .semibold).monospacedDigit() }
     static var body: Font { .system(size: 12.5 * k) }
     static var meta: Font { .system(size: 11 * k) }
@@ -128,51 +133,6 @@ struct Dot: View {
     var body: some View { Circle().fill(color).frame(width: size, height: size) }
 }
 
-struct Icon: View {
-    var name: String
-    var color: Color = P.fg2
-    var size: CGFloat = 11
-    var body: some View {
-        Image(systemName: name).font(.system(size: size * F.k)).foregroundStyle(color).frame(width: size * F.k + 4)
-    }
-}
-
-struct SectionLabel: View {
-    var text: String
-    var body: some View { Text(text.uppercased()).font(F.label).tracking(0.8).foregroundStyle(P.fg3) }
-}
-
-/// The age of a reading. Grey while fresh; amber with "as of" once past twice
-/// its cadence, the old value staying on screen. Hovering it gives the clock
-/// time: in the popover on the footer line (pass `help`, and `rest`, the line
-/// to fall back to when the pointer leaves), in a window as a tooltip.
-struct AgeText: View {
-    var age: TimeInterval?
-    var cadence: TimeInterval? = nil
-    var note: String? = nil
-    /// Amber only when the row's own verdict is stale or dead, so the age
-    /// never contradicts the row's dot.
-    var warn = true
-    /// The moment the age was counted from; the clock time is worked back from it.
-    var now: Date? = nil
-    /// What the moment is, for the tooltip: "Last productive cycle".
-    var tip: String? = nil
-    var help: HoverHelp? = nil
-    var rest = ""
-    var body: some View {
-        let stale = (cadence.map { c in (age ?? 0) > 2 * c } ?? false)
-        let label = Text((note.map { "\($0) " } ?? "") + (stale ? "as of " : "") + ageText(age))
-            .font(F.mono).foregroundStyle(stale && warn ? P.amber : P.fg3).fixedSize()
-        if let age {
-            let when = absoluteTime(age: age, now: now ?? Date())
-            let phrase = (tip ?? note).map { "\($0.prefix(1).uppercased())\($0.dropFirst()) \(when)" } ?? when
-            label.hint(phrase, help, rest: rest)
-        } else {
-            label
-        }
-    }
-}
-
 /// The app's two speeds and one curve, the same as the page's `--fast` and `--slow`:
 /// fast for a hover, a press or a value changing in place, slow for a row opening.
 /// Nil under Reduce Motion, so the change is instant.
@@ -204,22 +164,6 @@ struct LitButton: ButtonStyle {
                 .animation(Motion.fast, value: configuration.isPressed)
                 .onHover { hover = $0 }
         }
-    }
-}
-
-/// How much of something, as a thin bar. It grows from the left when it first shows.
-struct ShareBar: View {
-    var share: Double
-    var color: Color
-    @State private var shown = Motion.reduced
-    var body: some View {
-        GeometryReader { g in
-            Capsule().fill(P.hair)
-            Capsule().fill(color).frame(width: max(4, g.size.width * min(1, max(0, share)) * (shown ? 1 : 0)))
-        }
-        .frame(height: 5)
-        .onAppear { withAnimation(Motion.slow) { shown = true } }
-        .accessibilityHidden(true)
     }
 }
 

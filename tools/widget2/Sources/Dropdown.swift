@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The glance: what the owner sees on a click of the glyph. Top to bottom it
-/// answers is it alive, what moved since the last look, what the loop holds,
-/// and what waits on whom. Every row and box is a dive into the dashboard.
+/// The glance: what the owner sees on a click of the glyph. One headline says
+/// how i-dream is, with the week's dreaming drawn beside it. Under it come only
+/// the things that need someone, then what it holds and what runs next.
+/// Detail opens on a click, and every row leads into the dashboard.
 struct DropdownView: View {
     /// The panel's height on screen, where a drag starts. A class, so writing it redraws nothing.
     private final class ShownHeight { var height: CGFloat? }
@@ -24,19 +25,20 @@ struct DropdownView: View {
     /// the rows redraws one line and not the whole menu.
     let help: HoverHelp
     var openLogs: () -> Void = {}
-    /// The popover's starting height; the row list scrolls inside it. Nil in
+    /// The popover's starting height; the cards scroll inside it. Nil in
     /// the probe, which renders the whole thing.
     var height: CGFloat?
     /// The probe draws the default height whatever the owner last dragged to.
     var heightOverride: CGFloat?
 
-    static let width: CGFloat = 424
+    static let width: CGFloat = 372
     static let height: CGFloat = 540
 
     /// The height the owner dragged the popover to; the grip at the bottom sets it.
     @AppStorage("ui.dropdownHeight") private var savedHeight: Double = Double(DropdownView.height)
     @State private var dragStart: Double?
     @State private var shown = ShownHeight()
+    @State private var notesOpen = false
 
     private var maxHeight: Double { Double((NSScreen.main?.visibleFrame.height ?? 900) - 60) }
     private var liveHeight: CGFloat? {
@@ -52,35 +54,31 @@ struct DropdownView: View {
         self.openLogs = openLogs
     }
 
+    // The panel draws no backdrop of its own: the popover's system material shows through.
     var body: some View {
         // With little to list, the panel is only as tall as its rows.
         if let cap = liveHeight, model.record != nil {
             UpTo(height: cap) { panel }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown.height = $0 }
-                .background(P.bg)
         } else {
-            panel.frame(width: Self.width, height: liveHeight, alignment: .top).background(P.bg)
+            panel.frame(width: Self.width).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let r = model.record {
-                strip(r)
-                nextLine(r)
-                // The first open has nothing to compare against, so it says nothing.
-                if !r.since.first || !r.since.changes.isEmpty { sinceLine(r) }
+                hero(r)
                 if height != nil {
-                    ScrollView { groups(r) }.frame(maxHeight: .infinity)
+                    ScrollView { cards(r) }.frame(maxHeight: .infinity)
                 } else {
-                    groups(r)
+                    cards(r)
                 }
             } else {
                 emptyState
-                if height != nil { Spacer(minLength: 0) }
             }
             MenuFooter(model: model, help: help, openLogs: openLogs)
-            if height != nil { grip }
+            if height != nil, model.record != nil { grip }
         }
         .frame(width: Self.width)
     }
@@ -104,144 +102,216 @@ struct DropdownView: View {
                 .onEnded { _ in dragStart = nil })
     }
 
-    private func groups(_ r: Record) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-                // Whether anything needs the owner is the first answer, above
-                // the schedule's Run early buttons, which are optional.
-                group("You", r.you, empty: "Nothing waits on you. i-dream runs on its own schedule.", emptyProminent: true)
-                // Then what is broken, and whether i-dream's own runs happened:
-                // the picture and the stage boxes come after the answers.
-                systemGroup(r)
-                ownRuns(r)
-                band(r)
-                ribbon(r)
-                schedule(r)
-                group("Quiet", r.quiet, empty: nil)
-                if !r.checks.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(r.checks, id: \.self) { c in
-                            Label(c, systemImage: "xmark.octagon").font(F.meta).foregroundStyle(P.red).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }.padding(.horizontal, 14).padding(.vertical, 6)
-                }
+    private func cards(_ r: Record) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            attention(r)
+            if !r.since.changes.isEmpty { news(r) }
+            holds(r)
+            schedule(r)
+            notes(r)
         }
+        .padding(.horizontal, 12).padding(.bottom, 10)
     }
 
-    /// i-dream's own health. While the outcome checks (about two seconds) have
-    /// not answered, it says "Checking" and not "nothing wrong"; if they could
-    /// not run, it says so and offers another try.
-    private func systemGroup(_ r: Record) -> some View {
-        let waiting = model.verifying && r.outcomes == nil
-        let broken = model.verifyError != nil && r.outcomes == nil
-        return group("System", r.system, empty: (waiting || broken) ? nil : "nothing wrong",
-                     note: r.failingOutcomes.isEmpty ? nil : "Next check \(r.nextRecheck.map { whenText($0, r.now) } ?? "at the next run")",
-                     footer: AnyView(VStack(alignment: .leading, spacing: 3) {
-            if waiting { Busy(text: "Checking outcomes") }
-            if let why = model.verifyError {
-                HStack(spacing: 8) {
-                    Label(r.outcomes == nil ? "Outcome checks did not run: \(why)" : "The last outcome check failed, these are from before: \(why)", systemImage: "xmark.octagon")
-                        .font(F.meta).foregroundStyle(P.red).fixedSize(horizontal: false, vertical: true)
-                    Button { model.refreshVerifyIfDue(force: true) } label: { Text("Try again").font(F.meta).foregroundStyle(P.blue) }
-                        .buttonStyle(.plain)
-                        .hint("Run the outcome checks again", help)
-                }
-            } else if model.verifying && !waiting {
-                Busy(text: "Checking outcomes", color: P.fg3).afterDelay(0.5)
-            }
-        }.padding(.horizontal, 14).padding(.bottom, 6)))
+    // MARK: the headline
+
+    /// How i-dream is, in one line, worst first.
+    private func headline(_ r: Record) -> (title: String, sub: String, sev: Sev, icon: String, dive: Dive) {
+        let bad = r.system.filter { $0.sev == .bad }
+        let look = r.system.filter { $0.sev == .warn }
+        if !r.daemonRunning { return ("Not running", "No cycles until it starts", .bad, "moon.zzz.fill", Dive(pane: .flow)) }
+        if let first = bad.first {
+            return ("\(plural(bad.count, "thing")) broken", r.awaitingItems > 0 ? "\(plural(r.awaitingItems, "item")) for you too" : "Details below", .bad, "exclamationmark.triangle.fill", first.dive)
+        }
+        if r.awaitingItems > 0 {
+            return ("\(plural(r.awaitingItems, "item")) for you", "On the weekly page", .wait, "tray.full.fill", Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")))
+        }
+        if let paused = r.paused { return ("Paused", paused.isEmpty ? "In Switchboard" : paused, .none, "pause.fill", Dive(pane: .flow)) }
+        if let first = look.first {
+            return ("\(plural(look.count, "thing")) to look at", "Nothing is broken", .warn, "eye.fill", first.dive)
+        }
+        if r.outcomes == nil {
+            if model.verifying { return ("Checking", "Nothing so far", .none, "moon.stars.fill", Dive(pane: .flow)) }
+            if model.verifyError != nil { return ("Not checked", "The checks did not run", .warn, "questionmark", Dive(pane: .flow)) }
+        }
+        return ("All is well", "Nothing needs you", .ok, "moon.stars.fill", Dive(pane: .flow))
     }
 
-    // MARK: strip
-
-    private func strip(_ r: Record) -> some View {
-        let mood = r.mood
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 7) {
-                    Dot(color: r.daemonRunning ? P.green : P.red)
-                        .hint(r.daemonRunning ? "Daemon running" : "Daemon stopped", help)
-                    Image(systemName: r.idleNow ? "moon.zzz" : "sun.max").font(.system(size: 11)).foregroundStyle(P.fg2)
-                        .hint(r.idleNow ? "Idle now, a cycle may start" : "Active now", help)
-                    Text("i-dream").font(F.title).foregroundStyle(P.fg)
-                    Text(metaLine(r)).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
-                        .hint((r.lastProductive.map { "Last productive cycle \(absoluteTime($0))" } ?? "No productive cycle yet")
-                              + (r.lastCycle.map { "\nLast cycle \(ageText(r.now.timeIntervalSince($0))) ago" } ?? ""), help)
-                    Spacer(minLength: 4)
-                    HStack(spacing: 5) {
-                        Dot(color: P.sev(mood.sev))
-                        Text(mood.word).font(F.meta).foregroundStyle(P.fg2)
-                    }
-                    .hint(mood.sentence, help)
-                }
+    private func hero(_ r: Record) -> some View {
+        let h = headline(r)
+        let tint = h.sev == .ok || h.sev == .none ? P.violet : P.sev(h.sev)
+        let checking = model.verifying && r.outcomes == nil
+        return HStack(spacing: 12) {
+            Button { model.open(h.dive) } label: {
                 HStack(spacing: 12) {
-                    stripLink("person.crop.circle.badge.exclamationmark", "\(r.awaitingItems)", "for you",
-                              Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")), "Items waiting on you (opens Reader)")
-                    stripLink("clock.badge.exclamationmark", "\(r.count(.stale))", "stale", Dive(pane: .ledger, scope: .sourceState(.stale)), "Stale sources (opens Ledger)")
-                    let worst = r.system.first { $0.sev == .bad }
-                    stripLink("exclamationmark.triangle", "\(r.broken)", "broken", worst?.dive ?? Dive(pane: .flow), worst?.title ?? "All checks pass", alert: r.broken > 0)
-                    Spacer(minLength: 0)
+                    HeroTile(icon: h.icon, tint: tint)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(h.title).font(F.hero).foregroundStyle(P.fg)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if checking { Busy(text: h.sub) }
+                        else { Text(h.sub).font(F.heroSub).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true) }
+                    }
                 }
             }
-            .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
-            // The tide sits in its own band under the text, never behind it.
-            Tide(level: ["calm": 0, "paused": 0, "settled": 1, "restless": 2][mood.word] ?? 3)
-                .frame(maxWidth: .infinity)
-                .frame(height: 26)
+            .buttonStyle(LitButton(pad: 5, radius: 10))
+            .hint(r.mood.sentence, help)
+            Spacer(minLength: 4)
+            Button { model.open(Dive(pane: .flow)) } label: { WeekOfDreams(cycles: r.cycles, now: r.now) }
+                .buttonStyle(LitButton(pad: 5, radius: 8))
+                .hint(weekPhrase(r), help)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
+        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 12)
     }
 
-    private func metaLine(_ r: Record) -> String {
-        let prod = r.lastProductive.map { "productive \(ageText(r.now.timeIntervalSince($0))) ago" } ?? "never productive"
-        // The last cycle's age is in the hover; idle is the moon icon beside it.
-        return "\(r.version) · \(prod)"
+    private func weekPhrase(_ r: Record) -> String {
+        let last = r.lastProductive.map { ", last \(ageText(r.now.timeIntervalSince($0))) ago" } ?? ""
+        return "\(plural(r.weekCycles.filter(\.produced).count, "useful cycle")) in 7 days\(last)"
     }
 
-    private func stripLink(_ icon: String, _ n: String, _ noun: String, _ d: Dive, _ phrase: String, alert: Bool = false) -> some View {
-        Button { model.open(d) } label: {
-            HStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 10)).foregroundStyle(alert ? P.red : P.fg2)
-                Text(n).font(F.meta.weight(.semibold)).foregroundStyle(alert ? P.red : P.fg)
-                Text(noun).font(F.meta).foregroundStyle(alert ? P.red : P.fg2)
+    // MARK: what needs someone
+
+    /// What waits on the owner, then what is broken or worth a look. Not drawn when there is nothing.
+    @ViewBuilder private func attention(_ r: Record) -> some View {
+        let rows = r.you + r.system
+        if !rows.isEmpty || model.verifyError != nil || !r.checks.isEmpty {
+            MenuCard {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                    if i > 0 { CardLine() }
+                    attentionRow(row)
+                }
+                if !r.failingOutcomes.isEmpty {
+                    CardLine()
+                    cardNote("Next check \(r.nextRecheck.map { whenText($0, r.now) } ?? "at the next run")")
+                }
+                if model.verifyError != nil {
+                    if !rows.isEmpty { CardLine() }
+                    HStack(spacing: 8) {
+                        IconTile(name: "arrow.triangle.2.circlepath", tint: P.red)
+                        Text(r.outcomes == nil ? "Run the checks again" : "The last check did not finish").font(F.body).foregroundStyle(P.fg)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button { model.refreshVerifyIfDue(force: true) } label: { Label("Try again", systemImage: "arrow.clockwise").font(F.meta).foregroundStyle(P.blue) }
+                            .buttonStyle(LitButton())
+                            .hint(model.verifyError ?? "", help)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                }
+                ForEach(r.checks, id: \.self) { c in
+                    CardLine()
+                    cardNote(c, color: P.red)
+                }
             }
         }
-        .buttonStyle(LitButton())
+    }
+
+    private func attentionRow(_ row: Row) -> some View {
+        CardRow(action: { model.open(row.dive) }) {
+            HStack(alignment: .top, spacing: 10) {
+                IconTile(name: row.icon, tint: P.sev(row.sev))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).font(F.body.weight(.medium)).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
+                    Text(row.detail).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                    if let a = row.action, let url = row.url {
+                        Button { model.openURL(url) } label: {
+                            Label(a, systemImage: "arrow.up.forward.square").font(F.meta.weight(.semibold)).foregroundStyle(P.blue)
+                        }
+                        .buttonStyle(LitButton()).padding(.top, 3)
+                        .hint("Open the decision page", help, rest: "Open \(row.dive.pane.title)")
+                    }
+                }
+                Spacer(minLength: 6)
+                if let age = row.age { Text(ageText(age)).font(F.meta).foregroundStyle(P.fg2).monospacedDigit()
+                    .hint([row.ageNote, absoluteTime(age: age, now: r_now)].compactMap { $0 }.joined(separator: " "), help, rest: "Open \(row.dive.pane.title)") }
+            }
+        }
+        .onHover { help.text = $0 ? "Open \(row.dive.pane.title)" : "" }
+    }
+
+    private var r_now: Date { model.record?.now ?? Date() }
+
+    private func cardNote(_ text: String, color: Color = P.fg2) -> some View {
+        Text(text).font(F.meta).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+    }
+
+    // MARK: since you last looked
+
+    private func news(_ r: Record) -> some View {
+        let all = r.since.changes
+        let rows = all.prefix(3)
+        return MenuCard(title: r.since.first ? "New" : "New since \(ageText(r.since.ago)) ago", icon: "sparkles", tint: P.amber) {
+            ForEach(Array(rows)) { c in
+                CardRow(action: { model.open(c.dive) }, tight: true) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(c.text.prefix(1).uppercased() + c.text.dropFirst()).font(F.meta).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Text(ageText(r.now.timeIntervalSince(c.seen))).font(F.meta).foregroundStyle(P.fg2).monospacedDigit()
+                    }
+                }
+                .hint("Because \(c.cause)", help)
+            }
+            if all.count > rows.count {
+                CardRow(action: { model.open(Dive(pane: .changes)) }, tight: true) {
+                    HStack { Text("\(all.count - rows.count) more").font(F.meta).foregroundStyle(P.blue); Spacer(minLength: 0); Chevron() }
+                }
+                .hint("Open Changes", help)
+            }
+        }
+    }
+
+    // MARK: what it holds
+
+    private func holds(_ r: Record) -> some View {
+        let stale = r.count(.stale), dead = r.dead.count
+        let open = r.filedByStatus.first { $0.status == "open" }?.count ?? 0
+        let findings = r.findings.filter { $0.week == r.runs.first?.week }.count
+        return MenuCard {
+            HStack(spacing: 0) {
+                figure(r.sources.count, "sources", dead > 0 ? "\(dead) dead" : stale > 0 ? "\(stale) stale" : "all fresh",
+                       dead > 0 ? .bad : stale > 0 ? .warn : .none, Dive(pane: .ledger), "\(r.eventsTotal.formatted()) events in 28 days")
+                Rectangle().fill(P.hair).frame(width: 1).padding(.vertical, 10)
+                figure(findings, findings == 1 ? "finding" : "findings", "last review", .none, Dive(pane: .reader),
+                       "Weekly review \(r.runs.first?.week ?? "not run yet"), \(ageText(parseDate(r.runs.first?.at).map { r.now.timeIntervalSince($0) })) ago")
+                Rectangle().fill(P.hair).frame(width: 1).padding(.vertical, 10)
+                figure(open, open == 1 ? "fix" : "fixes", "to build", .none, Dive(pane: .landing), "Filed from your answers: \(r.filedStatusLine)")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            CardLine()
+            CardRow(action: { model.open(Dive(pane: .landing)) }) {
+                HStack(spacing: 8) {
+                    Text("Do fixes work").font(F.body).foregroundStyle(P.fg)
+                    Spacer(minLength: 6)
+                    Text(r.fixVerdict.word).font(F.body).foregroundStyle(r.fixVerdict.sev == .none ? P.fg2 : P.sev(r.fixVerdict.sev))
+                    Chevron()
+                }
+            }
+            .hint(r.fixes.judged > 0 ? "Came up less: \(r.fixes.dropped) of \(r.fixes.judged) fixed, \(r.unfixed.dropped) of \(r.unfixed.judged) not" : r.fixVerdict.detail, help)
+        }
+    }
+
+    /// One number the owner can take in at a glance, and the way to what it counts.
+    private func figure(_ n: Int, _ noun: String, _ sub: String, _ sev: Sev, _ d: Dive, _ phrase: String) -> some View {
+        CardRow(action: { model.open(d) }) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("\(n)").font(F.big).foregroundStyle(P.fg)
+                    Text(noun).font(F.meta).foregroundStyle(P.fg)
+                }
+                Text(sub).font(F.meta).foregroundStyle(sev == .none ? P.fg2 : P.sev(sev))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
         .hint(phrase, help)
     }
 
-    // MARK: what runs when
-
-    /// The next scheduled run, pinned so it shows at any popover height.
-    private func nextLine(_ r: Record) -> some View {
-        let first = r.jobs.first
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("NEXT").font(F.label).tracking(0.6).foregroundStyle(P.fg3)
-            if let j = first, let at = j.held ?? j.next {
-                Text("\(j.title) \(whenText(at, r.now))\(j.held != nil ? ", delayed" : "")")
-                    .font(F.meta).foregroundStyle(P.fg)
-            } else {
-                Text("nothing scheduled").font(F.meta).foregroundStyle(P.amber)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
-    }
+    // MARK: what runs next
 
     private func schedule(_ r: Record) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(text: "Schedule · runs on its own").padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 4)
-            if r.jobs.isEmpty {
-                Text("no i-dream jobs in the gcc schedule").font(F.meta).foregroundStyle(P.amber).padding(.horizontal, 14).padding(.bottom, 6)
-            }
+        MenuCard(title: "Runs on its own", icon: "clock", tint: P.blue) {
+            if r.jobs.isEmpty { cardNote("Nothing scheduled", color: P.amber) }
             ForEach(r.jobs) { j in jobView(j, r) }
-            if let note = model.jobNote {
-                Text(note.text).font(F.meta).foregroundStyle(note.failed ? P.red : P.fg2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14).padding(.vertical, 4)
-            }
+            if let note = model.jobNote { cardNote(note.text, color: note.failed ? P.red : P.fg2) }
         }
     }
 
@@ -249,83 +319,71 @@ struct DropdownView: View {
         // History stamps whole seconds, so a run that finished within the
         // click's second can carry an earlier stamp than the click itself.
         let started = model.jobStarted[j.name].flatMap { s in (j.lastRun ?? .distantPast) < s.addingTimeInterval(-2) ? s : nil }
-        let last: String = {
-            guard let at = j.lastRun else { return "never run" }
-            let outcome = j.lastSkip ?? (!j.lastFailed ? "ok" : j.failedOutside ? "partly" : "failed")
-            return "last ran \(ageText(r.now.timeIntervalSince(at))) ago, \(outcome)"
-        }()
-        let when: String = {
-            if let s = started { return "started \(ageText(r.now.timeIntervalSince(s))) ago, running" }
-            if let h = j.held { return "delayed to \(whenText(h, r.now))" }
-            if let n = j.next { return "next \(whenText(n, r.now))" }
-            return "no next run"
-        }()
-        let open = model.openJobs.contains(j.name)
         let running = started != nil || j.running
-        let busyNow = model.jobBusy[j.name] != nil
-        let bad = j.failedOutside ? P.amber : P.red
-        return HStack(alignment: .top, spacing: 8) {
-            // A run in progress outranks the last outcome: it is neither failed nor fine yet.
-            Dot(color: running || j.held != nil ? P.amber : j.lastRun == nil ? P.fg3 : j.lastFailed ? bad : P.green).padding(.top, 5)
-                .hint(running ? "Running now" : j.held != nil ? "Delayed" : j.lastRun == nil ? "Never run" : j.lastFailed ? "Last run failed" : "Last run ok", help)
-            VStack(alignment: .leading, spacing: 1) {
-                Button {
-                    withAnimation(Motion.slow) { if open { model.openJobs.remove(j.name) } else { model.openJobs.insert(j.name) } }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(P.fg3).rotationEffect(.degrees(open ? 90 : 0))
-                        Text(j.title).font(F.body).foregroundStyle(P.fg)
-                        if j.running { Text("running now").font(F.meta).foregroundStyle(P.amber) }
-                    }
+        let doing = model.jobBusy[j.name]
+        let asking = model.confirmRun == j.name
+        let open = model.openJobs.contains(j.name) || asking
+        // A run in progress outranks the last outcome: it is neither failed nor fine yet.
+        let bad: Color? = running || j.held != nil ? nil : j.lastFailed ? (j.failedOutside ? P.amber : P.red) : nil
+        // The day and time; how far off it is waits on the hover.
+        let at = (j.held ?? j.next).map { String(whenText($0, r.now).split(separator: "(")[0]).trimmingCharacters(in: .whitespaces) }
+        return VStack(alignment: .leading, spacing: 0) {
+            CardRow(action: {
+                withAnimation(Motion.slow) { if open { model.openJobs.remove(j.name); if asking { model.confirmRun = nil } } else { model.openJobs.insert(j.name) } }
+            }, tight: true) {
+                HStack(spacing: 8) {
+                    Text(j.title).font(F.body).foregroundStyle(P.fg)
+                    if let bad { Text(j.failedOutside ? "partly failed" : "failed").font(F.meta).foregroundStyle(bad) }
+                    Spacer(minLength: 6)
+                    if let doing { Busy(text: doing) }
+                    else if running { Busy(text: "Running") }
+                    else { Text(at.map { j.held != nil ? "Delayed to \($0)" : $0 } ?? "No next run").font(F.meta).foregroundStyle(j.held != nil || at == nil ? P.amber : P.fg2).monospacedDigit() }
+                    Chevron(open: open)
                 }
-                .buttonStyle(LitButton())
-                .hint(open ? "Hide the command and log" : "Show the command and log", help)
-                Text("\(when) · \(last)").font(F.meta).foregroundStyle(j.lastFailed && !running ? bad : P.fg2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .hint(j.lastRun.map { "Last ran \(absoluteTime($0))" } ?? "Never run", help)
-                if let doing = model.jobBusy[j.name] { Busy(text: doing, color: P.fg2) }
-                // What the job does is what tells a newcomer it runs by itself;
-                // without it, the probe's first-look check reads the run button as a chore.
-                Text(j.what).font(F.meta).foregroundStyle(P.fg3).lineLimit(open ? nil : 1).truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: open)
-                    .hint(open ? "" : "Open the row to read all of it", help)
-                if model.confirmRun == j.name { runConfirm(j).transition(.opacity) }
-                if open { jobDetail(j).transition(.opacity) }
             }
-            Spacer(minLength: 6)
-            VStack(alignment: .trailing, spacing: 3) {
-                Button { withAnimation(Motion.slow) { model.requestRun(j) } } label: {
-                    // Optional, so it reads as a link, not a call to action.
-                    Label("Run early", systemImage: "play").font(F.meta).foregroundStyle(P.fg2)
-                }
-                .buttonStyle(LitButton()).disabled(started != nil || model.confirmRun == j.name || busyNow)
-                .opacity(started != nil || model.confirmRun == j.name || busyNow ? 0.5 : 1)
-                .hint(runPhrase(j, started: started != nil), help)
-                // The command to run it yourself, without opening the row.
-                if let manual = j.manual {
-                    CopyButton(value: manual, what: "Copy the terminal command", help: help)
-                }
+            .hint(lastLine(j, r), help)
+            if open { jobOpen(j, r, started: started, busy: doing != nil).transition(.opacity) }
+        }
+    }
+
+    /// "Last ran 9h ago, ok".
+    private func lastLine(_ j: JobRow, _ r: Record) -> String {
+        guard let at = j.lastRun else { return "Never run" }
+        let outcome = j.lastSkip ?? (!j.lastFailed ? "ok" : j.failedOutside ? "partly" : "failed")
+        return "Last ran \(ageText(r.now.timeIntervalSince(at))) ago, \(outcome)"
+    }
+
+    /// An opened job: what it does, how it last went, and everything that can be done with it.
+    private func jobOpen(_ j: JobRow, _ r: Record, started: Date?, busy: Bool) -> some View {
+        let off = started != nil || model.confirmRun == j.name || busy
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(j.what.prefix(1).uppercased() + j.what.dropFirst()).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+            Text(lastLine(j, r)).font(F.meta).foregroundStyle(P.fg2)
+                .hint(j.lastRun.map { "Last ran \(absoluteTime($0))" } ?? "Never run", help)
+            HStack(spacing: 16) {
+                Button { withAnimation(Motion.slow) { model.requestRun(j) } } label: { Label("Run early", systemImage: "play") }
+                    .buttonStyle(LitButton()).disabled(off).opacity(off ? 0.5 : 1)
+                    .hint(runPhrase(j, started: started != nil), help)
                 if j.held != nil {
-                    Button { model.cancelHold(j.name) } label: {
-                        Text("Cancel delay").font(F.meta).foregroundStyle(P.blue)
-                    }.buttonStyle(.plain).disabled(busyNow).opacity(busyNow ? 0.5 : 1)
-                    .hint(busyNow ? "Wait for the last request to finish" : "Run it at its usual time again", help)
+                    Button { model.cancelHold(j.name) } label: { Label("Cancel delay", systemImage: "xmark") }
+                        .buttonStyle(LitButton()).disabled(busy).opacity(busy ? 0.5 : 1)
+                        .hint(busy ? "Wait for the last request to finish" : "Run it at its usual time again", help)
                 } else if j.delayable && started == nil {
                     Menu {
                         Button("In 1 hour") { model.delayJob(j.name, hours: 1) }
                         Button("In 3 hours") { model.delayJob(j.name, hours: 3) }
                         Button("Tomorrow 09:00") { model.delayJob(j.name, until: tomorrowAt(9, r.now)) }
-                    } label: {
-                        Text("Later").font(F.meta).foregroundStyle(P.blue)
-                    }
+                    } label: { Label("Later", systemImage: "clock.arrow.circlepath") }
                     .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
-                    .disabled(busyNow).opacity(busyNow ? 0.5 : 1)
-                    .hint(busyNow ? "Wait for the last request to finish" : "Delay the next run", help)
+                    .disabled(busy).opacity(busy ? 0.5 : 1)
+                    .hint(busy ? "Wait for the last request to finish" : "Delay the next run", help)
                 }
             }
+            .font(F.meta).foregroundStyle(P.blue).padding(.vertical, 2)
+            if model.confirmRun == j.name { runConfirm(j) }
+            if model.openJobs.contains(j.name) { jobDetail(j) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 6)
-        .overlay(alignment: .top) { Rectangle().fill(P.hair).frame(height: 0.5) }
+        .padding(.horizontal, 10).padding(.bottom, 10)
     }
 
     /// What Run early says under the pointer, including why it is switched off.
@@ -386,280 +444,199 @@ struct DropdownView: View {
                 Text("the log is empty").font(F.meta).foregroundStyle(P.fg3)
             }
             ForEach(Array(j.logTail.enumerated()), id: \.offset) { _, line in
-                Text(line).font(F.mono).foregroundStyle(P.fg3).lineLimit(2).textSelection(.enabled)
+                Text(line).font(F.mono).foregroundStyle(P.fg2).lineLimit(2).textSelection(.enabled)
             }
         }
         .padding(.top, 6)
     }
 
-    // MARK: since you last looked
+    // MARK: notes
 
-    private func sinceLine(_ r: Record) -> some View {
-        let s = r.since
-        var parts: [String] = []
-        if s.newRun { parts.append("a new reader run") }
-        if s.newClusters > 0 { parts.append(plural(s.newClusters, "new cluster")) }
-        if s.newLanded > 0 { parts.append("\(s.newLanded) landed") }
-        if s.newAwaiting > 0 { parts.append("\(plural(s.newAwaiting, "more item")) waiting on you") }
-        if s.movedEffects > 0 { parts.append(plural(s.movedEffects, "effect") + " moved") }
-        let lead = s.first ? "NEW" : "SINCE YOU LAST LOOKED, \(ageText(s.ago).uppercased()) AGO"
-        let body = parts.isEmpty ? "nothing moved" : parts.joined(separator: " · ")
-        let shown = s.changes.prefix(4)
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(lead).font(F.label).tracking(0.6).foregroundStyle(P.fg3)
-                if s.changes.isEmpty {
-                    Text(body).font(F.meta).foregroundStyle(s.anything ? P.fg : P.fg2).fixedSize(horizontal: false, vertical: true)
-                        .hint("Changes since you last looked", help)
-                }
-            }
-            ForEach(Array(shown)) { c in
-                ChangeRow(change: c, now: r.now, unseen: c.counts, help: help) { model.open($0) }
-            }
-            if s.changes.count > shown.count {
-                Button { model.open(Dive(pane: .changes)) } label: {
-                    Text("and \(s.changes.count - shown.count) more · open Changes").font(F.meta).foregroundStyle(P.teal)
-                }
-                .buttonStyle(.plain)
-                .hint("Open Changes", help)
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(P.card)
-        .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
-    }
-
-    // MARK: i-dream's own runs
-
-    /// The two runs that are i-dream's own, whoever starts them: the daily read and the weekly page.
-    private func ownRuns(_ r: Record) -> some View {
-        let daily = r.ownRuns.first { $0.name == "idream-daily" }
-        let weekly = r.ownRuns.first { $0.name == "idream-weekly" }
-        let page = r.runs.first
-        let pageAge = ageText(parseDate(page?.at).map { r.now.timeIntervalSince($0) })
-        return VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(text: "Last runs").padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 2)
-            if let daily { runRow("Daily read", daily, r, extra: daily.state == "done" ? tookText(daily.seconds) : daily.reason, Dive(pane: .runs)) }
-            if let weekly, weekly.state != "done" {
-                runRow("Weekly page", weekly, r, extra: weekly.reason, Dive(pane: .reader))
-            } else if let page {
-                runLine("Weekly page", dot: r.weeklyBroken == nil ? P.green : P.red, "\(page.week) · \(pageAge) ago · \(plural(r.findings.filter { $0.week == page.week }.count, "finding"))", Dive(pane: .reader))
-            }
-        }
-        .padding(.bottom, 6)
-        .overlay(alignment: .top) { Rectangle().fill(P.hair).frame(height: 0.5) }
-    }
-
-    private func runRow(_ title: String, _ j: StatusDoc.DailyRun.Job, _ r: Record, extra: String, _ d: Dive) -> some View {
-        let ago = parseDate(j.started).map { "\(ageText(r.now.timeIntervalSince($0))) ago" } ?? ""
-        let dot: Color = ["done": P.green, "failed": P.red, "held": P.amber, "running": P.amber][j.state] ?? P.fg3
-        return runLine(title, dot: dot, [j.state, ago, extra].filter { !$0.isEmpty }.joined(separator: " · "), d)
-    }
-
-    private func runLine(_ title: String, dot: Color, _ text: String, _ d: Dive) -> some View {
-        HoverRow(action: { model.open(d) }) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Dot(color: dot)
-                Text(title).font(F.body).foregroundStyle(P.fg)
-                Spacer(minLength: 6)
-                Text(text).font(F.meta).foregroundStyle(P.fg2).lineLimit(1).truncationMode(.tail)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 4)
-        }
-        .hint(title == "Daily read" ? "Open Cycles and runs" : "Open Reader", help)
-    }
-
-    private func tookText(_ s: Int) -> String { s < 120 ? "\(s) s" : "\(s / 60) min" }
-
-    // MARK: band: small constellation + the effect note
-
-    private func band(_ r: Record) -> some View {
-        HStack(spacing: 0) {
-            Constellation(patterns: r.compactPatterns, associations: r.associations, focus: nil, big: false,
-                          onSelect: { model.open(Dive(pane: .patterns, scope: .pattern($0.id))) }, help: help)
-                .frame(minHeight: 84)
-            VStack(alignment: .leading, spacing: 3) {
-                SectionLabel(text: "Do fixes work")
-                Button { model.open(Dive(pane: .landing)) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(r.fixVerdict.word).font(F.body).foregroundStyle(r.fixVerdict.sev == .none ? P.fg : P.sev(r.fixVerdict.sev))
-                        if r.fixes.judged > 0 {
-                            share("Fixed", r.fixes, P.teal)
-                            share("Unfixed", r.unfixed, P.fg3)
-                        } else {
-                            Text(r.fixVerdict.detail).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
-                        }
+    /// Things worth knowing that ask nothing of anyone, folded into one line.
+    @ViewBuilder private func notes(_ r: Record) -> some View {
+        // Fresh sources are the first figure above.
+        let rows = r.quiet.filter { $0.id != "fresh" }
+        if !rows.isEmpty {
+            MenuCard {
+                CardRow(action: { withAnimation(Motion.slow) { notesOpen.toggle() } }, tight: true) {
+                    HStack(spacing: 8) {
+                        Text(plural(rows.count, "note")).font(F.body).foregroundStyle(P.fg2)
+                        if rows.contains(where: { $0.sev == .warn }) { Dot(color: P.amber, size: 6) }
+                        Spacer(minLength: 6)
+                        Chevron(open: notesOpen)
                     }
                 }
-                .buttonStyle(LitButton())
-                .hint("Mistakes that came up less (opens Landing)", help)
-            }
-            .padding(.leading, 10).padding(.trailing, 14).padding(.vertical, 7)
-            .frame(width: 200, alignment: .leading)
-            .overlay(alignment: .leading) { Rectangle().fill(P.hair).frame(width: 0.5) }
-        }
-        .overlay(alignment: .bottom) { Rectangle().fill(P.hair).frame(height: 0.5) }
-    }
-
-    /// One side of the comparison: how many of these mistakes came up less.
-    @ViewBuilder private func share(_ name: String, _ n: (judged: Int, dropped: Int), _ color: Color) -> some View {
-        if n.judged > 0 {
-            HStack(spacing: 6) {
-                Text(name).frame(width: 46, alignment: .leading)
-                ShareBar(share: Double(n.dropped) / Double(n.judged), color: color)
-                Text("\(n.dropped) of \(n.judged)").monospacedDigit().frame(width: 50, alignment: .trailing)
-            }
-            .font(F.meta).foregroundStyle(P.fg2)
-        }
-    }
-
-    // MARK: ribbon
-
-    private func ribbon(_ r: Record) -> some View {
-        HStack(spacing: 0) {
-            box("antenna.radiowaves.left.and.right", "Signals", r.sources.count, "sources",
-                "\(r.count(.fresh)) fresh · \(r.count(.stale)) stale · \(r.eventsTotal.formatted()) events",
-                sev: !r.dead.isEmpty ? .bad : r.count(.stale) > 0 ? .warn : .ok, Dive(pane: .ledger),
-                !r.dead.isEmpty ? "Open Ledger: \(plural(r.dead.count, "dead source"))" : r.count(.stale) > 0 ? "Open Ledger: \(plural(r.count(.stale), "stale source"))" : "Open Ledger")
-            Connector(moving: r.since.newClusters > 0)
-            box("text.magnifyingglass", "Reader", r.findings.filter { $0.week == r.runs.first?.week }.count, "findings",
-                "\(r.runs.first?.week ?? "no run") · \(ageText(parseDate(r.runs.first?.at).map { r.now.timeIntervalSince($0) })) ago · \(r.awaitingItems) for you",
-                sev: r.weeklyBroken != nil ? .bad : r.awaitingItems > 0 ? .wait : .ok, Dive(pane: .reader),
-                r.weeklyBroken != nil ? "Open Reader: the weekly review failed" : r.awaitingItems > 0 ? "Open Reader: \(r.awaitingItems) waiting on you" : "Open Reader")
-            Connector(moving: r.since.newLanded > 0)
-            box("tray.and.arrow.down", "Landing", r.filed.count, "filed",
-                r.filedByStatus.prefix(2).map { "\($0.count) \($0.status)" }.joined(separator: " · "),
-                sev: r.landed.isEmpty ? .none : .ok, Dive(pane: .landing), "Open Landing")
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
-    }
-
-    private func box(_ icon: String, _ name: String, _ n: Int, _ noun: String, _ sub: String, sev: Sev, _ d: Dive, _ phrase: String) -> some View {
-        Button { model.open(d) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Image(systemName: icon).font(.system(size: 9)).foregroundStyle(P.fg3)
-                    SectionLabel(text: name)
-                    Spacer(minLength: 0)
-                    Dot(color: P.sev(sev), size: 7)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("\(n)").font(F.big).foregroundStyle(P.fg)
-                    Text(noun).font(F.meta).foregroundStyle(P.fg2)
-                }
-                Text(sub).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.horizontal, 9).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(P.card))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(P.hair, lineWidth: 0.5))
-        }
-        .buttonStyle(LitButton(pad: 0, radius: 8))
-        .hint(phrase, help)
-    }
-
-    // MARK: rows
-
-    private func group(_ title: String, _ rows: [Row], empty: String?, note: String? = nil,
-                       emptyProminent: Bool = false, footer: AnyView? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(text: title).padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 4)
-            if rows.isEmpty, let empty {
-                Text(empty).font(emptyProminent ? F.body : F.meta).foregroundStyle(emptyProminent ? P.fg : P.fg3)
-                    .padding(.horizontal, 14).padding(.bottom, 6)
-            }
-            if !rows.isEmpty, let note {
-                Text(note).font(F.meta).foregroundStyle(P.fg3).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14).padding(.bottom, 4)
-            }
-            ForEach(rows) { row in rowView(row) }
-            if let footer { footer.padding(.top, rows.isEmpty ? 0 : 4) }
-        }
-    }
-
-    private func rowView(_ row: Row) -> some View {
-        HoverRow(action: { model.open(row.dive) }) {
-            HStack(alignment: .top, spacing: 8) {
-                Dot(color: P.sev(row.sev)).padding(.top, 5)
-                    .hint(Self.sevPhrase(row.sev), help, rest: "Open \(row.dive.pane.title)")
-                Icon(name: row.icon, color: row.dim ? P.fg3 : P.fg2).padding(.top, 2)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.title).font(F.body).foregroundStyle(row.dim ? P.fg2 : P.fg).fixedSize(horizontal: false, vertical: true)
-                    Text(row.detail).font(F.meta).foregroundStyle(row.dim ? P.fg3 : P.fg2).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 6)
-                VStack(alignment: .trailing, spacing: 3) {
-                    if row.age != nil { AgeText(age: row.age, note: row.ageNote, now: model.record?.now, help: help, rest: "Open \(row.dive.pane.title)") }
-                    if let a = row.action, let url = row.url {
-                        Button { model.openURL(url) } label: {
-                            Text(a + " ›").font(F.meta.weight(.semibold)).foregroundStyle(P.blue)
-                        }.buttonStyle(.plain)
-                        .hint("Open the decision page", help, rest: "Open \(row.dive.pane.title)")
+                .hint(rows.map(\.title).joined(separator: ", "), help)
+                if notesOpen {
+                    ForEach(rows) { row in
+                        CardLine()
+                        attentionRow(row)
                     }
+                    .transition(.opacity)
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 6)
-            .overlay(alignment: .top) { Rectangle().fill(P.hair).frame(height: 0.5) }
-        }
-        .onHover { help.text = $0 ? "Open \(row.dive.pane.title)" : "" }
-    }
-
-    private static func sevPhrase(_ s: Sev) -> String {
-        switch s {
-        case .ok: "Fine"
-        case .wait: "Waiting on you"
-        case .warn: "Needs a look"
-        case .bad: "Failing"
-        case .none: "For your information"
         }
     }
 
     // MARK: empty
 
     @ViewBuilder private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Image(systemName: "moon.zzz").foregroundStyle(P.fg2)
-                Text("i-dream").font(F.title)
-            }
-            switch model.reading {
-            case .loading, .fresh, .stale: loadingSkeleton
-            case .unavailable(let why):
-                Label(why, systemImage: "minus.circle").font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
-                Text("Install i-dream, then open this menu again").font(F.meta).foregroundStyle(P.fg3)
-            case .failed(let why):
-                Label(why, systemImage: "xmark.octagon").font(F.meta).foregroundStyle(P.red).fixedSize(horizontal: false, vertical: true)
-                Button("Retry") { model.refresh() }.font(F.meta)
-            }
+        switch model.reading {
+        case .loading, .fresh, .stale: loadingSkeleton
+        case .unavailable(let why): standIn("Not installed", "Install i-dream, then open this menu again", why, "shippingbox.fill", P.fg3)
+        case .failed(let why): standIn("No reading", "i-dream did not answer", why, "exclamationmark.triangle.fill", P.red, retry: true)
         }
-        .padding(14)
     }
 
-    /// The menu drawn in grey at its real sizes: the strip, the next line and
-    /// three rows. The first read takes about 0.15 s, so it shows only when
-    /// that read is slow.
+    /// The headline when there is no reading: what is wrong, what to do, and the exact reason under it.
+    private func standIn(_ title: String, _ sub: String, _ why: String, _ icon: String, _ tint: Color, retry: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                HeroTile(icon: icon, tint: tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(F.hero).foregroundStyle(P.fg)
+                    Text(sub).font(F.heroSub).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            MenuCard {
+                cardNote(why)
+                if retry {
+                    CardLine()
+                    CardRow(action: { model.refresh() }, tight: true) {
+                        Label("Try again", systemImage: "arrow.clockwise").font(F.body).foregroundStyle(P.blue)
+                    }
+                    .hint("Read i-dream again", help)
+                }
+            }
+        }
+        .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 8)
+    }
+
+    /// The menu drawn in grey at its real sizes. The first read takes about
+    /// 0.15 s, so it shows only when that read is slow.
     private var loadingSkeleton: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                ForEach([62, 54, 58, 120], id: \.self) { SkeletonBar(width: CGFloat($0), height: 9) }
-            }
-            SkeletonBar(width: 250, height: 9)
-            ForEach(0..<3, id: \.self) { _ in
-                HStack(alignment: .top, spacing: 8) {
-                    Circle().fill(P.fg3.opacity(0.25)).frame(width: 7, height: 7).padding(.top, 3)
-                    VStack(alignment: .leading, spacing: 5) {
-                        SkeletonBar(width: 220, height: 10)
-                        SkeletonBar(width: 300, height: 8)
-                    }
-                    Spacer(minLength: 0)
-                    SkeletonBar(width: 28, height: 8)
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(P.fg3.opacity(0.25)).frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 7) {
+                    SkeletonBar(width: 110, height: 13)
+                    Busy(text: "Reading status")
                 }
             }
-            Busy(text: "Reading status", color: P.fg3)
+            .padding(.leading, 2).padding(.bottom, 4)
+            MenuCard {
+                HStack(spacing: 30) { ForEach(0..<3, id: \.self) { _ in SkeletonBar(width: 70, height: 16) } }.padding(12)
+            }
+            MenuCard {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        HStack { SkeletonBar(width: 90, height: 10); Spacer(); SkeletonBar(width: 80, height: 10) }
+                    }
+                }
+                .padding(12)
+            }
         }
+        .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 8)
         .afterDelay(1)
+    }
+}
+
+/// The headline's picture: white on the state's own colour.
+struct HeroTile: View {
+    var icon: String
+    var tint: Color
+    var body: some View {
+        Image(systemName: icon).font(.system(size: 18, weight: .medium)).foregroundStyle(.white)
+            .frame(width: 40, height: 40)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.65)], startPoint: .top, endPoint: .bottom)))
+    }
+}
+
+/// Seven days of dreaming: a bar a day, taller for more cycles that found
+/// something, a stub for a day with none.
+struct WeekOfDreams: View {
+    var cycles: [CycleMark]
+    var now: Date
+
+    var body: some View {
+        let cal = Calendar.current
+        let letters = DateFormatter().veryShortWeekdaySymbols ?? []
+        HStack(alignment: .bottom, spacing: 5) {
+            ForEach((0..<7).reversed(), id: \.self) { back in
+                let day = cal.date(byAdding: .day, value: -back, to: now) ?? now
+                let n = cycles.filter { $0.kind == "cycle" && $0.produced && cal.isDate($0.at, inSameDayAs: day) }.count
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .fill(n > 0 ? AnyShapeStyle(LinearGradient(colors: [P.violet, P.blue], startPoint: .top, endPoint: .bottom)) : AnyShapeStyle(P.fg3.opacity(0.35)))
+                        .frame(width: 9, height: n > 0 ? 10 + 6 * CGFloat(min(n, 3)) : 3)
+                    Text(letters[safe: cal.component(.weekday, from: day) - 1] ?? "")
+                        .font(.system(size: 10, weight: back == 0 ? .bold : .regular)).foregroundStyle(back == 0 ? P.fg : P.fg2)
+                }
+                .frame(width: 11, height: 44, alignment: .bottom)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A group on the panel: a light fill the popover's material shows through.
+struct MenuCard<Content: View>: View {
+    var title: String? = nil
+    var icon: String = ""
+    var tint: Color = P.fg2
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title {
+                HStack(spacing: 6) {
+                    Image(systemName: icon).font(.system(size: 11 * F.k, weight: .semibold)).foregroundStyle(tint)
+                    Text(title).font(F.meta.weight(.semibold)).foregroundStyle(P.fg2)
+                }
+                .padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 3)
+            }
+            content
+        }
+        .padding(.bottom, title == nil ? 0 : 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(P.glass))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5).allowsHitTesting(false))
+    }
+}
+
+/// A row in a card, clickable across its whole width.
+struct CardRow<Content: View>: View {
+    var action: () -> Void
+    var tight = false
+    @ViewBuilder var content: Content
+    var body: some View {
+        HoverRow(action: action) {
+            content.padding(.horizontal, 10).padding(.vertical, tight ? 6 : 9).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// The hairline between rows of one card, inset to the text.
+struct CardLine: View { var body: some View { Rectangle().fill(P.hair).frame(height: 0.5).padding(.leading, 10) } }
+
+struct Chevron: View {
+    var open = false
+    var body: some View {
+        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(P.fg2)
+            .rotationEffect(.degrees(open ? 90 : 0))
+    }
+}
+
+/// What a row is about, on a soft tile in its state's colour.
+struct IconTile: View {
+    var name: String
+    var tint: Color
+    var body: some View {
+        Image(systemName: name).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
+            .frame(width: 26, height: 26)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(0.16)))
     }
 }
 
@@ -675,19 +652,18 @@ private struct MenuFooter: View {
             Button { model.open(Dive(pane: .flow)) } label: { Label("Dashboard", systemImage: "moon.zzz").font(F.meta).fixedSize() }
                 .buttonStyle(LitButton()).foregroundStyle(P.fg2)
                 .hint("Open the dashboard window", help)
-            Button(action: openLogs) { Label("Logs", systemImage: "text.alignleft").font(F.meta).fixedSize() }
+            Button(action: openLogs) { Image(systemName: "text.alignleft").font(F.meta).accessibilityLabel("Logs") }
                 .buttonStyle(LitButton()).foregroundStyle(P.fg2)
                 .hint("Open today's daemon log", help)
             if help.text.isEmpty || overAge { readingAge.onHover { inside in overAge = inside; help.text = inside ? readingPhrase : "" } }
             Spacer(minLength: 6)
-            // One line at a small size, cut to fit, so a hover never changes the
-            // footer's height or pushes the panel wider than the window.
+            // Two short lines fit the footer's fixed height, so a hover never moves the panel.
             Text(help.text)
-                .font(.system(size: 10)).italic().foregroundStyle(P.fg3)
-                .lineLimit(1).truncationMode(.tail).frame(minWidth: 0, alignment: .trailing)
+                .font(F.meta).foregroundStyle(P.fg2).multilineTextAlignment(.trailing)
+                .lineLimit(2).frame(minWidth: 0, alignment: .trailing)
         }
         .padding(.horizontal, 14)
-        .frame(height: 32)
+        .frame(height: 36)
         .overlay(alignment: .top) { Rectangle().fill(P.hair).frame(height: 0.5) }
     }
 
@@ -703,64 +679,10 @@ private struct MenuFooter: View {
     @ViewBuilder private var readingAge: some View {
         switch model.reading {
         case .fresh(let at):
-            Text("read \(ageText(Date().timeIntervalSince(at))) ago").font(F.meta).foregroundStyle(P.fg3).fixedSize()
+            Text("read \(ageText(Date().timeIntervalSince(at))) ago").font(F.meta).foregroundStyle(P.fg2).fixedSize()
         case .stale(let at, let why):
             Text("as of \(ageText(Date().timeIntervalSince(at))): \(why)").font(F.meta).foregroundStyle(P.amber).fixedSize(horizontal: false, vertical: true)
         default: EmptyView()
         }
-    }
-}
-
-/// The arrow between two ribbon boxes. A pulse travels it only when data
-/// moved through that stage since the last look; under Reduce Motion the
-/// pulse is a still dot.
-struct Connector: View {
-    var moving: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    var body: some View {
-        ZStack {
-            Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(P.fg3)
-            if moving {
-                if reduce {
-                    Circle().fill(P.teal).frame(width: 5, height: 5).offset(y: -7)
-                } else {
-                    TimelineView(.animation(minimumInterval: 1 / 20)) { t in
-                        let f = t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6
-                        Circle().fill(P.teal).frame(width: 5, height: 5).offset(x: CGFloat(f) * 14 - 7, y: -7).opacity(f < 0.9 ? 1 : 0)
-                    }
-                }
-            }
-        }
-        .frame(width: 18)
-    }
-}
-
-/// One change, as a row: what kind, what happened, why, and a click that
-/// opens where it happened.
-struct ChangeRow: View {
-    var change: Change
-    var now: Date
-    var unseen: Bool
-    /// Set in the popover, where tooltips never show; the hints go to its footer.
-    var help: HoverHelp? = nil
-    var open: (Dive) -> Void
-
-    var body: some View {
-        Button { open(change.dive) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Dot(color: unseen ? P.amber : P.fg3, size: 6)
-                    .hint(unseen ? "Not seen yet" : "Seen", help, rest: "Open where it happened")
-                Text(change.kindWord.uppercased()).font(F.label).tracking(0.6).foregroundStyle(P.fg3).frame(width: 74, alignment: .leading)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(change.text).font(F.meta).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
-                    Text("because " + change.cause).font(F.meta).foregroundStyle(P.fg2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 6)
-                AgeText(age: now.timeIntervalSince(change.seen), now: now, help: help, rest: "Open where it happened")
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hint("Open where it happened", help)
     }
 }
