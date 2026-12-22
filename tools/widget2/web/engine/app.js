@@ -23,6 +23,8 @@ import * as listPane from "./list.js";
 import * as settingsPane from "./settings.js";
 import { themeFor, paletteFor, paletteHref } from "./looks.js";
 import * as searchOverlay from "./search.js";
+import * as keys from "./keys.js";
+import * as keySheet from "./key-sheet.js";
 
 const t0 = performance.now();
 const H = new URLSearchParams(location.hash.slice(1));
@@ -218,10 +220,18 @@ function command(name) {
   if (name.startsWith("pane:")) { search.close(); nav.go(name.slice(5)); return; }
   // Back steps out of an open search or card first, as Swift's goBack does.
   if (name === "back") { if (!search.back()) nav.goBack(); return; }
+  if (name === "forward") { search.close(); nav.goForward(); return; }
+  if (name === "find") { search.close(); if (!keys.findInPane()) search.open(); return; }
+  if (name === "keys") { keySheet.toggle(nav.pane()); return; }
   if (name === "search") { search.open(); return; }
   if (name === "toggleSearch") { search.toggle(); return; }
   if (name === "next" || name === "previous") { search.step(name === "next" ? 1 : -1); return; }
-  if (["zoomIn", "zoomOut", "fit"].includes(name) && nav.pane() === "patterns") patterns.command(name);
+  if (!["zoomIn", "zoomOut", "fit"].includes(name)) return;
+  // The map zooms; every other pane changes the size of its text.
+  if (nav.pane() === "patterns") { patterns.command(name); return; }
+  const sizes = Object.keys(SCALE), at = sizes.indexOf(prefs?.scale ?? "S");
+  const to = name === "fit" ? 0 : Math.max(0, Math.min(sizes.length - 1, at + (name === "zoomIn" ? 1 : -1)));
+  if (to !== at) bridge.post("ui.set", { key: "ui.scale", value: sizes[to] });
 }
 
 async function boot() {

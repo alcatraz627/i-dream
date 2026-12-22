@@ -24,6 +24,9 @@ enum P {
     static let card = dyn(0x2A2A2E, 0xFFFFFF, 0.94, 0.92)
     /// A card on the menu's system material: light enough that the blur shows through.
     static let glass = dyn(0xFFFFFF, 0xFFFFFF, 0.055, 0.62)
+    /// A menu bar panel's edge, and the warm tint that keeps its text readable over a bright wallpaper in light.
+    static let panelLine = dyn(0xFFFFFF, 0x000000, 0.13, 0.20)
+    static let panelTint = dyn(0x000000, 0xF7F3E8, 0, 0.30)
     static let card2 = dyn(0xFFFFFF, 0x000000, 0.10, 0.08)
     static let hair = dyn(0xFFFFFF, 0x000000, 0.10, 0.10)
     static let fg = dyn(0xECECF0, 0x1D1D1F)
@@ -138,7 +141,8 @@ struct Dot: View {
 /// Nil under Reduce Motion, so the change is instant.
 enum Motion {
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    static var fast: Animation? { reduced ? nil : .timingCurve(0.2, 0, 0, 1, duration: 0.13) }
+    static let fastTime = 0.13
+    static var fast: Animation? { reduced ? nil : .timingCurve(0.2, 0, 0, 1, duration: fastTime) }
     static var slow: Animation? { reduced ? nil : .timingCurve(0.2, 0, 0, 1, duration: 0.26) }
 }
 
@@ -178,6 +182,7 @@ struct HoverRow<Content: View>: View {
             .background(P.card2.opacity(hover ? 1 : 0))
             .animation(Motion.fast, value: hover)
             .onHover { hover = $0 }
+            .menuStop(action)
     }
 }
 
@@ -189,7 +194,7 @@ final class HoverHelp: ObservableObject {
 
 extension View {
     /// The phrase for what the pointer is over: the footer line when a
-    /// `HoverHelp` is given (the popover, where tooltips never show), a tooltip
+    /// `HoverHelp` is given (the menu, where tooltips never show), a tooltip
     /// otherwise. `rest` is what the line falls back to on leaving, for an
     /// element inside a row that has a phrase of its own.
     @ViewBuilder func hint(_ text: String, _ help: HoverHelp?, rest: String = "") -> some View {

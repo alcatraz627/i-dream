@@ -9,6 +9,8 @@ import * as store from "./store.js";
 const panes = {};
 let current = null;
 let back = [];
+/** The places Back stepped out of, for Forward. A new jump forgets them. */
+let ahead = [];
 const BACK_KEPT = 50;
 /** The state each pane was left in, by id, so a reopened window finds every pane as it was. */
 const left = {};
@@ -22,6 +24,7 @@ export const ported = (id) => (store.get("meta")?.ported ?? Object.keys(panes)).
 export const backStack = () => back.slice();
 export function setBackStack(b) { back = Array.isArray(b) ? b.slice(-BACK_KEPT) : []; }
 function remember() {
+  ahead = [];
   back.push({ pane: current, state: panes[current].capture() });
   if (back.length > BACK_KEPT) back.shift();
 }
@@ -38,6 +41,8 @@ export function onNavigate(fn) { onChange = fn; }
 function leave(next) {
   if (!current || current === next) return;
   left[current] = panes[current].capture();
+  // A control on the pane being left would keep the keyboard, and return would press it unseen.
+  if (panes[current].el?.contains(document.activeElement)) document.activeElement.blur();
   panes[current].hide();
 }
 
@@ -111,9 +116,22 @@ export async function dive(d) {
 export function goBack() {
   const prev = back.pop();
   if (!prev || prev.native) { bridge.post("nav.backOut"); return; }
-  // Swift hears where Back landed, as with any other step, so the View menu's zoom follows the pane.
-  if (current !== prev.pane) { leave(prev.pane); current = prev.pane; arrive(prev.pane); bridge.post("nav.pane", { pane: prev.pane }); onChange(prev.pane); }
-  panes[prev.pane].restore(prev.state);
+  ahead.push({ pane: current, state: panes[current].capture() });
+  land(prev);
+}
+
+/** ⌘]: the place the last Back left. Does nothing at the newest place. */
+export function goForward() {
+  const next = ahead.pop();
+  if (!next) return;
+  back.push({ pane: current, state: panes[current].capture() });
+  land(next);
+}
+
+function land(p) {
+  // Swift hears where the step landed, as with any other, so the View menu's zoom follows the pane.
+  if (current !== p.pane) { leave(p.pane); current = p.pane; arrive(p.pane); bridge.post("nav.pane", { pane: p.pane }); onChange(p.pane); }
+  panes[p.pane].restore(p.state);
 }
 
 export const paneApi = (id) => panes[id];

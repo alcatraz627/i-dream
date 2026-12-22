@@ -20,21 +20,17 @@ Everything on screen is one of these stages, with how fresh it is.
 
 ## The menu (the two-second view)
 
-It opens with the answers and keeps the machinery below them.
+It opens with the answer and keeps the machinery below it. Resting on the icon shows the headline and the next run without a click.
 
 | Part | What it tells you |
 |---|---|
-| Top line | Daemon alive (the dot on the left), last useful work, and one health word: calm, settled, restless or troubled. The word, its dot, the wave and the menu bar dot all come from the same broken items, so they never disagree |
-| `N for you · N stale · N broken` | What waits on you, sources gone quiet, and broken things. Each opens the pane it is about |
-| Next | The next scheduled run |
-| Since you last looked | What changed, each with its cause |
-| You | The weekly page, when one waits. Nothing else is listed here |
-| System | Broken things, and when they are checked again |
-| Last runs | i-dream's own daily read and weekly page: done or failed, when, how long |
+| Headline | One line, worst first: broken, for you, paused, to look at, or all is well. The week's dreaming stands beside it, a bar a day |
+| Needs someone | The weekly page when one waits, and anything broken, each opening the pane that explains it. Not drawn when there is nothing |
+| New since | What changed since you last looked. Point at one for its cause |
+| Sources, findings, fixes | What i-dream holds; each number opens its pane |
 | Do fixes work | Mistakes that came up less in the two weeks after a fix, beside mistakes that never had one. Mistakes fade on their own, so only the gap between the two bars counts for a fix |
-| Signals, Reader, Landing | The loop's three stages with counts |
-| Schedule | The daily run, its second try and the Tuesday run. **Run early** asks first, because those jobs spend your Claude usage. Open a row for its command and log |
-| Quiet | Things worth knowing that need nothing from you: a rising mistake with no gate, an error burst that has ended, a build in progress |
+| Runs on its own | The daily run, its second try and the Tuesday run. **Run early** asks first, because those jobs spend your Claude usage. Open a row for its command and log |
+| Notes | Things worth knowing that need nothing from you: a rising mistake with no gate, an error burst that has ended, a build in progress |
 
 ## The dashboard (the minutes view)
 
@@ -56,12 +52,15 @@ Each pane says what it is in one line; "about this view" beside the title explai
 
 | Key | Does |
 |---|---|
-| ⌘F | search everything |
+| ↑ ↓, or j k | move, in the menu too |
+| return / esc | open / close; in a search, esc clears it first |
+| ⌘K | search everything |
+| ⌘F, or / | search this pane |
 | ⌘1 to ⌘5 | Flow, Ledger, Patterns, Reader, Landing |
-| ⌘[ | back |
-| j / k | move |
-| return / esc | open / close |
-| / | search this pane |
+| ⌘[ and ⌘] | back and forward |
+| ⌘+ ⌘− ⌘0 | text size, or the map's zoom on Patterns |
+| ⌘, | settings |
+| ⌘/ | every key that works here |
 
 The menu bar number counts changes you have not seen yet; the dropdown lists each with its cause. Details: `docs/38-dashboard-power-user.md`.
 

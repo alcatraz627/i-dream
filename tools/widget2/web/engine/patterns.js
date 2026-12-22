@@ -57,7 +57,7 @@ export function create(root, theme, api) {
   const zoom = h("div", { class: "pt-zoom" },
     h("button", { title: "Zoom out (⌘-)", "aria-label": "Zoom out", data: { act: "zoomOut" }, on: { click: () => command("zoomOut") } }, "−"),
     h("button", { title: "Fit (⌘0)", "aria-label": "Fit", data: { act: "fit" }, on: { click: () => command("fit") } }, icon("system", 13)),
-    h("button", { title: "Zoom in (⌘=)", "aria-label": "Zoom in", data: { act: "zoomIn" }, on: { click: () => command("zoomIn") } }, "+"));
+    h("button", { title: "Zoom in (⌘+)", "aria-label": "Zoom in", data: { act: "zoomIn" }, on: { click: () => command("zoomIn") } }, "+"));
   const stage = h("div", { class: "pt-stage", data: { id: "pattern-map" } }, main, over, found, zoom, tip);
   const cardEl = h("div", { class: "desk-card", hidden: true });
   const listHead = h("h3", { class: "desk-h" });
@@ -470,7 +470,7 @@ export function create(root, theme, api) {
     f: () => { const c = sec?.categories?.[0]; if (!c) return; st.cats.has(c) ? st.cats.delete(c) : st.cats.add(c); refilter(); api.changed(); },
   };
   for (const [k, d] of Object.entries({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] })) {
-    paneKeys[k] = (e) => { if (e.altKey) { cam.pan(d[0] * 60, d[1] * 60); api.changed(); } else walk(...d); };
+    paneKeys[k] = (e) => { if (e.altKey) { cam.pan(d[0] * 60, d[1] * 60); api.changed(); } else if (st.sel < 0 && d[1]) moveCursor(d[1]); else walk(...d); };
   }
 
   return {

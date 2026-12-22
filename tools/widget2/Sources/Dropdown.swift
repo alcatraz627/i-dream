@@ -25,7 +25,7 @@ struct DropdownView: View {
     /// the rows redraws one line and not the whole menu.
     let help: HoverHelp
     var openLogs: () -> Void = {}
-    /// The popover's starting height; the cards scroll inside it. Nil in
+    /// The panel's starting height; the cards scroll inside it. Nil in
     /// the probe, which renders the whole thing.
     var height: CGFloat?
     /// The probe draws the default height whatever the owner last dragged to.
@@ -34,7 +34,7 @@ struct DropdownView: View {
     static let width: CGFloat = 372
     static let height: CGFloat = 540
 
-    /// The height the owner dragged the popover to; the grip at the bottom sets it.
+    /// The height the owner dragged the panel to; the grip at the bottom sets it.
     @AppStorage("ui.dropdownHeight") private var savedHeight: Double = Double(DropdownView.height)
     @State private var dragStart: Double?
     @State private var shown = ShownHeight()
@@ -54,8 +54,17 @@ struct DropdownView: View {
         self.openLogs = openLogs
     }
 
-    // The panel draws no backdrop of its own: the popover's system material shows through.
+    // The panel draws no backdrop of its own: the window under it does.
     var body: some View {
+        sized
+            .backgroundPreferenceValue(MenuStops.self) { stops in
+                let _ = model.cursor.stops = stops
+                Color.clear
+            }
+            .environmentObject(model.cursor)
+    }
+
+    @ViewBuilder private var sized: some View {
         // With little to list, the panel is only as tall as its rows.
         if let cap = liveHeight, model.record != nil {
             UpTo(height: cap) { panel }
@@ -70,7 +79,10 @@ struct DropdownView: View {
             if let r = model.record {
                 hero(r)
                 if height != nil {
-                    ScrollView { cards(r) }.frame(maxHeight: .infinity)
+                    ScrollViewReader { proxy in
+                        ScrollView { cards(r) }.background(FollowCursor(proxy: proxy))
+                    }
+                    .frame(maxHeight: .infinity)
                 } else {
                     cards(r)
                 }
@@ -83,7 +95,7 @@ struct DropdownView: View {
         .frame(width: Self.width)
     }
 
-    /// Drag to make the popover taller or shorter.
+    /// Drag to make the panel taller or shorter.
     private var grip: some View {
         Capsule().fill(P.fg3.opacity(0.5)).frame(width: 36, height: 4)
             .frame(maxWidth: .infinity).frame(height: 10)
@@ -115,36 +127,13 @@ struct DropdownView: View {
 
     // MARK: the headline
 
-    /// How i-dream is, in one line, worst first.
-    private func headline(_ r: Record) -> (title: String, sub: String, sev: Sev, icon: String, dive: Dive) {
-        let bad = r.system.filter { $0.sev == .bad }
-        let look = r.system.filter { $0.sev == .warn }
-        if !r.daemonRunning { return ("Not running", "No cycles until it starts", .bad, "moon.zzz.fill", Dive(pane: .flow)) }
-        if let first = bad.first {
-            return ("\(plural(bad.count, "thing")) broken", r.awaitingItems > 0 ? "\(plural(r.awaitingItems, "item")) for you too" : "Details below", .bad, "exclamationmark.triangle.fill", first.dive)
-        }
-        if r.awaitingItems > 0 {
-            return ("\(plural(r.awaitingItems, "item")) for you", "On the weekly page", .wait, "tray.full.fill", Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")))
-        }
-        if let paused = r.paused { return ("Paused", paused.isEmpty ? "In Switchboard" : paused, .none, "pause.fill", Dive(pane: .flow)) }
-        if let first = look.first {
-            return ("\(plural(look.count, "thing")) to look at", "Nothing is broken", .warn, "eye.fill", first.dive)
-        }
-        if r.outcomes == nil {
-            if model.verifying { return ("Checking", "Nothing so far", .none, "moon.stars.fill", Dive(pane: .flow)) }
-            if model.verifyError != nil { return ("Not checked", "The checks did not run", .warn, "questionmark", Dive(pane: .flow)) }
-        }
-        return ("All is well", "Nothing needs you", .ok, "moon.stars.fill", Dive(pane: .flow))
-    }
-
     private func hero(_ r: Record) -> some View {
-        let h = headline(r)
-        let tint = h.sev == .ok || h.sev == .none ? P.violet : P.sev(h.sev)
+        let h = model.headline(r)
         let checking = model.verifying && r.outcomes == nil
         return HStack(spacing: 12) {
             Button { model.open(h.dive) } label: {
                 HStack(spacing: 12) {
-                    HeroTile(icon: h.icon, tint: tint)
+                    HeroTile(icon: h.icon, tint: h.tint)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(h.title).font(F.hero).foregroundStyle(P.fg)
                             .fixedSize(horizontal: false, vertical: true)
@@ -154,6 +143,7 @@ struct DropdownView: View {
                 }
             }
             .buttonStyle(LitButton(pad: 5, radius: 10))
+            .menuStop(pad: 5, radius: 10) { model.open(h.dive) }
             .hint(r.mood.sentence, help)
             Spacer(minLength: 4)
             Button { model.open(Dive(pane: .flow)) } label: { WeekOfDreams(cycles: r.cycles, now: r.now) }
@@ -191,7 +181,7 @@ struct DropdownView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 6)
                         Button { model.refreshVerifyIfDue(force: true) } label: { Label("Try again", systemImage: "arrow.clockwise").font(F.meta).foregroundStyle(P.blue) }
-                            .buttonStyle(LitButton())
+                            .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { model.refreshVerifyIfDue(force: true) }
                             .hint(model.verifyError ?? "", help)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 8)
@@ -215,7 +205,7 @@ struct DropdownView: View {
                         Button { model.openURL(url) } label: {
                             Label(a, systemImage: "arrow.up.forward.square").font(F.meta.weight(.semibold)).foregroundStyle(P.blue)
                         }
-                        .buttonStyle(LitButton()).padding(.top, 3)
+                        .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { model.openURL(url) }.padding(.top, 3)
                         .hint("Open the decision page", help, rest: "Open \(row.dive.pane.title)")
                     }
                 }
@@ -362,11 +352,11 @@ struct DropdownView: View {
                 .hint(j.lastRun.map { "Last ran \(absoluteTime($0))" } ?? "Never run", help)
             HStack(spacing: 16) {
                 Button { withAnimation(Motion.slow) { model.requestRun(j) } } label: { Label("Run early", systemImage: "play") }
-                    .buttonStyle(LitButton()).disabled(off).opacity(off ? 0.5 : 1)
+                    .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { if !off { model.requestRun(j) } }.disabled(off).opacity(off ? 0.5 : 1)
                     .hint(runPhrase(j, started: started != nil), help)
                 if j.held != nil {
                     Button { model.cancelHold(j.name) } label: { Label("Cancel delay", systemImage: "xmark") }
-                        .buttonStyle(LitButton()).disabled(busy).opacity(busy ? 0.5 : 1)
+                        .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { if !busy { model.cancelHold(j.name) } }.disabled(busy).opacity(busy ? 0.5 : 1)
                         .hint(busy ? "Wait for the last request to finish" : "Run it at its usual time again", help)
                 } else if j.delayable && started == nil {
                     Menu {
@@ -402,11 +392,11 @@ struct DropdownView: View {
             HStack(spacing: 12) {
                 Button { model.confirmRun = nil; model.runJob(j.name, title: j.title.lowercased()) } label: {
                     Text("Run it now").font(F.meta.weight(.semibold)).foregroundStyle(P.blue)
-                }.buttonStyle(LitButton())
+                }.buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { model.confirmRun = nil; model.runJob(j.name, title: j.title.lowercased()) }
                 .hint("Start it and spend the tokens it names", help)
                 Button { model.confirmRun = nil } label: {
                     Text("Not now").font(F.meta).foregroundStyle(P.fg2)
-                }.buttonStyle(LitButton())
+                }.buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { model.confirmRun = nil }
                 .hint("Leave it on its schedule", help)
             }
         }
@@ -581,7 +571,7 @@ struct WeekOfDreams: View {
     }
 }
 
-/// A group on the panel: a light fill the popover's material shows through.
+/// A group on the panel: a light fill the panel's material shows through.
 struct MenuCard<Content: View>: View {
     var title: String? = nil
     var icon: String = ""
@@ -650,10 +640,10 @@ private struct MenuFooter: View {
     var body: some View {
         HStack(spacing: 14) {
             Button { model.open(Dive(pane: .flow)) } label: { Label("Dashboard", systemImage: "moon.zzz").font(F.meta).fixedSize() }
-                .buttonStyle(LitButton()).foregroundStyle(P.fg2)
+                .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { model.open(Dive(pane: .flow)) }.foregroundStyle(P.fg2)
                 .hint("Open the dashboard window", help)
             Button(action: openLogs) { Image(systemName: "text.alignleft").font(F.meta).accessibilityLabel("Logs") }
-                .buttonStyle(LitButton()).foregroundStyle(P.fg2)
+                .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5, openLogs).foregroundStyle(P.fg2)
                 .hint("Open today's daemon log", help)
             if help.text.isEmpty || overAge { readingAge.onHover { inside in overAge = inside; help.text = inside ? readingPhrase : "" } }
             Spacer(minLength: 6)
@@ -684,5 +674,38 @@ private struct MenuFooter: View {
             Text("as of \(ageText(Date().timeIntervalSince(at))): \(why)").font(F.meta).foregroundStyle(P.amber).fixedSize(horizontal: false, vertical: true)
         default: EmptyView()
         }
+    }
+}
+
+/// The menu's top line: how i-dream is, and where a click on it goes.
+struct Headline {
+    var title: String, sub: String, sev: Sev, icon: String, dive: Dive
+    init(_ title: String, _ sub: String, _ sev: Sev, _ icon: String, _ dive: Dive) {
+        (self.title, self.sub, self.sev, self.icon, self.dive) = (title, sub, sev, icon, dive)
+    }
+    var tint: Color { sev == .ok || sev == .none ? P.violet : P.sev(sev) }
+}
+
+extension AppModel {
+    /// How i-dream is, in one line, worst first.
+    func headline(_ r: Record) -> Headline {
+        let bad = r.system.filter { $0.sev == .bad }
+        let look = r.system.filter { $0.sev == .warn }
+        if !r.daemonRunning { return Headline("Not running", "No cycles until it starts", .bad, "moon.zzz.fill", Dive(pane: .flow)) }
+        if let first = bad.first {
+            return Headline("\(plural(bad.count, "thing")) broken", r.awaitingItems > 0 ? "\(plural(r.awaitingItems, "item")) for you too" : "Details below", .bad, "exclamationmark.triangle.fill", first.dive)
+        }
+        if r.awaitingItems > 0 {
+            return Headline("\(plural(r.awaitingItems, "item")) for you", "On the weekly page", .wait, "tray.full.fill", Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")))
+        }
+        if let paused = r.paused { return Headline("Paused", paused.isEmpty ? "In Switchboard" : paused, .none, "pause.fill", Dive(pane: .flow)) }
+        if let first = look.first {
+            return Headline("\(plural(look.count, "thing")) to look at", "Nothing is broken", .warn, "eye.fill", first.dive)
+        }
+        if r.outcomes == nil {
+            if verifying { return Headline("Checking", "Nothing so far", .none, "moon.stars.fill", Dive(pane: .flow)) }
+            if verifyError != nil { return Headline("Not checked", "The checks did not run", .warn, "questionmark", Dive(pane: .flow)) }
+        }
+        return Headline("All is well", "Nothing needs you", .ok, "moon.stars.fill", Dive(pane: .flow))
     }
 }

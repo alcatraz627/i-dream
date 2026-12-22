@@ -255,8 +255,11 @@ export function create(root, theme, api, paneId) {
     const n = Math.min(rows.length, cap());
     if (!n) return;
     st.cursor = Math.max(0, Math.min(n - 1, st.cursor + d));
-    render();
-    book.querySelector(".ls-row.cursor")?.scrollIntoView({ block: "nearest" });
+    // The mark moves and the rows stay, so holding an arrow down is as quick as the key repeats.
+    book.querySelector(".ls-row.cursor")?.classList.remove("cursor");
+    const row = book.querySelector(`.ls-row[data-i="${st.cursor}"]`);
+    row?.classList.add("cursor");
+    row?.scrollIntoView({ block: "nearest" });
     api.changed();
   }
 

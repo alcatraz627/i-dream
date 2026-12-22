@@ -73,17 +73,21 @@ enum SearchIndex {
     static let perKind = 6
 
     /// Every word typed must appear somewhere in the item, case ignored.
-    /// Title matches sort before matches found only in the detail.
+    /// An item whose id or whole title is what was typed comes first, and its kind with it;
+    /// then title matches, then matches found only in the detail.
     static func results(_ doc: IndexDoc?, _ query: String) -> [(kind: String, shown: [IndexEntry], total: Int)] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         guard let doc, !words.isEmpty else { return [] }
         let hits = doc.entries.filter { e in words.allSatisfy { e.haystack.contains($0) } }
         let byKind = Dictionary(grouping: hits, by: \.kind)
-        return kinds.compactMap { k in
+        let whole = words.joined(separator: " ")
+        func exact(_ e: IndexEntry) -> Bool { e.id.lowercased() == whole || e.titleLow == whole }
+        let named = kinds.filter { byKind[$0]?.contains(where: exact) ?? false }
+        return (named + kinds.filter { !named.contains($0) }).compactMap { k in
             guard let all = byKind[k], !all.isEmpty else { return nil }
-            let keyed = all.map { e in (e, words.allSatisfy { e.titleLow.contains($0) }) }
+            let keyed = all.map { e in (e, exact(e) ? 2 : words.allSatisfy { e.titleLow.contains($0) } ? 1 : 0) }
             let sorted = keyed.sorted { a, b in
-                if a.1 != b.1 { return a.1 }
+                if a.1 != b.1 { return a.1 > b.1 }
                 return (a.0.at ?? "") > (b.0.at ?? "")
             }.map(\.0)
             return (k, Array(sorted.prefix(perKind)), all.count)

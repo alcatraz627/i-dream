@@ -3,7 +3,7 @@
 Reader: an agent about to change the i-dream menu bar widget.
 
 `i-dream-bar` is a SwiftUI menu bar app. Its icon shows whether i-dream is
-alive. A click opens a popover with what moved and what waits on the owner, and
+alive. A click opens a panel with what moved and what waits on the owner, and
 the dashboard window holds everything else. It reads i-dream's status contract
 and never the daemon's internals; `docs/36-reading-the-widget.md` explains each
 row.
@@ -12,8 +12,10 @@ row.
 
 | Part | Code | Job |
 |---|---|---|
-| App | `Sources/App.swift`, `Sources/main.swift` | Status item, popover, dashboard window, app menu, Dock presence |
-| Views | `Sources/*View.swift` | The popover and dashboard panes |
+| App | `Sources/App.swift`, `Sources/main.swift` | Status item, dashboard window, app menu, Dock presence |
+| Panel | `Sources/AnchoredPanel.swift` | The flush panel under the icon, its keys, and the hover card |
+| Menu | `Sources/Dropdown.swift` | What the panel shows |
+| Dashboard | `Sources/WebDashboard.swift`, `web/` | The window and its page |
 | Probe | `Sources/Probe.swift`, `probe.sh` | Headless checks of the reading logic |
 | Checks | `checks/` | Readability and verdict checks |
 | Icon | `icon.svg`, `make-icon.sh`, `AppIcon.icns` | The app icon source and the `.icns` builder |
@@ -31,7 +33,7 @@ bash tools/widget2/make-icon.sh   # rebuild AppIcon.icns after editing icon.svg
 ## Before calling a change done
 
 1. `probe.sh` and the scripts in `checks/` pass.
-2. Install, then open the popover and the dashboard on the real screen, in dark
+2. Install, then open the menu and the dashboard on the real screen, in dark
    and light.
 
 ## Constraints
@@ -87,3 +89,5 @@ Menu and pane switches, measured on 2026-12-22 with `--menu-perf` and `--perf-sw
 | Flow to Sessions, Proposals | 25 to 28 ms | 14 to 16 ms |
 | Flow to Landing | 30 ms | 25 ms |
 | Refresh with new data | 26 ms | 15 ms |
+
+The lists lay out all of their first 200 rows, which costs 2 to 8 ms a switch. Skipping the rows below the fold (`content-visibility`) made the arrow keys lose the selected row and a click deep in a list jump.

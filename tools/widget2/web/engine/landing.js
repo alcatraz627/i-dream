@@ -199,8 +199,10 @@ export function create(root, theme, api) {
   function move(d) {
     if (!rows.length) return;
     st.cursor = Math.max(0, Math.min(rows.length - 1, st.cursor + d));
-    render();
-    book.querySelector(".ln-row.cursor")?.scrollIntoView({ block: "nearest" });
+    book.querySelector(".ln-row.cursor")?.classList.remove("cursor");
+    const row = book.querySelector(`.ln-row[data-i="${st.cursor}"]`);
+    row?.classList.add("cursor");
+    row?.scrollIntoView({ block: "nearest" });
     api.changed();
   }
 

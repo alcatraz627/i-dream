@@ -93,8 +93,11 @@ export function create(root, theme, api) {
 
   // ---- Controls ----
   function renderControls() {
+    // A field being typed in keeps the keyboard and its cursor when new data redraws the page around it.
+    const at = document.activeElement, field = [...fields.values()].includes(at) ? [at.selectionStart, at.selectionEnd] : null;
     const groups = sec?.loaded ? (sec.groups ?? []).map(group) : [];
     fill(content, h("div", { class: "st-groups" }, groups, windowGroup()));
+    if (field && at.isConnected && document.activeElement !== at) { at.focus(); at.setSelectionRange(...field); }
   }
 
   function card(id, ic, title, kids, note) {

@@ -2,34 +2,50 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The menu bar app: a status item that opens the dropdown in a popover on a
-/// left click and a short escape-hatch menu on a right click, plus the
-/// dashboard window the dropdown's rows dive into.
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSMenuItemValidation {
+/// The menu bar app: a status item that opens the menu in a panel on a left
+/// click and a short escape-hatch menu on a right click, shows a small card
+/// while the pointer rests on it, and the dashboard window the rows dive into.
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let model = AppModel()
     private var item: NSStatusItem!
-    private let popover = NSPopover()
+    /// The view pins its own height (default 540, draggable, remembered), so the
+    /// panel follows that and never grows to the screen's height.
+    private lazy var panel: AnchoredPanel = {
+        let host = NSHostingController(rootView: DropdownView(model: model, height: DropdownView.height, openLogs: { [weak self] in self?.openLogs() }).panelSurface())
+        host.sizingOptions = [.preferredContentSize]
+        let p = AnchoredPanel(host)
+        p.onKey = { [model] in model.cursor.take($0) }
+        p.onClose = { [weak self] in self?.panelClosed() }
+        return p
+    }()
+    /// The card a resting pointer shows. Made on first use; it never takes the mouse or the keyboard.
+    private lazy var card: AnchoredWindow = {
+        let w = AnchoredWindow()
+        w.ignoresMouseEvents = true
+        let host = NSHostingController(rootView: HoverCard(model: model).panelSurface(.toolTip))
+        host.sizingOptions = [.preferredContentSize]
+        w.contentViewController = host
+        return w
+    }()
+    private var cardWait: DispatchWorkItem?
     private lazy var dashboard: WebDashboard = MainActor.assumeIsolated {
         let web = Bundle.main.resourceURL?.appendingPathComponent("web") ?? URL(fileURLWithPath: "/nonexistent")
         let d = WebDashboard(model: model, root: web)
         d.onShow = { [weak self] in
             guard let self else { return }
-            if self.popover.isShown { self.popover.performClose(nil) }
+            self.panel.close()
             self.model.visible = true
             self.model.logOpen("dashboard")
         }
         d.onClose = { [weak self] in
             guard let self else { return }
-            self.model.visible = self.popover.isShown
+            self.model.visible = self.panel.isShown
         }
         return d
     }
     private var window: NSWindow? { MainActor.assumeIsolated { dashboard.window } }
     private var bag = Set<AnyCancellable>()
     private var dashboardSignal: DispatchSourceSignal?
-    /// The status item's summary, held back while the menu is open: it would cover the menu's header.
-    private var tooltip: String? { didSet { showTooltip() } }
-    private func showTooltip() { item.button?.toolTip = popover.isShown ? nil : tooltip }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if let mine = Bundle.main.bundleIdentifier,
@@ -45,18 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
             b.target = self
             b.action = #selector(clicked(_:))
             b.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            b.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
         }
-        popover.behavior = .transient
-        popover.animates = false
-        popover.delegate = self
-        // The view pins its own height (default 540, draggable, remembered),
-        // so the popover follows that and never grows to the screen's height.
-        let host = NSHostingController(rootView: DropdownView(model: model, height: DropdownView.height, openLogs: { [weak self] in self?.openLogs() }))
-        host.sizingOptions = [.preferredContentSize]
-        popover.contentViewController = host
         let refresh = NSMenuItem(title: "Refresh", action: #selector(menuRefresh), keyEquivalent: "r")
         refresh.target = self
-        AppMenu.install(appName: "i-dream", menus: [("File", [refresh]), ("Go", goItems()), ("View", viewItems())])
+        AppMenu.install(appName: "i-dream", settings: (self, #selector(menuSettings)), menus: [("File", [refresh]), ("Go", goItems()), ("View", viewItems())])
 
         // Every dive goes to the page, which draws every pane.
         model.webOpen = { [weak self] d in MainActor.assumeIsolated { self?.dashboard.open(d) } }
@@ -73,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
             .receive(on: RunLoop.main)
             .sink { [weak self] r, reading in
                 self?.item.button?.attributedTitle = StatusFace.title(r, reading: reading)
-                self?.tooltip = StatusFace.tooltip(r)
+                self?.item.button?.setAccessibilityHelp(StatusFace.tooltip(r))
             }
             .store(in: &bag)
 
@@ -84,24 +93,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
         applyAppearance(UserDefaults.standard.string(forKey: "ui.appearance"))
     }
 
+    // MARK: the icon
+
+    @objc func mouseEntered(with e: NSEvent) {
+        guard !panel.isShown else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, !self.panel.isShown, let b = self.item.button else { return }
+            self.card.anchor(below: b)
+            self.card.alphaValue = Motion.reduced ? 1 : 0
+            self.card.orderFrontRegardless()
+            if !Motion.reduced { NSAnimationContext.runAnimationGroup { $0.duration = Motion.fastTime; self.card.animator().alphaValue = 1 } }
+        }
+        cardWait = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+    }
+
+    @objc func mouseExited(with e: NSEvent) { hideCard() }
+
+    private func hideCard() {
+        guard let w = cardWait else { return }
+        w.cancel()
+        cardWait = nil
+        card.orderOut(nil)
+    }
+
     @objc private func clicked(_ sender: NSStatusBarButton) {
+        hideCard()
         if NSApp.currentEvent?.type == .rightMouseUp {
+            panel.close()
             item.menu = escapeMenu()
             item.button?.performClick(nil)
             item.menu = nil
             return
         }
-        if popover.isShown { popover.performClose(sender); return }
+        if panel.isShown { panel.close(); return }
         model.visible = true
         model.refresh()
         model.logOpen("dropdown")
-        // Left alone, a popover takes the menu bar's look, not the one the owner chose.
-        popover.appearance = NSApp.effectiveAppearance
-        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
-        // Tab still walks the rows; opening the menu alone puts a ring on none of them.
-        DispatchQueue.main.async { [popover] in popover.contentViewController?.view.window?.makeFirstResponder(nil) }
-        showTooltip()
+        model.cursor.clear()
+        panel.show(under: sender)
     }
 
     /// The right-click menu: the few things worth reaching without the
@@ -109,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
     private func escapeMenu() -> NSMenu {
         let m = NSMenu()
         m.addItem(withTitle: "Open Dashboard", action: #selector(menuDashboard), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: "").target = self
         m.addItem(withTitle: "Refresh Now", action: #selector(menuRefresh), keyEquivalent: "").target = self
         m.addItem(withTitle: "Open Today's Log", action: #selector(menuLogs), keyEquivalent: "").target = self
         if let p = model.record?.awaitingPages.first, p.url != nil {
@@ -126,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
     /// Open Dashboard and SIGUSR1: the owner's place, then Flow, unscoped.
     @objc private func menuDashboard() { MainActor.assumeIsolated { dashboard.open(Dive(pane: .flow)) } }
     @objc private func menuRefresh() { model.refresh() }
+    @objc private func menuSettings() { model.open(Dive(pane: .settings)) }
     @objc private func menuLogs() { openLogs() }
     @objc private func menuPage() { if let u = model.record?.awaitingPages.first?.url { model.openURL(u) } }
 
@@ -137,8 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
         NSWorkspace.shared.open(FileManager.default.fileExists(atPath: url.path) ? url : dir)
     }
 
-    func popoverDidClose(_ note: Notification) {
-        showTooltip()
+    private func panelClosed() {
         model.markLooked()
         model.visible = window?.isVisible ?? false
     }
@@ -156,8 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
         let rows: [(String, String, String, NSEvent.ModifierFlags)] = [
             ("Flow", "pane:flow", "1", .command), ("Ledger", "pane:ledger", "2", .command),
             ("Patterns", "pane:patterns", "3", .command), ("Reader", "pane:reader", "4", .command),
-            ("Landing", "pane:landing", "5", .command), ("Back", "back", "[", .command),
-            ("Search Everything", "search", "f", .command), ("Toggle Search", "toggleSearch", "k", .command),
+            ("Landing", "pane:landing", "5", .command), ("Back", "back", "[", .command), ("Forward", "forward", "]", .command),
+            ("Search Everything", "toggleSearch", "k", .command), ("Find in This View", "find", "f", .command),
             ("Next Result", "next", "g", .command), ("Previous Result", "previous", "g", [.command, .shift]),
         ]
         return rows.map { title, name, key, mods in
@@ -170,10 +201,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
     }
 
     private func viewItems() -> [NSMenuItem] {
-        [("Zoom In", "zoomIn", "="), ("Zoom Out", "zoomOut", "-"), ("Fit", "fit", "0")].map { title, name, key in
+        [("Bigger", "zoomIn", "+"), ("Bigger", "zoomIn", "="), ("Smaller", "zoomOut", "-"), ("Normal Size", "fit", "0"), ("Show Keys", "keys", "/")].map { title, name, key in
             let it = NSMenuItem(title: title, action: #selector(goCommand(_:)), keyEquivalent: key)
             it.representedObject = name
             it.target = self
+            // ⌘= is ⌘+ without the shift key: it works and is not listed twice.
+            if key == "=" { it.isHidden = true; it.allowsKeyEquivalentWhenHidden = true }
             return it
         }
     }
@@ -181,14 +214,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
     @objc private func goCommand(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
         MainActor.assumeIsolated {
-            if dashboard.web != nil { dashboard.command(name); return }
-            if name.hasPrefix("pane:"), let p = Pane(rawValue: String(name.dropFirst(5))) { model.open(Dive(pane: p)) }
+            // From the menu, a pane's key opens the window on it.
+            if name.hasPrefix("pane:"), panel.isShown || dashboard.web == nil {
+                if let p = Pane(rawValue: String(name.dropFirst(5))) { model.open(Dive(pane: p)) }
+                return
+            }
+            if panel.isShown || dashboard.web == nil { dashboard.show() }
+            dashboard.command(name)
         }
     }
 
-    /// Zoom is for the pattern map; it is greyed out on every other pane.
+    /// The size keys zoom the pattern map and change the text everywhere else, and the menu says which.
+    /// With the window closed only a pane's own item and the search work, and each opens it.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard let name = item.representedObject as? String, ["zoomIn", "zoomOut", "fit"].contains(name) else { return true }
-        return MainActor.assumeIsolated { dashboard.web != nil && dashboard.lastPane == "patterns" }
+        guard let name = item.representedObject as? String else { return true }
+        return MainActor.assumeIsolated {
+            let map = dashboard.lastPane == "patterns"
+            switch name {
+            case "zoomIn": item.title = map ? "Zoom In" : "Bigger"
+            case "zoomOut": item.title = map ? "Zoom Out" : "Smaller"
+            case "fit": item.title = map ? "Fit the Map" : "Normal Size"
+            default: break
+            }
+            return name.hasPrefix("pane:") || name == "toggleSearch" || dashboard.web != nil
+        }
     }
 }

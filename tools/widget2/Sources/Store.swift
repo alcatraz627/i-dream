@@ -45,6 +45,8 @@ final class AppModel: ObservableObject {
     /// What the last job action said, success or failure.
     @Published var jobNote: (text: String, failed: Bool)?
     let help = HoverHelp()
+    /// Where the arrow keys are in the menu.
+    let cursor = MenuCursor()
     let settings = SettingsModel()
 
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }

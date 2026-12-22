@@ -1,5 +1,4 @@
-// Search everything: ⌘F opens it over the window on the last query, ⌘K
-// toggles it, ⌘G and ⇧⌘G step through the last search's results without it.
+// Search everything: ⌘K opens it over the window on the last query and closes it, ⌘G and ⇧⌘G step through the last search's results without it.
 // Results come from the whole index, grouped by kind, six to a kind; return
 // opens a result where it lives, or in the detail card when no pane carries
 // it. The card's links follow on through the index, and esc steps back along
@@ -19,12 +18,12 @@ import { detailCard } from "./detail-card.js";
 
 const clamp = (v, n) => Math.max(0, Math.min(v, Math.max(0, n - 1)));
 const PLACEHOLDER = "search everything: a pattern, slug, proposal, session, any word";
-const HELP = "Type any part of anything. ↑ ↓ move, return opens, esc closes, ⌘G and ⇧⌘G step through results later.";
+const HELP = "Type any part of anything. ↑ ↓ move, return opens, esc clears then closes, ⌘G and ⇧⌘G step through results later.";
 
 export function create(root, api) {
   const st = { open: false, query: "", selected: 0, detail: null, trail: [] };
   let groups = [], flat = [], computedFor = null;
-  let waitSince = null, waitTimer = 0, saveTimer = 0, openedAt = 0, pendingCard = null;
+  let waitSince = null, waitTimer = 0, saveTimer = 0, openedAt = 0, pendingCard = null, cameFrom = null;
 
   const input = h("input", { id: "so-q", type: "search", placeholder: PLACEHOLDER, autocomplete: "off", spellcheck: "false", "aria-label": "Search everything" });
   const clearBtn = h("button", { class: "so-clear", title: "Clear the search", "aria-label": "Clear the search", data: { act: "clear-search" } }, icon("close", 13));
@@ -111,6 +110,7 @@ export function create(root, api) {
   function open({ keepQuery = true } = {}) {
     if (keepQuery && !st.query) { st.query = store.get("meta")?.lastSearch ?? ""; }
     input.value = st.query;
+    if (!st.open) cameFrom = el.contains(document.activeElement) ? null : document.activeElement;
     st.open = true; st.detail = null; st.trail = [];
     openedAt = performance.now();
     el.hidden = false;
@@ -130,6 +130,9 @@ export function create(root, api) {
     clearTimeout(waitTimer);
     waitSince = null;
     if (el.contains(document.activeElement)) document.activeElement.blur();
+    // The keyboard goes back to where it was, a half-filled field included. An opened result takes it from there.
+    if (cameFrom?.isConnected && cameFrom !== document.body && cameFrom.offsetParent) cameFrom.focus();
+    cameFrom = null;
   }
 
   /** ⌘G and ⇧⌘G: the next or previous result of the last search, opened, without the panel unless it has no pane. */
@@ -165,7 +168,9 @@ export function create(root, api) {
         if (!st.detail && flat[st.selected]) openResult(flat[st.selected]);
         return "took";
       case "Escape":
-        if (st.detail) { st.detail = st.trail.pop() ?? null; render(); } else close();
+        if (st.detail) { st.detail = st.trail.pop() ?? null; render(); }
+        // The first esc clears what is typed, the second leaves.
+        else if (st.query) { setQuery("", true); input.focus(); } else close();
         return "took";
       default:
         // Letters go to the search field wherever the focus is inside the panel.
@@ -195,8 +200,17 @@ export function create(root, api) {
   function row(e, i) {
     return h("button", { class: ["so-row", i === st.selected && "sel"], title: e.title, data: { uid: e.uid, i: String(i) },
       on: { click: () => { st.selected = i; openResult(e); } } },
-      h("span", { class: "so-title" }, e.title),
-      h("span", { class: "so-detail" }, e.detail));
+      h("span", { class: "so-title" }, marked(e.title)),
+      h("span", { class: "so-detail" }, marked(e.detail)));
+  }
+
+  /** The text with every typed word marked where it matched. */
+  function marked(text) {
+    const words = st.query.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!words.length || !text) return text;
+    // A longer word goes first, so "reviewer" is not cut short by "review".
+    words.sort((a, b) => b.length - a.length);
+    return text.split(new RegExp(`(${words.join("|")})`, "gi")).map((part, i) => (i % 2 ? h("mark", {}, part) : part));
   }
 
   function renderNote() {

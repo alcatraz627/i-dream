@@ -76,6 +76,8 @@ enum Probe {
         renderStatusItem(m.record, m.reading, appearance, out.appendingPathComponent("status-item-\(tag).png"))
         render(DropdownView(model: m, height: DropdownView.height), appearance, out.appendingPathComponent("dropdown-\(tag).png"))
         youOnScreen("first", m)
+        render(HoverCard(model: m), appearance, out.appendingPathComponent("hover-card-\(tag).png"), width: 290)
+        panelChecks(model(status, reader), appearance, tag, out, &log)
 
         // The same dropdown while someone is changing i-dream (source newer than
         // the installed build): the first-look check reads this one too.
@@ -606,6 +608,60 @@ enum Probe {
         try? text.write(to: out.appendingPathComponent("drive-\(tag).txt"), atomically: true, encoding: .utf8)
         print(text, terminator: "")
         return Int32(log.filter { $0.hasPrefix("FAIL") }.count)
+    }
+
+    /// The panel as a window: where it hangs, that it grows downward, and what the keys do.
+    /// It stays far off every screen and is sent its keys directly, so it never takes the keyboard.
+    private static func panelChecks(_ m: AppModel, _ ap: NSAppearance, _ tag: String, _ out: URL, _ log: inout [String]) {
+        var opened: [Dive] = []
+        m.webOpen = { opened.append($0) }
+        let host = NSHostingController(rootView: DropdownView(model: m, height: DropdownView.height, heightOverride: 900).background(P.bg))
+        host.sizingOptions = [.preferredContentSize]
+        let panel = AnchoredPanel(host)
+        var closed = 0
+        panel.onClose = { closed += 1 }
+        panel.onKey = { m.cursor.take($0) }
+        let win = panel.window
+        win.appearance = ap
+        win.alphaValue = 0
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.15)); win.contentView?.layoutSubtreeIfNeeded() }
+        settle()
+        let icon = NSRect(x: -20000, y: -3000, width: 30, height: 24), area = NSRect(x: -21000, y: -5000, width: 2000, height: 2000)
+        win.hang(from: icon, in: area)
+        win.orderFrontRegardless()
+        settle()
+        func check(_ ok: Bool, _ what: String, _ detail: String) { log.append("\(ok ? "PASS" : "FAIL") panel: \(what) (\(detail))") }
+        func press(_ code: UInt16, _ chars: String = "") {
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: win.windowNumber, context: nil,
+                                        characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) { win.sendEvent(e) }
+            settle()
+        }
+        let top = win.frame.maxY, before = win.frame.height
+        check(top == icon.minY - 5 && abs(win.frame.midX - icon.midX) < 1, "hangs centred just under the icon", "top \(top), centre \(win.frame.midX)")
+        m.openJobs = Set((m.record?.jobs ?? []).prefix(1).map(\.name))
+        settle(); settle()
+        check(win.frame.height > before && win.frame.maxY == top, "an opened row grows it downward", "\(before) to \(win.frame.height), top \(win.frame.maxY)")
+        win.hang(from: NSRect(x: area.maxX - 30, y: -3000, width: 30, height: 24), in: area)
+        check(win.frame.maxX <= area.maxX, "stays on the screen beside the edge", "right \(win.frame.maxX) of \(area.maxX)")
+
+        let stops = m.cursor.stops
+        press(125)
+        let first = m.cursor.at
+        press(125)
+        let second = m.cursor.at
+        press(126)
+        check(stops.count > 5 && first == stops.first?.id && second == stops[1].id && m.cursor.at == first, "down, down, up moves through the rows in order", "\(stops.count) rows")
+        press(36, "\r")
+        check(opened.count == 1 && opened.first?.pane == m.record.map { m.headline($0).dive.pane }, "return opens the row the arrows are on", "\(opened.map(\.pane.rawValue))")
+        for _ in 0..<(stops.count + 3) { press(125) }
+        check(m.cursor.at == m.cursor.stops.last?.id, "down stops at the last row", "\(m.cursor.stops.count) rows")
+        for _ in 0..<4 { press(126) }
+        if let v = win.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            ap.performAsCurrentDrawingAppearance { v.cacheDisplay(in: v.bounds, to: rep) }
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("panel-arrows-\(tag).png"))
+        }
+        press(53, "\u{1b}")
+        check(!win.isVisible && closed == 1, "one esc closes it, with a row open", "closed \(closed) time")
     }
 
     /// How long the menu takes, on a window far off every screen: the first build, a second

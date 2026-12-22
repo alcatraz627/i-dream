@@ -74,8 +74,13 @@ export function create(root, theme, api) {
     }
   }
 
-  // Changes has no keys of its own (`AppModel.handleKey` gives it none): rows are reached with Tab.
-  const paneKeys = {};
+  /** The keyboard goes from row to row; return then presses the row it is on. */
+  function move(d) {
+    const rows = [...list.querySelectorAll(".ch-row")];
+    const at = rows.indexOf(document.activeElement);
+    rows[at < 0 ? (d > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + d))]?.focus();
+  }
+  const paneKeys = { j: () => move(1), k: () => move(-1) };
 
   return {
     el,

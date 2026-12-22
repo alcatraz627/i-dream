@@ -57,7 +57,7 @@ export const cycleTrack = {
             stamps.set(c.id, st);
             return st;
           }));
-        r.el = h("div", { class: ["slip-row", r.day.today && "today"] }, h("span", { class: "dlabel" }, r.day.today ? `${r.day.label} · today` : r.day.label), r.line);
+        r.el = h("div", { class: ["slip-row", r.day.today && "today"] }, h("span", { class: "dlabel" }, r.day.today ? "today" : r.day.label), r.line);
         rowsEl.append(r.el);
       }
     }

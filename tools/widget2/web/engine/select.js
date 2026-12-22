@@ -178,10 +178,15 @@ export function searchResults(idx, query) {
     if (!byKind.has(e.kind)) byKind.set(e.kind, []);
     byKind.get(e.kind).push(e);
   }
-  return SEARCH_KINDS.filter((k) => byKind.get(k)?.length).map((k) => {
+  // An item whose id or whole title is what was typed comes first, and its kind with it.
+  const whole = words.join(" ");
+  const exact = (e) => e.id.toLowerCase() === whole || e.titleLow === whole;
+  const kinds = SEARCH_KINDS.filter((k) => byKind.get(k)?.length);
+  const named = new Set(kinds.filter((k) => byKind.get(k).some(exact)));
+  return [...kinds.filter((k) => named.has(k)), ...kinds.filter((k) => !named.has(k))].map((k) => {
     const all = byKind.get(k);
-    const keyed = all.map((e) => ({ e, t: words.every((w) => e.titleLow.includes(w)) }));
-    keyed.sort((a, b) => (a.t !== b.t ? (a.t ? -1 : 1) : ((b.e.at ?? "") > (a.e.at ?? "") ? 1 : (b.e.at ?? "") < (a.e.at ?? "") ? -1 : a.e.n - b.e.n)));
+    const keyed = all.map((e) => ({ e, t: exact(e) ? 2 : words.every((w) => e.titleLow.includes(w)) ? 1 : 0 }));
+    keyed.sort((a, b) => (a.t !== b.t ? b.t - a.t : ((b.e.at ?? "") > (a.e.at ?? "") ? 1 : (b.e.at ?? "") < (a.e.at ?? "") ? -1 : a.e.n - b.e.n)));
     return { kind: k, shown: keyed.slice(0, PER_KIND).map((x) => x.e), total: all.length };
   });
 }

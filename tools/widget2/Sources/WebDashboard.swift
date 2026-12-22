@@ -48,6 +48,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     private var readyWatch: DispatchWorkItem?
     /// The pane the page last said it shows.
     private(set) var lastPane = "flow"
+    private var waitingCommand: String?
 
     /// Called on every open, and after the window has closed.
     var onShow: (() -> Void)?
@@ -340,6 +341,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         pending = []
         handedDives = 0
         displayed = false
+        waitingCommand = nil
         readyWatch?.cancel()
         readyWatch = nil
         note("closed")
@@ -360,6 +362,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
 
     /// A menu command, by name, for the page: `pane:flow`, `back`, `search`, `zoomIn`.
     func command(_ name: String) {
+        // One asked for while the page is still loading runs once it is up.
+        guard web != nil, ready else { waitingCommand = name; return }
         web?.callAsyncJavaScript("app.command(n)", arguments: ["n": name], in: nil, in: .page) { _ in }
     }
 
@@ -456,6 +460,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             pending = []
             handedDives = 0
             queued.forEach { send($0) }
+            if let c = waitingCommand { waitingCommand = nil; command(c) }
         case "loadFailed":
             showFailed("data \(a["status"] as? Int ?? 0)")
             replyHandler(ok, nil)

@@ -91,6 +91,22 @@ window.__drive = async function (name, expected, opts = {}) {
   function keyMap(P, paneName, fieldId) {
     document.body.focus();
     let moved = false;
+    // ↓ then ↑ ends where j then k does.
+    const step = (a, b) => { key(a, document.body); const x = JSON.stringify(P.state()); key(b, document.body); return x + JSON.stringify(P.state()); };
+    key("j", document.body); key("k", document.body);
+    const letters = step("j", "k"), arrows = step("ArrowDown", "ArrowUp");
+    ok(letters === arrows, `the arrows move the list on ${paneName} as j and k do`);
+    // The third row opened and closed: the next arrow goes on to the fourth.
+    P.clear?.(); document.body.focus();
+    if ((P.state().rows?.length ?? 0) > 3 && "cursorId" in P.state()) {
+      for (let i = 0; i < 40; i++) key("ArrowUp", document.body);
+      const ids = [P.state().cursorId];
+      for (let i = 0; i < 3; i++) { key("ArrowDown", document.body); ids.push(P.state().cursorId); }
+      key("ArrowUp", document.body);
+      key("Enter", document.body); key("Escape", document.body); key("ArrowDown", document.body);
+      ok(new Set(ids).size === 4 && P.state().cursorId === ids[3], `the third row on ${paneName} opened and closed, then down: the fourth is selected`, `${ids.indexOf(P.state().cursorId) + 1}`);
+    } else out.push(`NOTE ${paneName} says no cursor row: opening and closing the third row not exercised`);
+    P.clear?.();
     for (const k of ["j", "j", "k", "Enter", "Escape", "/", "f"]) {
       // The active element goes under its own key: Landing's state has a "focus" (its open row).
       const before = JSON.stringify({ ...P.state(), activeId: document.activeElement?.id ?? "" });
@@ -144,6 +160,13 @@ window.__drive = async function (name, expected, opts = {}) {
         `${got.map((g) => `${g.kind} ${g.total}`).join(", ") || "none"}; want ${want.map((g) => `${g.kind} ${g.total}`).join(", ") || "none"}${badHome.length ? `; homes differ for ${badHome.slice(0, 3)}` : ""}; note "${note}"`);
     }
     if (!(expected.searchStates || []).length) out.push("FAIL no searchStates in the fixture");
+    // An exact name is the first result, selected and marked, whatever its kind: the item is taken from a kind that is drawn late.
+    const named = idx.entries.find((e) => e.kind === "source" && !idx.entries.some((x) => x.kind !== "source" && (x.id === e.id || x.titleLow === e.id)));
+    if (named) {
+      Q.setQuery(named.id);
+      const top = document.querySelector(".so-row");
+      ok(top?.dataset.uid === named.uid && top.classList.contains("sel") && !!top.querySelector("mark"), "an exact name is the first result, selected and marked", `${named.uid}: ${top?.dataset.uid}`);
+    } else out.push("NOTE no source id is its own: the exact-name order not exercised");
     const rs = expected.resolveStates || [];
     const badResolve = rs.filter((x) => Q.resolve(x.id) !== x.resolves || Q.first(x.id) !== x.first);
     ok(rs.length > 0 && !badResolve.length, `ids resolve as Swift resolves them (${rs.length} ids, shared across kinds and linked)`, badResolve.slice(0, 3).map((x) => `${x.id}: ${Q.resolve(x.id)} want ${x.resolves}`).join("; "));
@@ -200,9 +223,10 @@ window.__drive = async function (name, expected, opts = {}) {
         const t1 = Q.state();
         key("Escape", document.getElementById("so-q")); const t2 = Q.state();
         key("Escape", document.getElementById("so-q")); const t3 = Q.state();
+        key("Escape", document.getElementById("so-q")); const tc = Q.state();
         key("Escape", document.getElementById("so-q")); const t4 = Q.state();
-        ok(t1.trail.length === 1 && t1.detail !== assoc.uid && t2.detail === assoc.uid && t3.detail === null && t3.open && !t4.open,
-          "a link to another card follows on; esc steps back to the first card, then to the results, then closes", `${t1.detail} -> ${t2.detail} -> ${t3.detail} -> open ${t4.open}`);
+        ok(t1.trail.length === 1 && t1.detail !== assoc.uid && t2.detail === assoc.uid && t3.detail === null && t3.open && t3.query && tc.open && tc.query === "" && !t4.open,
+          "a link to another card follows on; esc steps back to the first card, to the results, clears the search, then closes", `${t1.detail} -> ${t2.detail} -> ${t3.detail} -> open ${t4.open}`);
       } else out.push("NOTE no link in the card names another item without a pane: the card trail not exercised");
       // ⌘[ steps out of a card first: with a query behind it, to the results; a card opened from a chip, closed.
       S.open({ keepQuery: false }); Q.setQuery(assoc.id); Q.select(+document.querySelector(`.so-row[data-uid="${CSS.escape(assoc.uid)}"]`)?.dataset.i);
@@ -252,6 +276,28 @@ window.__drive = async function (name, expected, opts = {}) {
     A.command("back"); const p1 = A.pane();
     A.command("back"); const p2 = A.pane();
     ok(p1 === "ledger" && p2 === "flow", "⌘[ steps back across the page's panes: Reader, Ledger, Flow", `${p1}, ${p2}`);
+    // ⌘] walks forward again, until a new jump forgets the way.
+    A.command("forward"); const f1 = A.pane();
+    A.command("forward"); A.command("forward"); const f2 = A.pane();
+    A.command("back"); A.command("pane:landing"); A.command("forward"); const f3 = A.pane();
+    ok(f1 === "ledger" && f2 === "reader" && f3 === "landing", "⌘] steps forward to Ledger, then Reader, and stops; a new jump forgets it", `${f1}, ${f2}, ${f3}`);
+
+    // ⌘/ lists the pane's keys and closes on a second press; ⌘F goes to the pane's own search; the size keys change the text off the map.
+    A.command("keys");
+    const sheet = document.querySelector("dialog.keysheet"), listed = sheet?.textContent ?? "";
+    const up = !!sheet?.open; A.command("keys");
+    ok(up && !sheet.open && ["⌘]", "⌘,", "⌘/", "↑"].every((k) => listed.includes(k)), "⌘/ shows the keys, and again closes them");
+    A.command("find");
+    ok(document.activeElement?.id === "ln-q" && !Q.state().open, "⌘F puts the keyboard in the pane's search", document.activeElement?.id);
+    document.activeElement.blur();
+    A.command("pane:changes"); A.command("find");
+    ok(Q.state().open, "⌘F opens search everything where the pane has no search of its own");
+    S.close();
+    const size = A.store.get("prefs")?.scale ?? "S";
+    let z = mark(); A.command("zoomIn");
+    const asked = since(z).find((a) => a.action === "ui.set" && a.args.key === "ui.scale")?.args.value;
+    ok(asked === { S: "M", M: "L", L: undefined }[size], "⌘+ makes the text one size bigger", `${size} -> ${asked}`);
+    A.command("pane:flow");
 
     // A slow answer for an older version never replaces a newer one that landed first (browser lane: the fixture bridge holds each answer).
     if (window.webkit?.messageHandlers?.idream) out.push("NOTE late index answers are driven in the browser lane only (the app's scheme handler answers at once)");
@@ -712,6 +758,9 @@ window.__drive = async function (name, expected, opts = {}) {
       f().focus(); f().value = "123";
       key("Escape", f());
       ok(document.activeElement !== f() && f().value === "123", "Esc leaves the field and keeps the text", f().value);
+      f().focus(); A.settings.demo(A.store.get("settings"));
+      ok(document.activeElement === f() && f().value === "123", "a refresh while typing keeps the keyboard in the field", f().value);
+      f().blur();
       S.demo({ ...sec, revision: sec.revision + 1 });
       ok(S.field(num.key).value === num.value, "a new revision from Swift puts the field back to the saved value", S.field(num.key).value);
       S.demo(A.store.get("settings"));
@@ -807,11 +856,14 @@ window.__drive = async function (name, expected, opts = {}) {
     }
     for (const [k, n] of seen) ok(!bad.some((b) => b.endsWith(`-> ${k}`)), `change rows dive to ${k} and land${ported.includes(k.split(" ")[0]) ? " visible" : " (native, scoped)"}`, `${n} rows`);
     if (bad.length) out.push(`FAIL change rows that did not land: ${bad.slice(0, 5).join("; ")}`);
-    // Changes has no keys of its own: j does nothing.
+    // ↑ ↓ walk the rows.
     A.command("pane:changes");
-    const before = A.pane();
-    key("j", document.body);
-    ok(A.pane() === before && before === "changes", "Changes takes no pane keys");
+    const at = () => [...document.querySelectorAll(".pane-changes .ch-row")].indexOf(document.activeElement);
+    document.activeElement?.blur();
+    key("ArrowDown", document.body); const w1 = at();
+    key("ArrowDown", document.activeElement); const w2 = at();
+    key("ArrowUp", document.activeElement); const w3 = at();
+    ok(w1 === 0 && w2 === Math.min(1, sec.rows.length - 1) && w3 === 0, "down and up move between the changes", `${w1}, ${w2}, ${w3}`);
   }
 
   async function driveReader() {
@@ -848,8 +900,9 @@ window.__drive = async function (name, expected, opts = {}) {
     const q = document.activeElement;
     q.value = "a"; q.dispatchEvent(new Event("input", { bubbles: true }));
     ok(document.activeElement === q && R.state().search === "a", "typing in search keeps the field focused", `${R.state().rows.length} cards for "a"`);
+    key("Escape", q); const c1 = R.state().search === "" && document.activeElement === q;
     key("Escape", q);
-    ok(document.activeElement !== q && R.state().search === "a", "esc in the field leaves it and keeps the text");
+    ok(c1 && document.activeElement !== q, "esc in the search clears it, and a second esc leaves it");
     R.clear();
 
     // An open card: its evidence rows, the join line, Open in Claude for the finding, id chips that send openId.
@@ -1111,8 +1164,9 @@ window.__drive = async function (name, expected, opts = {}) {
     ok(q?.id === "ldg-q", "/ focuses the Ledger search");
     q.value = "re"; q.dispatchEvent(new Event("input", { bubbles: true }));
     ok(document.activeElement === q && L.state().search === "re", "typing in search keeps the field focused", `${L.state().rows.length} rows for "re"`);
+    key("Escape", q); const c1 = L.state().search === "" && document.activeElement === q;
     key("Escape", q);
-    ok(document.activeElement !== q && L.state().search === "re", "esc in the field leaves it and keeps the text");
+    ok(c1 && document.activeElement !== q, "esc in the search clears it, and a second esc leaves it");
     L.clear();
 
     // Column, state, age-bar and age tooltips, as today's table carries them.
@@ -1595,8 +1649,9 @@ window.__drive = async function (name, expected, opts = {}) {
     q.value = "verify"; q.dispatchEvent(new Event("input", { bubbles: true }));
     ok(document.activeElement === q && q.isConnected && P.state().search === "verify" && P.state().rows.length > 0,
       "typing in search keeps the field focused and filters the list", `${P.state().rows.length} rows for "verify"`);
+    key("Escape", q); const c1 = P.state().search === "" && document.activeElement === q;
     key("Escape", q);
-    ok(document.activeElement !== q && P.state().search === "verify", "esc in the field leaves it and keeps the text");
+    ok(c1 && document.activeElement !== q, "esc in the search clears it, and a second esc leaves it");
     P.clear();
     document.activeElement.blur();
     P.setFilter({ search: "a", cats: [sec.categories[0]] });
