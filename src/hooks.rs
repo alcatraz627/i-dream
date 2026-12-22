@@ -1253,12 +1253,10 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .expect("bash spawns");
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
+        // A script that skips a session exits before it reads its input, which closes the pipe.
+        if let Err(e) = child.stdin.as_mut().unwrap().write_all(input.as_bytes()) {
+            assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+        }
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "hook script must always exit 0");
         String::from_utf8_lossy(&out.stdout).into_owned()
