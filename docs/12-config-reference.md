@@ -1,168 +1,141 @@
 # Config Reference
 
-Almost everything you can tune about i-dream lives in **`~/.claude/subconscious/config.toml`**, NOT in environment variables. The only true env vars are `ANTHROPIC_API_KEY` (only needed in API mode) and `RUST_LOG` (overrides `[daemon] log_level`). See [`.env.example`](../.env.example) — it's intentionally tiny.
+Settings live in **`~/.claude/subconscious/config.toml`**. The environment variables i-dream reads for configuration are `ANTHROPIC_API_KEY` (API mode only) and `RUST_LOG` (log filter). See [`.env.example`](../.env.example).
 
-A copyable starting point with every section + every default lives at [`config.toml.example`](../config.toml.example). Copy it to `~/.claude/subconscious/config.toml` and edit the values you want to change. Omitted fields fall through to defaults — you only need to keep the lines you've changed.
-
-Run `i-dream config` at any time to dump the **current effective config** (what the daemon is actually using right now).
-
----
-
-## How to pick what to change
-
-If you're new to i-dream, the four fields you'll most likely want to tune are:
-
-| Field | What it controls | Default | When to change |
-|---|---|---|---|
-| `[budget] use_claude_code_cli` | API vs local CLI subprocess | `false` | **Set to `true` if you have Claude Pro/Max** — uses your subscription instead of API tokens. See [`docs/09-cli-vs-api.md`](09-cli-vs-api.md). |
-| `[idle] threshold_hours` | Hours of inactivity before a cycle fires | `4` | Lower (1-2) for more frequent dreams; higher (8-12) for less invasive background activity. |
-| `[budget] max_tokens_per_cycle` | Hard cap on output tokens per cycle | `50000` | Lower to control spend; raise for richer cycles. |
-| `[modules.briefing] hour` | Local hour the Sunday briefing fires | `9` | Whatever time you usually start your Sunday morning. |
-
-Everything else is fine at defaults for most users.
+- With no config file, every key takes the default below.
+- A file must hold every section and key, apart from `[ingestion]`, `[limits]` and a few newer keys. A file with only the lines you changed fails to load. Start from [`config.toml.example`](../config.toml.example), which holds every key.
+- `i-dream config` prints what is in effect. `i-dream config set <key> <value>` changes the few keys a UI may change; a wrong key lists them.
 
 ---
 
-## Section-by-section
+## The keys most often changed
+
+| Key | Default | Effect |
+|---|---|---|
+| `[budget] use_claude_code_cli` | `false` | `true` bills model calls to your Claude subscription through the `claude` CLI. See [`09-cli-vs-api.md`](09-cli-vs-api.md). |
+| `[budget] max_tokens_per_cycle` | `70000` | Token budget of one extractor run (`i-dream reader recon`). |
+| `[idle] threshold_hours` | `4` | Hours of inactivity before the daemon's free upkeep cycle. |
+
+---
+
+## Section by section
 
 ### `[daemon]`
 
-Process-level wiring. Rarely needs changing.
-
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
-| `socket_path` | `~/.claude/subconscious/daemon.sock` | Unix socket for hook scripts + menubar widget. |
-| `log_level` | `"info"` | Override at runtime with `RUST_LOG=debug` for one-shot debugging. |
+| `socket_path` | `~/.claude/subconscious/daemon.sock` | Read by nothing. The socket is always `daemon.sock` in the data dir. |
+| `log_level` | `"info"` | Read by nothing. Use `--log-level` or `RUST_LOG`. |
 
 ### `[idle]`
 
-When the daemon decides to fire a consolidation cycle.
+When the daemon runs its upkeep cycle. The cycle makes no model calls.
 
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
-| `threshold_hours` | `4` | Inactivity gate before a cycle is eligible to run. |
-| `check_interval_minutes` | `15` | How often the daemon checks idle state + the wall-clock cron for the Sunday briefing. Lower = more responsive, higher = lower CPU. |
-| `activity_signal` | `~/.claude/subconscious/.last-activity` | File whose mtime tracks "last user activity." |
+| `threshold_hours` | `4` | Inactivity before a cycle is eligible. |
+| `check_interval_minutes` | `15` | How often the daemon checks. |
+| `activity_signal` | `~/.claude/subconscious/.last-activity` | The file's mtime marks the last activity. |
+| `max_gap_hours` | `24` | A cycle also runs this long after the last one, idle or not. `0` turns it off. |
 
 ### `[budget]`
 
-Token + model controls. The most consequential section.
-
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
-| `max_tokens_per_cycle` | `50000` | Hard cap across all modules in one cycle. |
-| `max_runtime_minutes` | `10` | Wall-clock cap; aborts in-flight calls if exceeded. |
-| `model` | `"claude-sonnet-4-6"` | Default model for SWS + most analysis. |
-| `model_heavy` | `"claude-opus-4-6"` | Heavier model for REM creative recombination. |
-| `use_claude_code_cli` | `false` | **Recommended `true` for Pro/Max** — subscription billing instead of API. |
-| `claude_code_cli_path` | `"claude"` | Override if `claude` isn't on the daemon's PATH. |
+| `max_tokens_per_cycle` | `70000` | Shared by one run of the dreaming, metacog and introspection extractors. |
+| `max_runtime_minutes` | `10` | Wall-clock cap on that run. |
+| `model` | `"claude-sonnet-4-6"` | Most model calls, including the weekly naming call. |
+| `model_heavy` | `"claude-opus-4-6"` | The REM phase. |
+| `use_claude_code_cli` | `false` | `true` runs the local `claude` CLI, `false` calls the API. |
+| `claude_code_cli_path` | `"claude"` | Full path when `claude` is not on the job's `PATH`. |
 
 ### `[limits]`
 
-Optional Claude Code session-token rate limits. Disabled by default.
+A token gate on the daemon's cycle. It applies only when `~/.claude/scripts/cron/usage-gate.sh` is missing; otherwise that script decides.
 
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
-| `output_tokens_5h` | `0` | Set to `40000` for Pro to gate the 5-hour rolling window. |
-| `output_tokens_7d` | `0` | Set to `500000` for Pro to gate the 7-day window. |
-| `warn_pct` | `0.80` | Warn + skip auto-cycles at this fraction of either threshold. |
+| `output_tokens_5h` | `0` | Output tokens allowed in 5 hours. `0` is off. |
+| `output_tokens_7d` | `0` | Output tokens allowed in 7 days. `0` is off. |
+| `warn_pct` | `0.80` | The cycle is skipped at this fraction of either limit. |
 
 ### `[ingestion]`
 
-How i-dream finds Claude Code transcripts.
-
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
-| `projects_dir` | `~/.claude/projects` | Root where Claude Code stores per-project session JSONLs. |
-| `max_sessions_per_scan` | `50` | Cap on sessions per SWS scan. Prevents runaway work. |
+| `projects_dir` | `~/.claude/projects` | Where Claude Code stores session transcripts. |
+| `max_sessions_per_scan` | `50` | Most sessions one scan reads. |
 
 ### `[hooks]`
 
-Which Claude Code hooks the installer enables. All `true` by default.
+Which hooks `i-dream hooks install` registers.
 
-| Field | Default | What it enables |
+| Key | Default | Hook |
 |---|---|---|
-| `session_start` | `true` | Inject project brief + active intentions at SessionStart. |
-| `post_tool_use` | `true` | Activity signal + metacog sampling per tool call. |
-| `stop` | `true` | Track session-end consolidation timing. |
-| `user_prompt_submit` | `true` | Sentiment analysis (correction / frustration) per user message — drives D3 v2 auto-downvote. |
+| `session_start` | `true` | Project brief and active intentions at session start. |
+| `post_tool_use` | `true` | Activity signal and metacog sampling. |
+| `stop` | `true` | Session end. |
+| `user_prompt_submit` | `true` | Records corrections and sentiment per prompt. |
+| `user_prompt_hint` | `true` | Delivers rules and hints that match the prompt. |
+| `pre_tool_use` | `true` | Delivers nudges before a matching tool call. |
 
 ### `[modules.dreaming]`
 
-Sleep cycle configuration. SWS + REM + Wake.
-
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
 | `enabled` | `true` | Master switch. |
-| `sws_enabled` | `true` | Slow-wave: pattern extraction. |
-| `rem_enabled` | `true` | REM: cross-pattern associations (Opus, expensive). |
-| `wake_enabled` | `true` | Wake: promote insights → CLAUDE.md + intentions. |
-| `min_sessions_since_last` | `1` | Min new sessions before a fresh cycle is eligible. |
-| `journal_max_entries` | `500` | Cap on `dreams/journal.jsonl` before pruning. |
-| `wake_promotion_threshold` | `0.5` | Min confidence for an association to be promoted. |
+| `sws_enabled` | `true` | Pattern extraction. |
+| `rem_enabled` | `true` | Associations between patterns (`model_heavy`). |
+| `wake_enabled` | `true` | Promotes associations to insights and intentions. |
+| `min_sessions_since_last` | `1` | New sessions needed before dreaming runs. |
+| `journal_max_entries` | `500` | Read by nothing. |
+| `wake_promotion_threshold` | `0.5` | Lowest confidence that is promoted. |
+| `auto_prune_weekly` | `false` | Weekly `prune-patterns` run by the daemon. |
+| `auto_intentions_after_cycle` | `false` | Run `auto-intentions` after each daemon cycle. |
+| `auto_intention_threshold` | `0.85` | Confidence that run requires. |
+| `drift_warnings` | `false` | Log categories whose confidence fell week over week. |
+| `auto_snapshot_each_cycle` | `true` | Keep a graph snapshot per cycle for `snapshot-diff`. |
 
 ### `[modules.metacog]`
 
-Confidence calibration + bias detection.
-
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
 | `enabled` | `true` | Master switch. |
-| `sample_rate` | `0.25` | Probability a given execution unit is sampled. |
-| `max_samples_per_session` | `50` | Hard cap per session. |
+| `sample_rate` | `0.25` | Share of ordinary execution units sampled. Corrections and repeated tool failures are always sampled. |
+| `max_samples_per_session` | `50` | Cap per session. |
 
 ### `[modules.intuition]`
 
-Valence memory + gut-feeling surfacing.
-
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
 | `enabled` | `true` | Master switch. |
-| `min_occurrences` | `3` | Min occurrences before a pattern becomes a surfacable feeling. |
-| `decay_halflife_days` | `30.0` | Exponential decay half-life. |
-| `priming_decay_hours` | `4.0` | Hours before a rule, hint or nudge shown in one session can appear in another. 0 turns this off. Hook templates carry the value, so run `i-dream hooks install` after changing it. |
-| `max_valence_entries` | `1000` | Cap on the valence memory file. |
+| `min_occurrences` | `3` | Occurrences before a feeling can surface. |
+| `decay_halflife_days` | `30.0` | Half-life of a feeling. |
+| `priming_decay_hours` | `4.0` | Hours before a rule, hint or nudge shown in one session can appear in another. `0` turns this off. Hook scripts carry the value, so run `i-dream hooks install` after changing it. |
+| `max_valence_entries` | `1000` | Cap on the valence memory. |
 
 ### `[modules.introspection]`
 
-Weekly self-analysis of reasoning chains.
-
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
 | `enabled` | `true` | Master switch. |
-| `sample_rate` | `0.25` | Sampling rate for chain capture. |
-| `report_interval_days` | `7` | How often a report is written. |
-| `min_chains_for_report` | `10` | Min sample size before a report is meaningful. |
+| `sample_rate` | `0.25` | Only printed by `i-dream inspect introspection`. |
+| `report_interval_days` | `7` | Days between reports. |
+| `min_chains_for_report` | `10` | Chains needed before a report. |
 
 ### `[modules.prospective]`
 
-Condition-action intentions ("remember to…"). Surfaced at SessionStart.
+Condition-action intentions.
 
-| Field | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
 | `enabled` | `true` | Master switch. |
-| `max_active_intentions` | `50` | Most live rules kept. Over this, the lowest priority and oldest move to the archive. |
-| `default_expiry_days` | `30` | Default lifetime when REM creates one. |
-| `match_threshold` | `0.7` | Score from 0 to 1 a prompt must reach to bring a rule. Rewards shared rare words, discounts long prompts, and always needs two shared words. It compares word forms, not meaning. |
-
-### `[modules.briefing]`
-
-Sunday morning weekly briefing (D4).
-
-| Field | Default | Notes |
-|---|---|---|
-| `enabled` | `true` | Master switch. |
-| `weekday` | `6` | Day of week (0 = Monday, 6 = Sunday). |
-| `hour` | `9` | Local-time hour to fire (0–23). |
+| `max_active_intentions` | `50` | Over this, the lowest priority and oldest move to the archive. |
+| `default_expiry_days` | `30` | Lifetime of a new intention. |
+| `match_threshold` | `0.7` | Score from 0 to 1 a prompt must reach to bring a rule. Rewards shared rare words, discounts long prompts, needs two shared words. Compares word forms, not meaning. |
 
 ---
 
-## Where this lives in the source
+## Source
 
-[`src/config.rs`](../src/config.rs) — every struct + every default. If something looks wrong here, the code is the authoritative answer.
-
-## See also
-
-- [`.env.example`](../.env.example) — the only two true env vars
-- [`config.toml.example`](../config.toml.example) — copyable starting point
-- [`docs/09-cli-vs-api.md`](09-cli-vs-api.md) — `use_claude_code_cli` deep-dive
+[`src/config.rs`](../src/config.rs) holds every struct and default.
