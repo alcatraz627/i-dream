@@ -76,3 +76,14 @@ Rules these limits rest on:
 - A destroyed Patterns map gives its canvas pixels back at once (`engine/patterns.js`, `destroy`). Without it a look change left about 55 MB of canvas per change until the garbage collector ran: 1.26 GB of WebContent after 20 changes, 380 MB after the fix.
 - The probe's idle lets the run loop sleep a second at a time; wakeups are read from `top`'s `idlew`, which is a running count, over 10 s.
 - The offscreen document is hidden, so animations finish at once and nothing is composited. Visible-window CPU, GPU share and entrance animation cost are not measured here and need the foreground lane (owner's go).
+
+Menu and pane switches, measured on 2026-12-22 with `--menu-perf` and `--perf-switch` (off screen, saved captures, medians). Compare a change against the installed build in the same run: the Mac's load moves every figure.
+
+| Action | Before | Now |
+|---|---|---|
+| Hover a menu row | 10.1 ms | 1.7 ms |
+| Build the menu again | 50 ms | 43 ms |
+| Flow to Evidence, Runs, Insights | 23 to 26 ms | 11 to 14 ms |
+| Flow to Sessions, Proposals | 25 to 28 ms | 14 to 16 ms |
+| Flow to Landing | 30 ms | 25 ms |
+| Refresh with new data | 26 ms | 15 ms |

@@ -7,6 +7,22 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 ### Added
 - The menu bar widget (`i-dream-bar`) has an app icon, shown in the Dock and the app switcher while the dashboard is open. The source is `tools/widget2/icon.svg`, built by `tools/widget2/make-icon.sh`.
 - `tools/widget2/AGENTS.md`, the setup guide for working on the widget.
+- The dashboard is now a web page inside the menu bar app, with four looks (Librarium, Star Atlas, Survey, Culture), each dark and light. It has every pane the old window had, plus search across everything and the daily run's controls in Settings.
+- The menu shows i-dream's own daily read and weekly page, and compares mistakes that got a fix with mistakes that did not.
+- `i-dream verify` has rows for the weekly review and for the rules ready for sessions.
+
+### Changed
+- The menu starts with what needs you and what is broken, by name, and each row opens the pane that explains it. One health word drives every dot, so it never reads calm beside something broken.
+- Flow lists as many findings as the window has room for, and the menu is only as tall as its rows.
+- `verify` answers in under a second (it took 8). Hovering the menu and switching panes are 2 to 6 times faster.
+- Dreaming makes one rule per topic and renews the one that already says it. A rule you voted down is not renewed.
+- A config file may hold only the lines you changed.
+
+### Fixed
+- New insights are kept until they are judged. Since 17 December a full store had dropped every one first.
+- `verify` turns red when a part stops. Six parts, each broken on purpose, used to leave it green.
+- The daily read no longer looks inside Documents, Desktop or Downloads to name a project.
+- The daemon may hold 4,096 open files, up from macOS's default.
 
 ---
 
