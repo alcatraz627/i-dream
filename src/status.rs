@@ -151,7 +151,7 @@ pub struct DailyJob {
     pub reason: String,
 }
 
-fn gather_daily_run(home: &std::path::Path) -> Option<DailyRunSection> {
+pub(crate) fn gather_daily_run(home: &std::path::Path) -> Option<DailyRunSection> {
     if !crate::settings::daily_run_is_on() {
         return None;
     }

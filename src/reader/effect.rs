@@ -8,9 +8,9 @@
 //! judged. The after count stays empty until its fortnight has passed, so a
 //! fresh fix never reads as a failure.
 //!
-//! This is a before-and-after count with no comparison group. A mistake that
-//! reaches the page has usually just spiked, and spikes fall back without
-//! help, so a drop here is weak evidence.
+//! A mistake that reaches the page has usually just spiked, and spikes fall
+//! back without help. So a drop counts for a fix only next to how often the
+//! mistakes nobody fixed dropped over the same weeks.
 
 use super::WeeklyRun;
 use chrono::{DateTime, Duration, Utc};
@@ -42,6 +42,9 @@ pub struct FixEffect {
     pub before: usize,
     /// `None` until the fix is built and a full window has passed since.
     pub after: Option<usize>,
+    /// Recordings in the newest window, so a mistake that came back after its
+    /// fix was judged still shows. `None` whenever `after` is.
+    pub lately: Option<usize>,
 }
 
 /// When each done proposal was marked done, by proposal id. A later row for
@@ -73,6 +76,12 @@ impl FixEffect {
         self.after.map(|after| after < self.before)
     }
 
+    /// True when the mistake came up less often after the fix and has not
+    /// since returned to its old rate.
+    pub fn held(&self) -> bool {
+        self.moved() == Some(true) && self.lately.is_none_or(|n| n < self.before)
+    }
+
     /// True when the window has passed and the mistake was a real repeat
     /// beforehand. A single recording before is usually the one that put the
     /// problem on the page, so its absence afterwards says nothing.
@@ -89,6 +98,19 @@ pub struct Unfixed {
     pub judged: usize,
     /// Those where it was recorded less in the fortnight after.
     pub dropped: usize,
+}
+
+/// How far apart fixed and unfixed mistakes must fall before the difference
+/// says anything. The menu bar app draws its line at the same place.
+pub const CLEAR_GAIN: f64 = 0.15;
+
+/// How much more often a fixed mistake dropped than an unfixed one, from -1 to
+/// 1. `None` until there is one of each to compare.
+pub fn gain(effects: &[FixEffect], unfixed: &Unfixed) -> Option<f64> {
+    let judged = effects.iter().filter(|f| f.judgeable()).count();
+    let dropped = effects.iter().filter(|f| f.judgeable() && f.moved() == Some(true)).count();
+    (judged > 0 && unfixed.judged > 0)
+        .then(|| dropped as f64 / judged as f64 - unfixed.dropped as f64 / unfixed.judged as f64)
 }
 
 /// The same before-and-after test as a fix gets, over the last sixteen weeks,
@@ -176,10 +198,12 @@ pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, proposals: &str, now: Da
         };
         let built = built_at(landed);
         let at = built.unwrap_or(landed.ts);
+        let ripe = built.filter(|b| now >= *b + window);
         out.push(FixEffect {
             title: landed.title.clone(),
             before: count(at - window, at),
-            after: built.filter(|b| now >= *b + window).map(|b| count(b, b + window)),
+            after: ripe.map(|b| count(b, b + window)),
+            lately: ripe.map(|_| count(now - window, now)),
             slugs,
             accepted: landed.ts,
             built,
@@ -236,9 +260,29 @@ mod tests {
         assert_eq!(unfixed(&[], &log, now), Unfixed { judged: 2, dropped: 1 });
         let fixed = FixEffect {
             title: "t".into(), slugs: vec!["a".into()], accepted: now - Duration::days(15),
-            built: Some(now - Duration::days(15)), before: 2, after: Some(1),
+            built: Some(now - Duration::days(15)), before: 2, after: Some(1), lately: Some(1),
         };
         assert_eq!(unfixed(&[fixed], &log, now), Unfixed { judged: 1, dropped: 0 });
+    }
+
+    #[test]
+    fn a_mistake_back_at_its_old_rate_means_the_fix_did_not_hold() {
+        let log = |late: &str| {
+            [
+                event("a", "ai-smell", "2026-10-10T00:00:00Z"),
+                event("b", "ai-smell", "2026-10-15T00:00:00Z"),
+                event("c", "ai-smell", "2026-12-01T00:00:00Z"),
+                event("d", "ai-smell", late),
+            ]
+            .join("\n")
+        };
+        let runs = [run_with("c-1", &["atone:a"], "filed", "2026-10-21T00:00:00Z")];
+        let done = proposal("c-1", "done", "2026-10-21T00:00:00Z");
+        let now: DateTime<Utc> = "2026-12-05T00:00:00Z".parse().unwrap();
+        let back = &fix_effects(&runs, &log("2026-12-02T00:00:00Z"), &done, now)[0];
+        assert_eq!((back.before, back.after, back.lately), (2, Some(0), Some(2)));
+        assert_eq!((back.moved(), back.held()), (Some(true), false));
+        assert!(fix_effects(&runs, &log("2026-11-10T00:00:00Z"), &done, now)[0].held(), "one since is still fewer");
     }
 
     #[test]

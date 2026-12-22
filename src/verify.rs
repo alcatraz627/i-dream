@@ -20,13 +20,19 @@ use std::path::Path;
 
 use crate::interventions::Intervention;
 use crate::modules::dreaming::DreamEntry;
+use crate::modules::prospective::Intention;
 use crate::reader::ReaderState;
+use crate::status::DailyJob;
 
 const CYCLE_MAX_AGE_HOURS: i64 = 36;
 const PHASE_WINDOW_CYCLES: usize = 3;
 const QUEUE_MAX_HOURS: f64 = 48.0;
 const DELIVERY_WINDOW_DAYS: i64 = 7;
 const READER_MAX_WAIT_DAYS: i64 = 7;
+/// A weekly run a day late is still on time.
+const WEEKLY_MAX_AGE_DAYS: i64 = 8;
+/// Past the longest time limit the daily run gives an i-dream job (90 min).
+const JOB_STUCK_HOURS: i64 = 2;
 const METACOG_RECENT_CALLS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -193,21 +199,49 @@ pub fn extractor_ran_check(ledger: &str, as_of: DateTime<Utc>) -> Option<Check> 
     ))
 }
 
-/// Did the newest daily run do its work? A run that fails still logs a row,
-/// so `cycle-ran` alone reads a night of failures as healthy. `None` when no
-/// run has been logged.
-pub fn extractor_outcome_check(ledger: &str) -> Option<Check> {
+/// Why the daily run's newest try of one of i-dream's jobs counts as broken:
+/// it failed, was stopped at its time limit, or started and never came back.
+///
+/// `last_good` is when the job last finished its work by i-dream's own
+/// records. A run by hand after the broken try clears it.
+fn broken_try(job: Option<&DailyJob>, last_good: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<String> {
+    let job = job?;
+    let ended = job.started.map(|s| s + Duration::seconds(job.seconds as i64) + Duration::minutes(1));
+    if last_good.zip(ended).is_some_and(|(good, ended)| good > ended) {
+        return None;
+    }
+    let started = job.started.map_or_else(String::new, |s| format!(" (started {}h ago)", (now - s).num_hours()));
+    match job.state.as_str() {
+        "failed" if job.reason.is_empty() => Some(format!("no reason recorded{started}")),
+        "failed" => Some(format!("{}{started}", job.reason)),
+        "running" if job.started.is_some_and(|s| now - s > Duration::hours(JOB_STUCK_HOURS)) => {
+            Some(format!("never finished{started}"))
+        }
+        _ => None,
+    }
+}
+
+/// Did the newest daily run do its work? A run whose modules failed still logs
+/// a row, and a run that was stopped logs none, so this reads both the ledger
+/// and `job`, the daily run's own record of its newest try.
+pub fn extractor_outcome_check(ledger: &str, job: Option<&DailyJob>, now: DateTime<Utc>) -> Check {
     let newest = ledger
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|v| v.get("ts").is_some())
-        .last()?;
+        .filter_map(|v| Some((v.get("ts")?.as_str()?.parse::<DateTime<Utc>>().ok()?, v)))
+        .last();
+    if let Some(why) = broken_try(job, newest.as_ref().map(|(t, _)| *t), now) {
+        return Check::new("extractors-ok", Verdict::Fail, format!("newest daily run did not finish: {why}"));
+    }
+    let Some((_, newest)) = newest else {
+        return Check::new("extractors-ok", Verdict::Unknown, "no daily run logged yet");
+    };
     let failed: Vec<&str> = newest
         .get("failed")
         .and_then(|f| f.as_array())
         .map(|names| names.iter().filter_map(|n| n.as_str()).collect())
         .unwrap_or_default();
-    Some(if failed.is_empty() {
+    if failed.is_empty() {
         Check::new("extractors-ok", Verdict::Pass, "newest daily run: no module failed")
     } else {
         Check::new(
@@ -215,7 +249,62 @@ pub fn extractor_outcome_check(ledger: &str) -> Option<Check> {
             Verdict::Fail,
             format!("newest daily run failed: {}", failed.join(", ")),
         )
-    })
+    }
+}
+
+/// Did the weekly review run? It is the only thing that puts findings in front
+/// of the owner, and with no page waiting nothing else shows that it stopped.
+pub fn weekly_ran_check(state: Option<&ReaderState>, job: Option<&DailyJob>, now: DateTime<Utc>) -> Check {
+    let row = |verdict, detail: String| Check::new("weekly-ran", verdict, detail);
+    let last = state.and_then(|s| s.last_weekly);
+    if let Some(f) = state.and_then(|s| s.weekly_failure.as_ref()) {
+        return row(Verdict::Fail, format!("the weekly review failed: {}", f.error));
+    }
+    if let Some(why) = broken_try(job, last, now) {
+        return row(Verdict::Fail, format!("the weekly review did not finish: {why}"));
+    }
+    let Some(last) = last else {
+        return row(Verdict::Unknown, "no weekly review recorded".into());
+    };
+    let days = (now - last).num_days();
+    row(
+        if now - last <= Duration::days(WEEKLY_MAX_AGE_DAYS) { Verdict::Pass } else { Verdict::Fail },
+        format!("last weekly review {days} day(s) ago (limit {WEEKLY_MAX_AGE_DAYS})"),
+    )
+}
+
+/// Is there anything for a session to be given: live dream rules, and project
+/// briefs? Dreaming can report insights while both shelves are bare.
+/// `cycles` says whether i-dream has run enough to have made any.
+pub fn rules_ready_check(rules: usize, briefs: usize, cycles: usize) -> Check {
+    let detail = format!("{rules} live dream rule(s) and {briefs} project brief(s) ready for sessions");
+    let verdict = if rules > 0 && briefs > 0 {
+        Verdict::Pass
+    } else if cycles >= PHASE_WINDOW_CYCLES {
+        Verdict::Fail
+    } else {
+        Verdict::Unknown
+    };
+    Check::new("rules-ready", verdict, detail)
+}
+
+/// An insight reaches a session only as a rule, so a passing `wake-insights`
+/// row also needs one of its cycles' insights to have become one. `made` holds
+/// when each dream rule was created, spent and expired ones included.
+fn require_rules_from_insights(row: &mut Check, journal: &[DreamEntry], made: &[DateTime<Utc>]) {
+    if row.verdict != Verdict::Pass {
+        return;
+    }
+    let mut cycles: Vec<DateTime<Utc>> = journal.iter().map(|e| e.timestamp).collect();
+    cycles.sort();
+    // A rule is written just before its cycle's journal entry, so the window
+    // opens at the entry before the three being judged.
+    let since = cycles.iter().rev().nth(PHASE_WINDOW_CYCLES);
+    let rules = made.iter().filter(|t| since.is_none_or(|s| *t > s)).count();
+    row.detail.push_str(&format!("; {rules} became rule(s)"));
+    if rules == 0 {
+        row.verdict = Verdict::Fail;
+    }
 }
 
 /// The ingest-queue row from the queue folder as it is now.
@@ -265,11 +354,10 @@ pub fn delivery_agrees_check(
     Check::new("delivery-agrees", verdict, detail(reached))
 }
 
-/// The distinct live items (by id) and the (item, session) pair count the
-/// hooks ledgered since `cutoff`. Mirrors the status counter's reading of
-/// `would-fire.jsonl`, but keeps the ids so the row can compare items.
-pub fn fired_items_since(ledger: &str, cutoff: DateTime<Utc>) -> (usize, HashSet<String>) {
-    let mut pairs: HashSet<(String, String)> = HashSet::new();
+/// The live (item, session) pairs the hooks ledgered after `from` and up to
+/// `to`. Mirrors the status counter's reading of `would-fire.jsonl`.
+fn live_pairs(ledger: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> HashSet<(String, String)> {
+    let mut pairs = HashSet::new();
     for v in ledger.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
         if v.get("state").and_then(|s| s.as_str()) != Some("live") {
             continue;
@@ -281,32 +369,51 @@ pub fn fired_items_since(ledger: &str, cutoff: DateTime<Utc>) -> (usize, HashSet
                 .and_then(|t| t.as_str())
                 .and_then(|t| t.parse::<DateTime<Utc>>().ok()),
         };
-        if !at.is_some_and(|t| t > cutoff) {
+        if !at.is_some_and(|t| t > from && t <= to) {
             continue;
         }
         let Some(id) = v.get("id").and_then(|i| i.as_str()) else { continue };
         let sid = v.get("sid").and_then(|s| s.as_str()).unwrap_or("");
         pairs.insert((id.to_string(), sid.to_string()));
     }
+    pairs
+}
+
+/// The distinct live items (by id) and the (item, session) pair count the
+/// hooks ledgered since `cutoff`, so the row can compare items.
+pub fn fired_items_since(ledger: &str, cutoff: DateTime<Utc>) -> (usize, HashSet<String>) {
+    let pairs = live_pairs(ledger, cutoff, DateTime::<Utc>::MAX_UTC);
     let ids = pairs.iter().map(|(i, _)| i.clone()).collect();
     (pairs.len(), ids)
 }
 
-/// The metacog calls are healthy now: none of the latest few sent an empty
-/// request. `audits` is (timestamp, units analyzed) per audit file, in any
-/// order.
+/// The metacog calls are healthy now: they are still being made, and none of
+/// the latest few sent an empty request. `audits` is (timestamp, units
+/// analyzed) per audit file and `reads` when each daily read that spent tokens
+/// was logged, both in any order.
 ///
 /// Only the latest [`METACOG_RECENT_CALLS`] calls inside the last week count,
-/// so a bug that is fixed stops alarming after a few good calls and not a
-/// week later. The call runs about daily, so three covers the last few days.
-pub fn metacog_calls_check(audits: &[(&str, u64)], as_of: DateTime<Utc>) -> Check {
-    let mut week: Vec<(DateTime<Utc>, u64)> = audits
-        .iter()
-        .filter_map(|(ts, n)| Some((ts.parse::<DateTime<Utc>>().ok()?, *n)))
-        .filter(|(t, _)| as_of - *t <= Duration::days(DELIVERY_WINDOW_DAYS))
-        .collect();
-    week.sort_by_key(|(t, _)| *t);
-    let latest = &week[week.len().saturating_sub(METACOG_RECENT_CALLS)..];
+/// so a fixed bug stops alarming after a few good calls. The same number of
+/// daily reads with no call after them means metacog has stopped.
+pub fn metacog_calls_check(audits: &[(&str, u64)], reads: &[DateTime<Utc>], as_of: DateTime<Utc>) -> Check {
+    let mut calls: Vec<(DateTime<Utc>, u64)> =
+        audits.iter().filter_map(|(ts, n)| Some((ts.parse::<DateTime<Utc>>().ok()?, *n))).collect();
+    calls.sort_by_key(|(t, _)| *t);
+    // A read is logged minutes after the call it made, so allow it an hour.
+    let since = calls.last().map(|(t, _)| *t + Duration::hours(1));
+    let missed = reads.iter().filter(|r| since.is_none_or(|s| **r > s)).count();
+    if missed >= METACOG_RECENT_CALLS {
+        return Check::new("metacog-calls", Verdict::Fail, format!("no metacog call in the last {missed} daily read(s)"));
+    }
+    calls.retain(|(t, _)| as_of - *t <= Duration::days(DELIVERY_WINDOW_DAYS));
+    let latest = &calls[calls.len().saturating_sub(METACOG_RECENT_CALLS)..];
+    if latest.is_empty() {
+        return Check::new(
+            "metacog-calls",
+            Verdict::Unknown,
+            format!("no metacog call in the last {DELIVERY_WINDOW_DAYS} days"),
+        );
+    }
     let empty = latest.iter().filter(|(_, n)| *n == 0).count();
     Check::new(
         "metacog-calls",
@@ -334,16 +441,26 @@ pub fn idle_cycle_check(last: Option<DateTime<Utc>>, as_of: DateTime<Utc>) -> Ch
     )
 }
 
-/// When live items reached sessions, the firing scan must have judged some of
-/// them: zero ledger rows means the scan is not joining what was shown.
-pub fn firing_scan_check(shown_pairs: usize, ledger_rows: usize) -> Check {
-    if shown_pairs == 0 {
+/// How long the daemon gets to judge what a session was shown: its idle cycle
+/// runs at least daily, and waits for a session to settle first.
+const FIRING_GRACE_DAYS: i64 = 2;
+/// How far back the scan reaches, so also how far back this row looks.
+const FIRING_WINDOW_DAYS: i64 = 14;
+/// A healthy scan has judged every settled pair; the slack is for sessions
+/// whose transcript never appears.
+const FIRING_MIN_SHARE: f64 = 0.75;
+
+/// Is the firing scan judging what sessions were shown? `shown` counts the
+/// item-session pairs old enough to have been judged, `judged` how many of
+/// those same pairs the firing ledger holds.
+pub fn firing_scan_check(shown: usize, judged: usize) -> Check {
+    if shown == 0 {
         return Check::new("firing-scan", Verdict::Unknown, "no live item was shown in the window");
     }
     Check::new(
         "firing-scan",
-        if ledger_rows > 0 { Verdict::Pass } else { Verdict::Fail },
-        format!("{shown_pairs} hint/nudge-session pair(s) shown; firing ledger judged {ledger_rows} of them"),
+        if judged as f64 >= shown as f64 * FIRING_MIN_SHARE { Verdict::Pass } else { Verdict::Fail },
+        format!("firing ledger judged {judged} of {shown} hint/nudge-session pair(s) shown over {FIRING_GRACE_DAYS} days ago"),
     )
 }
 
@@ -417,14 +534,20 @@ fn page_week_start(slug: &str) -> Option<DateTime<Utc>> {
 
 /// Whether the fixes the owner accepted made their mistakes rarer.
 ///
-/// Each accepted fix compares its mistake's recordings in the fortnight before
-/// and after acceptance. It passes when at least half the fixes that can be
-/// judged came up less often, and names the ones that did not. A fix younger
-/// than a fortnight, or whose mistake came up only once before, is not judged.
-pub fn effect_check(effects: &[crate::reader::effect::FixEffect], now: DateTime<Utc>) -> Check {
-    use crate::reader::effect::{MIN_BEFORE, WINDOW_DAYS};
+/// Mistakes fall back without help, so the row passes only when fixed ones
+/// dropped clearly more often than unfixed ones, by the menu bar app's own
+/// margin. It fails when they dropped clearly less often, or when most judged
+/// fixes did not last: the mistake never dropped, or is back at its old rate.
+/// In between nothing can be told, which is UNKNOWN. `unbuilt` is how many
+/// accepted fixes are still owed, the count `fixes-built` judges.
+pub fn effect_check(
+    effects: &[crate::reader::effect::FixEffect],
+    unfixed: &crate::reader::effect::Unfixed,
+    unbuilt: usize,
+    now: DateTime<Utc>,
+) -> Check {
+    use crate::reader::effect::{CLEAR_GAIN, MIN_BEFORE, WINDOW_DAYS, gain};
     let judged: Vec<_> = effects.iter().filter(|f| f.judgeable()).collect();
-    let unbuilt = effects.iter().filter(|f| f.built.is_none()).count();
     if judged.is_empty() {
         let next = effects
             .iter()
@@ -438,24 +561,42 @@ pub fn effect_check(effects: &[crate::reader::effect::FixEffect], now: DateTime<
             "effect",
             Verdict::Unknown,
             format!(
-                "not measured: {} accepted fix(es), {unbuilt} not built, none both built {WINDOW_DAYS} days ago and recorded {MIN_BEFORE}+ times before{when}",
-                effects.len()
+                "not measured: {unbuilt} accepted fix(es) not built, none both built {WINDOW_DAYS} days ago and recorded {MIN_BEFORE}+ times before{when}"
             ),
         );
     }
-    let moved = judged.iter().filter(|f| f.moved() == Some(true)).count();
-    let stuck: Vec<String> = judged
+    let dropped = judged.iter().filter(|f| f.moved() == Some(true)).count();
+    let lost: Vec<String> = judged
         .iter()
-        .filter(|f| f.moved() == Some(false))
-        .map(|f| format!("\"{}\" {}→{}", f.title, f.before, f.after.unwrap_or(0)))
+        .filter(|f| !f.held())
+        .map(|f| {
+            let (after, lately) = (f.after.unwrap_or(0), f.lately.unwrap_or(0));
+            if f.moved() == Some(true) {
+                format!("\"{}\" {}→{after}, now back at {lately}", f.title, f.before)
+            } else {
+                format!("\"{}\" {}→{after}", f.title, f.before)
+            }
+        })
         .collect();
-    let verdict = if moved * 2 >= judged.len() { Verdict::Pass } else { Verdict::Fail };
+    let gain = gain(effects, unfixed);
+    let (verdict, word) = if lost.len() * 2 > judged.len() {
+        (Verdict::Fail, "most fixes did not last")
+    } else {
+        match gain {
+            Some(g) if g >= CLEAR_GAIN => (Verdict::Pass, "fixes are working"),
+            Some(g) if g <= -CLEAR_GAIN => (Verdict::Fail, "fixed mistakes dropped less often than unfixed ones"),
+            Some(_) => (Verdict::Unknown, "no clear effect: fixed mistakes dropped about as often as unfixed ones"),
+            None => (Verdict::Unknown, "no unfixed mistake to compare with"),
+        }
+    };
     let mut msg = format!(
-        "{moved} of {} built fix(es) saw their mistake recorded less over {WINDOW_DAYS} days ({unbuilt} accepted and not built; no comparison group, so a drop is weak evidence)",
-        judged.len()
+        "{word}; fixed {dropped} of {}, unfixed {} of {} recorded less after {WINDOW_DAYS} days ({unbuilt} accepted and not built)",
+        judged.len(),
+        unfixed.dropped,
+        unfixed.judged
     );
-    if !stuck.is_empty() {
-        msg.push_str(&format!("; did not: {}", stuck.join(", ")));
+    if !lost.is_empty() {
+        msg.push_str(&format!("; did not last: {}", lost.join(", ")));
     }
     Check::new("effect", verdict, msg)
 }
@@ -516,7 +657,14 @@ pub fn fixes_built_check(open_since: &[DateTime<Utc>], now: DateTime<Utc>) -> Ch
 /// Do the gates catch the replies the owner corrected? Read from the summary
 /// the gate replay writes: per kind of mistake, how many corrected replies its
 /// gate blocked. A replay that is missing or judged nothing is unknown.
-pub fn gate_replay_check(summary: Option<&serde_json::Value>, now: DateTime<Utc>) -> Check {
+///
+/// A replay speaks only for the gates it ran. `changed` gives when a gate's
+/// script last changed, and one changed since makes the replay out of date.
+pub fn gate_replay_check(
+    summary: Option<&serde_json::Value>,
+    changed: impl Fn(&str) -> Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Check {
     let parsed = summary.and_then(|s| {
         let ts = s.get("ts")?.as_str()?.parse::<DateTime<Utc>>().ok()?;
         let rows: Vec<(String, u64, u64)> = s
@@ -534,6 +682,16 @@ pub fn gate_replay_check(summary: Option<&serde_json::Value>, now: DateTime<Utc>
     let missed: Vec<String> = rows.iter().filter(|(_, caught, cases)| caught < cases).map(|(c, caught, cases)| format!("{c} {caught} of {cases}")).collect();
     if age > REPLAY_LIMIT_DAYS {
         return Check::new("gate-replay", Verdict::Fail, format!("the last gate replay is {age} days old (limit {REPLAY_LIMIT_DAYS})"));
+    }
+    let names = summary.and_then(|s| s.get("classes")?.as_array()).into_iter().flatten().filter_map(|c| c.get("gate")?.as_str());
+    let mut newer: Vec<&str> = names.flat_map(|g| g.split(", ")).filter(|g| changed(g).is_some_and(|t| t > ts)).collect();
+    newer.dedup();
+    if !newer.is_empty() {
+        return Check::new(
+            "gate-replay",
+            Verdict::Fail,
+            format!("changed since the replay of {}: {}; run scripts/gate-replay/rerun.sh", ts.format("%F"), newer.join(", ")),
+        );
     }
     if missed.is_empty() {
         return Check::new("gate-replay", Verdict::Pass, format!("every gate caught its corrected replies ({} kind(s), replay {age}d old)", rows.len()));
@@ -676,15 +834,13 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
     // The journal rows are replayable history; today's run, budget and queue
     // are read from where they live now.
     let queue_dir = home.join(".claude/subconscious/dreams/ingest-queue");
-    let depth = std::fs::read_dir(&queue_dir)
-        .map(|d| {
-            d.flatten()
-                .filter(|e| !e.file_name().to_string_lossy().starts_with(['_', '.']))
-                .count()
-        })
-        .unwrap_or(0);
+    let depth = std::fs::read_dir(&queue_dir).ok().map(|d| {
+        d.flatten()
+            .filter(|e| !e.file_name().to_string_lossy().starts_with(['_', '.']))
+            .count()
+    });
     let oldest = crate::modules::registry::oldest_child_age(&queue_dir).map(|d| d.as_secs_f64() / 3600.0);
-    let live = [extractor_ran_check(&spend, now), extractor_budget_check(&spend), Some(queue_check(depth, oldest))];
+    let live = [extractor_ran_check(&spend, now), extractor_budget_check(&spend), depth.map(|d| queue_check(d, oldest))];
     for row in live.into_iter().flatten() {
         let journal_row = checks.iter_mut().find(|c| c.row == row.row);
         match journal_row {
@@ -692,7 +848,27 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
             _ => {}
         }
     }
-    checks.extend(extractor_outcome_check(&spend));
+    let daily_run = crate::status::gather_daily_run(home);
+    let job = |name: &str| daily_run.as_ref().and_then(|d| d.ours.iter().find(|j| j.name == name));
+    checks.push(extractor_outcome_check(&spend, job("idream-daily"), now));
+    let intentions = |file: &str| -> Vec<Intention> {
+        std::fs::read_to_string(home.join(".claude/subconscious/intentions").join(file))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Intention>(l).ok())
+            .filter(|i| i.action.source.starts_with("dream-wake:"))
+            .collect()
+    };
+    let rules = intentions("registry.jsonl");
+    let made: Vec<DateTime<Utc>> = rules.iter().chain(&intentions("expired.jsonl")).map(|i| i.created).collect();
+    if let Some(row) = checks.iter_mut().find(|c| c.row == "wake-insights") {
+        require_rules_from_insights(row, &journal, &made);
+    }
+    let live_rules = rules.iter().filter(|i| i.expires > now && i.fire_count < i.max_fires).count();
+    let briefs = std::fs::read_dir(home.join(".claude/subconscious/dreams/project-briefs"))
+        .map(|d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")).count())
+        .unwrap_or(0);
+    checks.push(rules_ready_check(live_rules, briefs, journal.len()));
     let last_idle = std::fs::read_to_string(home.join(".claude/subconscious/state.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
@@ -721,23 +897,25 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
                 let (pairs, fired_ids) = fired_items_since(&would_fire, now - Duration::days(DELIVERY_WINDOW_DAYS));
                 checks.push(delivery_agrees_check(pairs, &fired_ids, &live_delivered));
             }
-            let window = now - Duration::days(14);
-            let shown = crate::status::count_fired_since(&would_fire, window);
-            let ledger_rows = std::fs::read_to_string(home.join(".claude/subconscious/dreams/firings.jsonl"))
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-                // Only rows for hooks' hints and nudges: lesson and intention
-                // rows say nothing about whether these are being judged.
-                .filter(|v| v.get("id").and_then(|i| i.as_str()).is_some_and(|i| i.starts_with("N:")))
-                .filter(|v| {
-                    v.get("ts")
-                        .and_then(|t| t.as_str())
-                        .and_then(|t| t.parse::<DateTime<Utc>>().ok())
-                        .is_some_and(|t| t > window)
-                })
-                .count();
-            checks.push(firing_scan_check(shown, ledger_rows));
+            let mut shown = live_pairs(
+                &would_fire,
+                now - Duration::days(FIRING_WINDOW_DAYS),
+                now - Duration::days(FIRING_GRACE_DAYS),
+            );
+            // The scan skips a row with no session: there is nothing to look in.
+            shown.retain(|(_, sid)| !sid.is_empty());
+            let judged: HashSet<(String, String)> =
+                std::fs::read_to_string(home.join(".claude/subconscious").join(crate::firings::FIRINGS_LEDGER))
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                    // Hints and nudges only; lessons and rules have their own ids.
+                    .filter_map(|v| {
+                        let id = v.get("id")?.as_str()?.strip_prefix("N:")?.to_string();
+                        Some((id, v.get("sid")?.as_str()?.to_string()))
+                    })
+                    .collect();
+            checks.push(firing_scan_check(shown.len(), shown.intersection(&judged).count()));
         }
         Err(e) => checks.extend(["nudge-delivery", "hint-delivery"].into_iter().map(|r| {
             Check::new(r, Verdict::Unknown, format!("interventions.json unreadable: {e:#}"))
@@ -747,6 +925,7 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
     checks.push(reader_check(reader.as_ref(), now));
+    checks.push(weekly_ran_check(reader.as_ref(), job("idream-weekly"), now));
     let audits: Vec<(String, u64)> = std::fs::read_dir(home.join(".claude/subconscious/metacog/audits"))
         .map(|d| {
             d.flatten()
@@ -757,20 +936,39 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
         })
         .unwrap_or_default();
     let audit_refs: Vec<(&str, u64)> = audits.iter().map(|(t, n)| (t.as_str(), *n)).collect();
-    checks.push(metacog_calls_check(&audit_refs, now));
+    let reads: Vec<DateTime<Utc>> = spend
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v.get("tokens").and_then(|t| t.as_u64()).unwrap_or(0) > 0)
+        .filter_map(|v| v.get("ts")?.as_str()?.parse().ok())
+        .collect();
+    // A module switched off on purpose has nothing to answer for.
+    let config = crate::config::Config::load(&home.join(".claude/subconscious/config.toml")).unwrap_or_default();
+    if config.modules.metacog.enabled {
+        checks.push(metacog_calls_check(&audit_refs, &reads, now));
+    }
     let atone_log = std::fs::read_to_string(home.join(".claude/atone/events.jsonl")).unwrap_or_default();
     let proposals = std::fs::read_to_string(home.join(".claude/proposals.jsonl")).unwrap_or_default();
     let runs = crate::reader::all_runs();
     let effects = crate::reader::effect::fix_effects(&runs, &atone_log, &proposals, now);
-    checks.push(effect_check(&effects, now));
+    let unfixed = crate::reader::effect::unfixed(&effects, &atone_log, now);
     // An accepted gate change is owed the same way as an accepted fix.
     let mut owed = open_accepted(&runs, &proposals);
     owed.extend(crate::reader::gate::owed(&home.join(".claude/i-dream/gate-changes")));
-    checks.push(fixes_built_check(&owed, now));
+    checks.push(effect_check(&effects, &unfixed, owed.len(), now));
+    checks.push(if runs.is_empty() {
+        Check::new("fixes-built", Verdict::Unknown, "no weekly review on file")
+    } else {
+        fixes_built_check(&owed, now)
+    });
     let read_json = |rel: &str| {
         std::fs::read_to_string(home.join(rel)).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
     };
-    checks.push(gate_replay_check(read_json(".claude/i-dream/gate-replay/summary.json").as_ref(), now));
+    let gate_changed = |gate: &str| {
+        let meta = std::fs::metadata(home.join(".claude/scripts/hooks").join(gate)).ok()?;
+        Some(DateTime::<Utc>::from(meta.modified().ok()?))
+    };
+    checks.push(gate_replay_check(read_json(".claude/i-dream/gate-replay/summary.json").as_ref(), gate_changed, now));
     // A count that found nothing to count is not a count.
     let counted = read_json(".claude/i-dream/class-count/latest.json")
         .filter(|v| v.get("cases_both_readers").and_then(|n| n.as_u64()).unwrap_or(0) > 0)
@@ -872,7 +1070,12 @@ mod tests {
             built: Some("2026-10-21T00:00:00Z".parse().unwrap()),
             before,
             after,
+            lately: after,
         }
+    }
+
+    fn unfixed(judged: usize, dropped: usize) -> crate::reader::effect::Unfixed {
+        crate::reader::effect::Unfixed { judged, dropped }
     }
 
     #[test]
@@ -930,14 +1133,29 @@ mod tests {
             serde_json::json!({"ts": ts, "classes": [
                 {"class": "halted-or-waited", "gate": "named-next-work-stop.sh", "cases": 3, "caught": caught}]})
         };
-        assert_eq!(gate_replay_check(None, now).verdict, Verdict::Unknown, "no replay is not a pass");
-        assert_eq!(gate_replay_check(Some(&summary(3, "2026-11-20T00:00:00Z")), now).verdict, Verdict::Pass);
-        let miss = gate_replay_check(Some(&summary(1, "2026-11-20T00:00:00Z")), now);
+        assert_eq!(gate_replay_check(None, |_| None, now).verdict, Verdict::Unknown, "no replay is not a pass");
+        assert_eq!(gate_replay_check(Some(&summary(3, "2026-11-20T00:00:00Z")), |_| None, now).verdict, Verdict::Pass);
+        let miss = gate_replay_check(Some(&summary(1, "2026-11-20T00:00:00Z")), |_| None, now);
         assert_eq!(miss.verdict, Verdict::Fail);
         assert!(miss.detail.contains("1 of 3"), "{}", miss.detail);
-        assert_eq!(gate_replay_check(Some(&summary(3, "2026-09-01T00:00:00Z")), now).verdict, Verdict::Fail, "a stale replay fails");
+        assert_eq!(gate_replay_check(Some(&summary(3, "2026-09-01T00:00:00Z")), |_| None, now).verdict, Verdict::Fail, "a stale replay fails");
         let empty = serde_json::json!({"ts": "2026-11-20T00:00:00Z", "classes": []});
-        assert_eq!(gate_replay_check(Some(&empty), now).verdict, Verdict::Unknown, "a replay that judged nothing is not a pass");
+        assert_eq!(gate_replay_check(Some(&empty), |_| None, now).verdict, Verdict::Unknown, "a replay that judged nothing is not a pass");
+    }
+
+    #[test]
+    fn a_gate_changed_since_its_replay_fails_the_row() {
+        let now: DateTime<Utc> = "2026-11-23T00:00:00Z".parse().unwrap();
+        let summary = serde_json::json!({"ts": "2026-11-20T00:00:00Z", "classes": [
+            {"class": "unverified-done", "gate": "a-stop.sh, b-stop.py", "cases": 1, "caught": 1}]});
+        let b_changed = |on: &str| {
+            let on: DateTime<Utc> = on.parse().unwrap();
+            gate_replay_check(Some(&summary), move |g| (g == "b-stop.py").then_some(on), now)
+        };
+        assert_eq!(b_changed("2026-11-19T00:00:00Z").verdict, Verdict::Pass);
+        let c = b_changed("2026-11-21T00:00:00Z");
+        assert_eq!(c.verdict, Verdict::Fail);
+        assert!(c.detail.contains("b-stop.py") && !c.detail.contains("a-stop.sh"), "{}", c.detail);
     }
 
     #[test]
@@ -951,23 +1169,38 @@ mod tests {
     #[test]
     fn effect_is_unknown_until_a_fix_is_old_enough() {
         let now: DateTime<Utc> = "2026-10-25T00:00:00Z".parse().unwrap();
-        let c = effect_check(&[fix("a", 3, None)], now);
+        let c = effect_check(&[fix("a", 3, None)], &unfixed(4, 2), 0, now);
         assert_eq!(c.verdict, Verdict::Unknown);
         assert!(c.detail.contains("2026-11-04"), "{}", c.detail);
     }
 
     #[test]
-    fn effect_passes_when_most_fixes_made_their_mistake_rarer() {
+    fn effect_passes_only_when_fixed_mistakes_drop_more_often_than_unfixed_ones() {
         let now: DateTime<Utc> = "2026-11-10T00:00:00Z".parse().unwrap();
-        let c = effect_check(&[fix("a", 3, Some(1)), fix("b", 2, Some(2)), fix("one-off", 1, Some(0))], now);
+        let fixes = [fix("a", 3, Some(1)), fix("b", 2, Some(2)), fix("one-off", 1, Some(0))];
+        let c = effect_check(&fixes, &unfixed(10, 2), 4, now);
         assert_eq!(c.verdict, Verdict::Pass);
-        assert!(c.detail.contains("1 of 2") && c.detail.contains("\"b\" 2→2"), "{}", c.detail);
+        assert!(c.detail.contains("fixed 1 of 2, unfixed 2 of 10") && c.detail.contains("\"b\" 2→2"), "{}", c.detail);
+        assert!(c.detail.contains("4 accepted and not built"), "{}", c.detail);
+        assert_eq!(effect_check(&fixes, &unfixed(10, 5), 4, now).verdict, Verdict::Unknown, "the same share proves nothing");
+        assert_eq!(effect_check(&fixes, &unfixed(10, 9), 4, now).verdict, Verdict::Fail, "worse than no fix at all");
+        assert_eq!(effect_check(&fixes, &unfixed(0, 0), 4, now).verdict, Verdict::Unknown, "nothing to compare with");
+    }
+
+    #[test]
+    fn effect_fails_when_the_fixed_mistakes_come_back() {
+        let now: DateTime<Utc> = "2026-11-10T00:00:00Z".parse().unwrap();
+        let mut back = fix("a", 3, Some(0));
+        back.lately = Some(3);
+        let c = effect_check(&[back], &unfixed(10, 2), 0, now);
+        assert_eq!(c.verdict, Verdict::Fail);
+        assert!(c.detail.contains("\"a\" 3→0, now back at 3"), "{}", c.detail);
     }
 
     #[test]
     fn effect_fails_when_most_fixes_changed_nothing() {
         let now: DateTime<Utc> = "2026-11-10T00:00:00Z".parse().unwrap();
-        let c = effect_check(&[fix("a", 3, Some(1)), fix("b", 2, Some(2)), fix("c", 2, Some(4))], now);
+        let c = effect_check(&[fix("a", 3, Some(1)), fix("b", 2, Some(2)), fix("c", 2, Some(4))], &unfixed(10, 2), 0, now);
         assert_eq!(c.verdict, Verdict::Fail);
     }
     use crate::consolidation::assay::AssayPanel;
@@ -1014,11 +1247,26 @@ mod tests {
     fn a_metacog_call_that_sent_nothing_fails() {
         let now: DateTime<Utc> = "2026-10-26T12:00:00Z".parse().unwrap();
         let ok = [("2026-10-25T23:00:00Z", 12u64)];
-        assert_eq!(metacog_calls_check(&ok, now).verdict, Verdict::Pass);
+        assert_eq!(metacog_calls_check(&ok, &[], now).verdict, Verdict::Pass);
         let bad = [("2026-10-24T23:00:00Z", 0u64), ("2026-10-25T23:00:00Z", 12)];
-        assert_eq!(metacog_calls_check(&bad, now).verdict, Verdict::Fail);
+        assert_eq!(metacog_calls_check(&bad, &[], now).verdict, Verdict::Fail);
         let old_bad = [("2026-10-10T23:00:00Z", 0u64)];
-        assert_eq!(metacog_calls_check(&old_bad, now).verdict, Verdict::Pass, "outside the window");
+        assert_eq!(metacog_calls_check(&old_bad, &[], now).verdict, Verdict::Unknown, "outside the window");
+    }
+
+    #[test]
+    fn metacog_that_stopped_calling_fails_once_three_daily_reads_pass_without_it() {
+        let now: DateTime<Utc> = "2026-10-26T12:00:00Z".parse().unwrap();
+        // The read that made the last call is logged a few minutes after it.
+        let read = |d: i64| now - Duration::days(d) + Duration::minutes(5);
+        let last_call = (now - Duration::days(3)).to_rfc3339();
+        let audits = [(last_call.as_str(), 5u64)];
+        assert_eq!(metacog_calls_check(&audits, &[read(3), read(2), read(1)], now).verdict, Verdict::Pass);
+        let c = metacog_calls_check(&audits, &[read(3), read(2), read(1), read(0)], now);
+        assert_eq!(c.verdict, Verdict::Fail);
+        assert!(c.detail.contains("last 3 daily read"), "{}", c.detail);
+        assert_eq!(metacog_calls_check(&[], &[read(2), read(1), read(0)], now).verdict, Verdict::Fail);
+        assert_eq!(metacog_calls_check(&[], &[], now).verdict, Verdict::Unknown, "no call on file is not a pass");
     }
 
     #[test]
@@ -1033,15 +1281,15 @@ mod tests {
             ("2026-10-26T20:28:00Z", 9),
             ("2026-10-27T06:39:00Z", 6),
         ];
-        assert_eq!(metacog_calls_check(&healed, now).verdict, Verdict::Pass);
+        assert_eq!(metacog_calls_check(&healed, &[], now).verdict, Verdict::Pass);
         // Order of the audit files on disk must not matter.
         let shuffled = [healed[3], healed[0], healed[4], healed[2], healed[1]];
-        assert_eq!(metacog_calls_check(&shuffled, now).verdict, Verdict::Pass);
+        assert_eq!(metacog_calls_check(&shuffled, &[], now).verdict, Verdict::Pass);
         // One empty call among the latest three still fails.
         let relapse = [("2026-10-25T23:00:00Z", 3u64), ("2026-10-26T20:28:00Z", 0), ("2026-10-27T06:39:00Z", 6)];
-        assert_eq!(metacog_calls_check(&relapse, now).verdict, Verdict::Fail);
+        assert_eq!(metacog_calls_check(&relapse, &[], now).verdict, Verdict::Fail);
         let just_now = [("2026-10-26T20:28:00Z", 9u64), ("2026-10-27T06:39:00Z", 0)];
-        assert_eq!(metacog_calls_check(&just_now, now).verdict, Verdict::Fail);
+        assert_eq!(metacog_calls_check(&just_now, &[], now).verdict, Verdict::Fail);
     }
 
     #[test]
@@ -1057,6 +1305,7 @@ mod tests {
     #[test]
     fn firing_scan_must_record_something_when_items_were_shown() {
         assert_eq!(firing_scan_check(40, 0).verdict, Verdict::Fail);
+        assert_eq!(firing_scan_check(600, 1).verdict, Verdict::Fail, "one judged row is not a working scan");
         assert_eq!(firing_scan_check(40, 31).verdict, Verdict::Pass);
         assert_eq!(firing_scan_check(0, 0).verdict, Verdict::Unknown);
     }
@@ -1064,12 +1313,69 @@ mod tests {
     #[test]
     fn a_run_whose_modules_failed_fails_the_outcome_row() {
         let good = "{\"ts\":\"2026-11-06T23:00:00Z\",\"tokens\":47000,\"budget\":70000}\n";
-        assert_eq!(extractor_outcome_check(good).unwrap().verdict, Verdict::Pass);
+        assert_eq!(extractor_outcome_check(good, None, at(1)).verdict, Verdict::Pass);
         let bad = format!("{good}{{\"ts\":\"2026-11-08T04:00:00Z\",\"tokens\":0,\"budget\":70000,\"failed\":[\"dreaming\",\"metacog\"]}}\n");
-        let c = extractor_outcome_check(&bad).unwrap();
+        let c = extractor_outcome_check(&bad, None, at(1));
         assert_eq!(c.verdict, Verdict::Fail);
         assert!(c.detail.contains("dreaming, metacog"), "{}", c.detail);
-        assert!(extractor_outcome_check("").is_none());
+        assert_eq!(extractor_outcome_check("", None, at(1)).verdict, Verdict::Unknown);
+    }
+
+    fn try_of(state: &str, started: DateTime<Utc>, seconds: u64, reason: &str) -> DailyJob {
+        DailyJob { name: "idream-daily".into(), state: state.into(), started: Some(started), seconds, reason: reason.into() }
+    }
+
+    #[test]
+    fn a_daily_run_stopped_at_its_limit_fails_until_a_later_run_is_logged() {
+        let now: DateTime<Utc> = "2026-12-19T16:00:00Z".parse().unwrap();
+        let started = now - Duration::hours(3);
+        let yesterday = r#"{"ts":"2026-12-18T05:32:00Z","tokens":60709,"budget":70000}"#;
+        let killed = try_of("failed", started, 3600, "stopped after its 60 min limit");
+        let c = extractor_outcome_check(yesterday, Some(&killed), now);
+        assert_eq!(c.verdict, Verdict::Fail);
+        assert!(c.detail.contains("stopped after its 60 min limit (started 3h ago)"), "{}", c.detail);
+        let by_hand = format!("{yesterday}\n{{\"ts\":\"2026-12-19T15:00:00Z\",\"tokens\":50000,\"budget\":70000}}");
+        assert_eq!(extractor_outcome_check(&by_hand, Some(&killed), now).verdict, Verdict::Pass);
+        let verdict_of = |job: DailyJob| extractor_outcome_check(yesterday, Some(&job), now).verdict;
+        assert_eq!(verdict_of(try_of("done", started, 82, "")), Verdict::Pass);
+        assert_eq!(verdict_of(try_of("running", now - Duration::minutes(20), 0, "")), Verdict::Pass);
+        assert_eq!(verdict_of(try_of("running", started, 0, "")), Verdict::Fail, "started and never came back");
+    }
+
+    #[test]
+    fn a_weekly_review_that_stopped_running_fails() {
+        let ran = |t| ReaderState { last_weekly: Some(t), ..Default::default() };
+        assert_eq!(weekly_ran_check(Some(&ran(at(12))), None, at(20)).verdict, Verdict::Pass);
+        assert_eq!(weekly_ran_check(Some(&ran(at(11))), None, at(20)).verdict, Verdict::Fail);
+        let killed = try_of("failed", at(19), 5400, "stopped after its 90 min limit");
+        assert_eq!(weekly_ran_check(Some(&ran(at(12))), Some(&killed), at(20)).verdict, Verdict::Fail);
+        assert_eq!(weekly_ran_check(Some(&ran(at(20))), Some(&killed), at(20)).verdict, Verdict::Pass, "run again since");
+        let mut failed = ran(at(19));
+        failed.weekly_failure = Some(crate::reader::WeeklyFailure { at: at(20), error: "no answer".into() });
+        assert_eq!(weekly_ran_check(Some(&failed), None, at(20)).verdict, Verdict::Fail);
+        assert_eq!(weekly_ran_check(None, None, at(20)).verdict, Verdict::Unknown);
+    }
+
+    #[test]
+    fn bare_shelves_fail_once_dreaming_has_run() {
+        assert_eq!(rules_ready_check(45, 51, 300).verdict, Verdict::Pass);
+        assert_eq!(rules_ready_check(0, 51, 300).verdict, Verdict::Fail);
+        assert_eq!(rules_ready_check(45, 0, 300).verdict, Verdict::Fail);
+        assert_eq!(rules_ready_check(0, 0, 0).verdict, Verdict::Unknown, "a new install has made none yet");
+    }
+
+    #[test]
+    fn an_insight_that_made_no_rule_does_not_pass() {
+        let journal: Vec<DreamEntry> = (2..=5).map(|d| entry(d, 5, 10, 9, 1, 0.5, 1.0)).collect();
+        let row = |made: &[DateTime<Utc>]| {
+            let mut c = Check::new("wake-insights", Verdict::Pass, "3 insight(s) promoted");
+            require_rules_from_insights(&mut c, &journal, made);
+            c
+        };
+        let in_window = journal[1].timestamp - Duration::seconds(1);
+        assert_eq!(row(&[in_window]).verdict, Verdict::Pass);
+        assert_eq!(row(&[journal[0].timestamp]).verdict, Verdict::Fail, "a rule from an older cycle");
+        assert!(row(&[]).detail.contains("0 became rule"));
     }
 
     #[test]
