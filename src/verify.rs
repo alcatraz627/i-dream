@@ -404,6 +404,14 @@ pub fn fired_items_since(ledger: &str, cutoff: DateTime<Utc>) -> (usize, HashSet
     (pairs.len(), ids)
 }
 
+/// The daily reads that gave metacog something to do. `quiet` is when metacog
+/// looked and found no new session; the read it belongs to is logged within the
+/// hour after.
+pub fn reads_with_work(reads: &[DateTime<Utc>], quiet: &[DateTime<Utc>]) -> Vec<DateTime<Utc>> {
+    let was_quiet = |r: &DateTime<Utc>| quiet.iter().any(|q| q <= r && *r - *q <= Duration::hours(1));
+    reads.iter().filter(|r| !was_quiet(r)).copied().collect()
+}
+
 /// The metacog calls are healthy now: they are still being made, and none of
 /// the latest few sent an empty request. `audits` is (timestamp, units
 /// analyzed) per audit file and `reads` when each daily read that spent tokens
@@ -973,7 +981,14 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
     // A module switched off on purpose has nothing to answer for.
     let config = crate::config::Config::load(&home.join(".claude/subconscious/config.toml")).unwrap_or_default();
     if config.modules.metacog.enabled {
-        checks.push(metacog_calls_check(&audit_refs, &reads, now));
+        let quiet: Vec<DateTime<Utc>> =
+            std::fs::read_to_string(home.join(".claude/subconscious").join(crate::modules::metacog::QUIET_LEDGER))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .filter_map(|v| v.get("ts")?.as_str()?.parse().ok())
+                .collect();
+        checks.push(metacog_calls_check(&audit_refs, &reads_with_work(&reads, &quiet), now));
     }
     let atone_log = std::fs::read_to_string(home.join(".claude/atone/events.jsonl")).unwrap_or_default();
     let proposals = std::fs::read_to_string(home.join(".claude/proposals.jsonl")).unwrap_or_default();
@@ -1295,6 +1310,20 @@ mod tests {
         assert!(c.detail.contains("last 3 daily read"), "{}", c.detail);
         assert_eq!(metacog_calls_check(&[], &[read(2), read(1), read(0)], now).verdict, Verdict::Fail);
         assert_eq!(metacog_calls_check(&[], &[], now).verdict, Verdict::Unknown, "no call on file is not a pass");
+    }
+
+    #[test]
+    fn a_quiet_night_is_not_a_metacog_that_stopped() {
+        let now: DateTime<Utc> = "2026-10-26T12:00:00Z".parse().unwrap();
+        let day = |d: i64| now - Duration::days(d);
+        let reads: Vec<DateTime<Utc>> = [3, 2, 1, 0].map(|d| day(d) + Duration::minutes(5)).to_vec();
+        let last_call = day(3).to_rfc3339();
+        let audits = [(last_call.as_str(), 5u64)];
+        let verdict = |quiet: &[DateTime<Utc>]| metacog_calls_check(&audits, &reads_with_work(&reads, quiet), now).verdict;
+        assert_eq!(verdict(&[day(2), day(1), day(0)]), Verdict::Pass);
+        assert_eq!(verdict(&[]), Verdict::Fail);
+        // A quiet record excuses its own night only.
+        assert_eq!(verdict(&[day(3), day(5)]), Verdict::Fail);
     }
 
     #[test]

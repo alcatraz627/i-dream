@@ -41,7 +41,7 @@ So the rule here is:
 | `gate-replay` | each gate blocks the corrected replies of its kind, in a replay newer than the gate | the gate replay summary, hook files | no |
 | `class-count` | corrections were counted by kind in the last 35 days | the monthly count | no |
 
-`verify` also reports three supporting rows. `delivery-agrees` checks that the firing ledger and the transcripts agree on what was delivered. `firing-scan` checks that the firing ledger judged at least three quarters of what was shown more than two days ago. `metacog-calls` checks that metacog still runs and never sent an empty call: it fails after three daily reads with no call, and is left out when metacog is switched off.
+`verify` also reports three supporting rows. `delivery-agrees` checks that the firing ledger and the transcripts agree on what was delivered. `firing-scan` checks that the firing ledger judged at least three quarters of what was shown more than two days ago. `metacog-calls` checks that metacog still runs and never sent an empty call: it fails after three daily reads with no call, not counting reads that found no new session, and is left out when metacog is switched off.
 
 ### Where each row reads from
 

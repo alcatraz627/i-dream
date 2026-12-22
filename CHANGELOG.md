@@ -21,6 +21,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 ### Fixed
 - New insights are kept until they are judged. Since 17 December a full store had dropped every one first.
 - `verify` turns red when a part stops. Six parts, each broken on purpose, used to leave it green.
+- The metacog health row no longer turns red after three quiet days with no new session.
 - The daily read no longer looks inside Documents, Desktop or Downloads to name a project.
 - The daemon may hold 4,096 open files, up from macOS's default.
 

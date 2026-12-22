@@ -28,6 +28,10 @@ struct ProcessedState {
     refusals: HashMap<String, u32>,
 }
 
+/// When metacog looked and no session had anything new. The health check reads
+/// it, so a quiet night does not count as metacog having stopped.
+pub const QUIET_LEDGER: &str = "metacog/quiet.jsonl";
+
 /// How many unusable answers a session gets before it is given up on, so a
 /// batch the model keeps refusing stops costing a call every run.
 const MAX_REFUSALS: u32 = 3;
@@ -103,6 +107,8 @@ pub struct SampleBatch {
     /// time. Passed to `persist_processed` to update the staleness ledger.
     pub sessions_seen: Vec<(String, u64)>,
     pub sessions_scanned: u64,
+    /// New or grown sessions whose file could not be read.
+    pub unreadable: u64,
 }
 
 /// A sampled unit of execution.
@@ -442,6 +448,7 @@ impl<'a> MetacogModule<'a> {
                         "skipping unreadable transcript {}: {e:#}",
                         file.path.display()
                     );
+                    batch.unreadable += 1;
                     continue;
                 }
             };
@@ -493,6 +500,11 @@ impl<'a> Module for MetacogModule<'a> {
                 "Metacog: no new samples (scanned {} sessions), skipping API call",
                 batch.sessions_scanned
             );
+            // Sessions that were read but gave no units, or could not be read,
+            // are not a quiet night: a broken sampler looks the same.
+            if batch.sessions_scanned == 0 && batch.unreadable == 0 {
+                self.store.append_jsonl(QUIET_LEDGER, &serde_json::json!({ "ts": Utc::now() }))?;
+            }
             // Still record that we looked at these sessions so we don't
             // rescan empty ones forever.
             self.persist_processed(&batch.sessions_seen)?;
@@ -1311,6 +1323,7 @@ mod tests {
             units: vec![make_unit("u-1", false, vec![tool("Read", true)])],
             sessions_seen: vec![("s1".into(), 100)],
             sessions_scanned: 1,
+            unreadable: 0,
         };
         let score = module.compute_novelty_score(&batch);
         assert!(
@@ -1401,6 +1414,31 @@ mod tests {
         assert!(serde_json::from_str::<LlmCalibration>(empty_json).is_err(), "an empty object is not an answer");
         let good = r#"{"calibration_score":0.4,"overconfident_count":1,"underconfident_count":0,"well_calibrated_count":3}"#;
         assert!(serde_json::from_str::<LlmCalibration>(good).is_ok());
+    }
+
+    #[tokio::test]
+    async fn only_a_night_with_no_new_session_is_recorded_as_quiet() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store")).unwrap();
+        let projects = dir.path().join("projects");
+        std::fs::create_dir_all(projects.join("p")).unwrap();
+        let mut config = Config::default();
+        config.ingestion.projects_dir = projects.clone();
+        config.modules.metacog.sample_rate = 0.0;
+        let client = ClaudeClient::new_subprocess("/usr/bin/false");
+        let module = MetacogModule::new(&config, &store);
+
+        // A session that was read and gave no units.
+        let line = r#"{"type":"user","sessionId":"s1","timestamp":"2026-12-22T01:00:00Z","message":{"role":"user","content":"add a login page"}}"#;
+        std::fs::write(projects.join("p/s1.jsonl"), format!("{line}\n")).unwrap();
+        assert_eq!(module.load_new_samples().unwrap().sessions_scanned, 1);
+        assert_eq!(module.run(&client, 10_000).await.unwrap(), 0);
+        assert!(!store.exists(QUIET_LEDGER), "a read session is not a quiet night");
+
+        // The same session again, with nothing new in it.
+        assert_eq!(module.run(&client, 10_000).await.unwrap(), 0);
+        let quiet: Vec<serde_json::Value> = store.read_jsonl(QUIET_LEDGER).unwrap();
+        assert_eq!(quiet.len(), 1);
     }
 
     #[test]
