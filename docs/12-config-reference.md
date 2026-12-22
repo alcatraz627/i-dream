@@ -51,7 +51,7 @@ When the daemon runs its upkeep cycle. The cycle makes no model calls.
 
 ### `[limits]`
 
-A token gate on the daemon's cycle. It applies only when `~/.claude/scripts/cron/usage-gate.sh` is missing; otherwise that script decides.
+A token gate on the daemon's cycle, for a machine without `~/.claude/scripts/cron/usage-gate.sh`. With that script present, nothing about usage holds the cycle: it makes no model calls, and the script holds only paid runs.
 
 | Key | Default | Notes |
 |---|---|---|

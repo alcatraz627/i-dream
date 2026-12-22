@@ -375,51 +375,48 @@ impl Daemon {
     /// doubling or tripling token consumption.
     async fn check_and_run(&self) {
         let home = dirs::home_dir().unwrap_or_default();
-        if crate::pause::current(&home).is_some() {
-            debug!("Paused by the owner, skipping this check");
-            crate::pause::note_seen(&home, Utc::now());
+        if !self.upkeep_due(&home) {
             return;
         }
+        // Atomically claim the cycle slot. If another cycle is already in
+        // progress, skip: the running cycle will do the work.
+        if self
+            .cycle_in_progress
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            debug!("Consolidation already in progress, skipping this check");
+            return;
+        }
+        info!("Idle threshold reached, starting consolidation cycle");
+        // The transcript-count limits only gate when the account-wide gate is
+        // missing; the check still runs so status stays fresh.
+        let over_local = self.check_usage_limit();
+        if over_local && !shared_usage_gate_script().exists() {
+            warn!("Usage over warn threshold — skipping automatic consolidation cycle. Trigger manually to override.");
+            self.cycle_in_progress.store(false, Ordering::SeqCst);
+            return;
+        }
+        let result = self.run_consolidation().await;
+        self.cycle_in_progress.store(false, Ordering::SeqCst);
+        if let Err(e) = result {
+            error!("Consolidation cycle failed: {e:#}");
+        }
+    }
+
+    /// Whether the upkeep cycle should run now. It makes no model calls, so
+    /// only the owner's pause and the idle rules hold it back.
+    fn upkeep_due(&self, home: &Path) -> bool {
+        if crate::pause::current(home).is_some() {
+            debug!("Paused by the owner, skipping this check");
+            crate::pause::note_seen(home, Utc::now());
+            return false;
+        }
         match self.should_consolidate() {
-            Ok(true) => {
-                // Atomically claim the cycle slot. If another cycle is
-                // already in progress, the compare_exchange fails (returns Err)
-                // and we skip silently — the running cycle will do the work.
-                if self
-                    .cycle_in_progress
-                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_err()
-                {
-                    debug!("Consolidation already in progress, skipping this check");
-                    return;
-                }
-                info!("Idle threshold reached, starting consolidation cycle");
-                // The transcript-count limits only gate when the account-wide
-                // gate is missing; the check still runs so status stays fresh.
-                let over_local = self.check_usage_limit();
-                if over_local && !shared_usage_gate_script().exists() {
-                    warn!(
-                        "Usage over warn threshold — skipping automatic consolidation cycle. Trigger manually to override."
-                    );
-                    self.cycle_in_progress.store(false, Ordering::SeqCst);
-                    return;
-                }
-                if let Some(detail) = shared_usage_gate_closed() {
-                    warn!("Account usage gate closed ({detail}), skipping automatic consolidation cycle");
-                    self.cycle_in_progress.store(false, Ordering::SeqCst);
-                    return;
-                }
-                let result = self.run_consolidation().await;
-                self.cycle_in_progress.store(false, Ordering::SeqCst);
-                if let Err(e) = result {
-                    error!("Consolidation cycle failed: {e:#}");
-                }
-            }
-            Ok(false) => {
-                // Not idle enough yet
-            }
+            Ok(due) => due,
             Err(e) => {
                 warn!("Failed to check idle state: {e:#}");
+                false
             }
         }
     }
@@ -1328,8 +1325,8 @@ fn assistant_output_tokens(val: &serde_json::Value) -> u64 {
     .unwrap_or(0)
 }
 
-/// Where the account-wide usage gate lives. When it exists, it decides; the
-/// transcript-count limits in `[limits]` only stand in when it is missing.
+/// Where the account-wide usage gate lives. It holds paid work; where it is
+/// missing, the transcript-count limits in `[limits]` hold the daemon's cycle.
 fn shared_usage_gate_script() -> std::path::PathBuf {
     crate::config::expand_tilde(Path::new("~/.claude/scripts/cron/usage-gate.sh"))
 }
@@ -3919,6 +3916,21 @@ timeout = "10s"
             client: None,
             cycle_in_progress: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    #[test]
+    fn upkeep_runs_with_the_usage_gate_closed_but_not_while_paused() {
+        let (dir, store) = mk_store();
+        let mut d = mk_daemon_with_store(store);
+        d.config.idle.activity_signal = dir.path().join("no-such-activity");
+        let home = tempfile::tempdir().unwrap();
+        let gate = home.path().join(".claude/scripts/cron");
+        std::fs::create_dir_all(&gate).unwrap();
+        std::fs::write(gate.join("usage-gate.sh"), "echo 'week nearly spent'\nexit 1\n").unwrap();
+        crate::pause::fake_policy(home.path(), "allow");
+        assert!(d.upkeep_due(home.path()), "a closed usage gate holds paid work only");
+        crate::pause::fake_policy(home.path(), "block");
+        assert!(!d.upkeep_due(home.path()), "the owner's pause still holds it");
     }
 
     #[test]

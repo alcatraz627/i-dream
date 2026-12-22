@@ -25,6 +25,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The metacog health row no longer turns red after three quiet days with no new session.
 - The daily read no longer looks inside Documents, Desktop or Downloads to name a project.
 - The daemon may hold 4,096 open files, up from macOS's default.
+- The daemon's upkeep cycle runs when the account usage gate is closed. It makes no model calls.
 - An accepted fix counts as built only when the proposal that was closed asks for the text you agreed to. A fix folded into an older proposal shows as "done for another change".
 - The weekly page covers everything since the last page, up to four weeks. A late run used to lose what fell between.
 

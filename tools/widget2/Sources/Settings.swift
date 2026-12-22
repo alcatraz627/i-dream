@@ -344,7 +344,7 @@ enum SettingsExport {
         }
         groups += [
             ["id": "guard", "icon": "gauge", "title": "Usage guard", "rows": guardRows,
-             "inactive": inactive ? "This guard is inactive. Your account-wide usage gate is in charge of holding automatic cycles, and these limits are only used when that gate script is missing. The controls stay here so you can see what they would be." as Any : NSNull()],
+             "inactive": inactive ? "This guard is inactive. You have an account-wide usage gate, which holds only paid runs, and these limits are used only when that gate script is missing. The controls stay here so you can see what they would be." as Any : NSNull()],
             ["id": "modules", "icon": "stack", "title": "Modules", "rows": moduleRows],
         ]
         out["groups"] = groups
