@@ -549,6 +549,19 @@ fn backlog_open() -> Option<usize> {
     Some(count_open_proposals(&backlog_text()?))
 }
 
+/// How far back a weekly page looks for new evidence: to the last run that
+/// made a page, never under a week.
+fn forward_window(runs: &[WeeklyRun], week: &str, now: DateTime<Utc>) -> chrono::Duration {
+    // Four weeks is as far as a run reads by default. This week's own page is
+    // skipped so a forced rerun covers what the first one did.
+    let (floor, ceiling) = (chrono::Duration::days(7), chrono::Duration::days(28));
+    runs.iter()
+        .filter(|r| r.page_slug.is_some() && r.week != week)
+        .filter_map(|r| r.at)
+        .max()
+        .map_or(floor, |last| (now - last).clamp(floor, ceiling))
+}
+
 /// The weekly deep run: recon, one bounded naming call, the decision page.
 /// With `dry_run` the clusters are named but no page is built. A failure is
 /// recorded in the reader state before it is returned.
@@ -612,7 +625,7 @@ async fn run_weekly_inner(
 
     let (recon, rows) = recon_at(store, now, since);
     persist_recon(&recon, &rows)?;
-    run.forwarded = join::forward(&recon.clusters, now, 20);
+    run.forwarded = join::forward(&recon.clusters, now, forward_window(&all_runs(), &week, now), 20);
     // New evidence lands every hour, so a fresh read rarely reproduces the
     // clusters a failed run already paid to have named. A rerun after a
     // failure this week takes that run's clusters, and its saved answer applies.
@@ -1173,6 +1186,41 @@ mod tests {
         let down = page_ready(script.path(), "127.0.0.1:9".parse().unwrap(), wait).unwrap_err();
         assert!(format!("{down:#}").contains("is not answering"), "{down:#}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_page_covers_everything_since_the_last_run_that_made_one() {
+        let now = at(0);
+        let ago = |d: i64| now - chrono::Duration::days(d);
+        let run = |week: &str, days: i64, page: bool| WeeklyRun {
+            week: week.into(),
+            at: Some(ago(days)),
+            page_slug: page.then(|| format!("idream-reader-{week}")),
+            ..Default::default()
+        };
+        let quiet_for = |days: i64| Cluster {
+            id: "c-1".into(),
+            kind: join::ClusterKind::Repeat,
+            key: "k".into(),
+            summary: "s".into(),
+            evidence: vec![],
+            domains: vec![],
+            provenances: vec![],
+            first_ts: ago(days),
+            last_ts: ago(days),
+            score: 1.0,
+            weekly: vec![],
+        };
+        let goes = |runs: &[WeeklyRun], days: i64| {
+            !join::forward(&[quiet_for(days)], now, forward_window(runs, "2026w46", now), 20).is_empty()
+        };
+        assert!(goes(&[run("2026w44", 12, true)], 10), "12 days since the last page: 10-day-old evidence is new");
+        assert!(!goes(&[run("2026w45", 3, true)], 10), "3 days since: that page had it");
+        assert!(goes(&[run("2026w45", 3, true)], 6), "never under a week");
+        assert!(goes(&[run("2026w45", 3, false), run("2026w44", 12, true)], 10), "a run with no page covered nothing");
+        assert!(goes(&[run("2026w46", 0, true), run("2026w44", 12, true)], 10), "a forced rerun ignores its own page");
+        assert!(!goes(&[run("2026w40", 60, true)], 30), "never past the four weeks a run reads");
+        assert!(!goes(&[], 10), "with no page yet, one week");
     }
 
     /// A run.json written before the page fields existed still loads.
