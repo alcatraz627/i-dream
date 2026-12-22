@@ -6,6 +6,9 @@ import { keysFor } from "./keys.js";
 
 let sheet = null;
 
+/** Any other command puts the sheet away first, so a key looked up works at once. */
+export const close = () => { if (sheet?.open) sheet.close(); };
+
 export function toggle(paneId) {
   if (!sheet) {
     sheet = h("dialog", { class: "keysheet", "aria-label": "Keys" });

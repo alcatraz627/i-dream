@@ -31,8 +31,10 @@ public enum AppMenu {
         }
         let hideOthers = item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
+        let hide = item("Hide \(appName)", #selector(Hider.hideApp), "h")
+        hide.target = Hider.shared
         appItems += [
-            item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
+            hide,
             hideOthers,
             .separator(),
             item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q"),
@@ -74,6 +76,13 @@ public enum AppMenu {
     private static func item(_ title: String, _ action: Selector?, _ key: String) -> NSMenuItem {
         NSMenuItem(title: title, action: action, keyEquivalent: key)
     }
+}
+
+/// Cmd-H. macOS greys out its own Hide command for an app outside the Dock,
+/// though hiding works when it is asked for directly.
+private final class Hider: NSObject {
+    static let shared = Hider()
+    @MainActor @objc func hideApp() { NSApp.hide(nil) }
 }
 
 /// Whether the app shows in the Dock, Cmd-Tab and app switchers.

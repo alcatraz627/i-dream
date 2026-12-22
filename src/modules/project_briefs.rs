@@ -91,14 +91,16 @@ impl<'a> ProjectBriefsModule<'a> {
             }
             let Ok(rd) = std::fs::read_dir(dir) else { return };
             for e in rd.flatten() {
-                if !e.path().is_dir() {
+                let enc = ProjectBriefsModule::encode_cwd(&e.file_name().to_string_lossy());
+                let Some(tail) = rest.strip_prefix(enc.as_str()) else { continue };
+                // The name is compared before the disk is asked what the entry is: a
+                // folder can hold thousands, and almost none of them match.
+                if !(tail.is_empty() || tail.starts_with('-')) || !e.path().is_dir() {
                     continue;
                 }
-                let enc = ProjectBriefsModule::encode_cwd(&e.file_name().to_string_lossy());
-                if rest == enc {
-                    out.push(e.path());
-                } else if let Some(tail) = rest.strip_prefix(&format!("{enc}-")) {
-                    walk(&e.path(), tail, guarded, out);
+                match tail.strip_prefix('-') {
+                    None => out.push(e.path()),
+                    Some(deeper) => walk(&e.path(), deeper, guarded, out),
                 }
             }
         }

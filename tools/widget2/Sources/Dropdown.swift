@@ -40,7 +40,7 @@ struct DropdownView: View {
     @State private var shown = ShownHeight()
     @State private var notesOpen = false
 
-    private var maxHeight: Double { Double((NSScreen.main?.visibleFrame.height ?? 900) - 60) }
+    private var maxHeight: Double { Double((model.menuRoom ?? NSScreen.main?.visibleFrame.height ?? 900) - 60) }
     private var liveHeight: CGFloat? {
         if let heightOverride { return heightOverride }
         return height == nil ? nil : CGFloat(min(max(savedHeight, 320), maxHeight))
@@ -350,23 +350,24 @@ struct DropdownView: View {
             Text(j.what.prefix(1).uppercased() + j.what.dropFirst()).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true)
             Text(lastLine(j, r)).font(F.meta).foregroundStyle(P.fg2)
                 .hint(j.lastRun.map { "Last ran \(absoluteTime($0))" } ?? "Never run", help)
-            HStack(spacing: 16) {
-                Button { withAnimation(Motion.slow) { model.requestRun(j) } } label: { Label("Run early", systemImage: "play") }
-                    .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { if !off { model.requestRun(j) } }.disabled(off).opacity(off ? 0.5 : 1)
-                    .hint(runPhrase(j, started: started != nil), help)
-                if j.held != nil {
-                    Button { model.cancelHold(j.name) } label: { Label("Cancel delay", systemImage: "xmark") }
-                        .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { if !busy { model.cancelHold(j.name) } }.disabled(busy).opacity(busy ? 0.5 : 1)
-                        .hint(busy ? "Wait for the last request to finish" : "Run it at its usual time again", help)
-                } else if j.delayable && started == nil {
-                    Menu {
-                        Button("In 1 hour") { model.delayJob(j.name, hours: 1) }
-                        Button("In 3 hours") { model.delayJob(j.name, hours: 3) }
-                        Button("Tomorrow 09:00") { model.delayJob(j.name, until: tomorrowAt(9, r.now)) }
-                    } label: { Label("Later", systemImage: "clock.arrow.circlepath") }
-                    .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
-                    .disabled(busy).opacity(busy ? 0.5 : 1)
-                    .hint(busy ? "Wait for the last request to finish" : "Delay the next run", help)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 16) {
+                    Button { withAnimation(Motion.slow) { model.requestRun(j) } } label: { Label("Run early", systemImage: "play") }
+                        .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { if !off { model.requestRun(j) } }.disabled(off).opacity(off ? 0.5 : 1)
+                        .hint(runPhrase(j, started: started != nil), help)
+                    if j.held != nil {
+                        Button { model.cancelHold(j.name) } label: { Label("Cancel delay", systemImage: "xmark") }
+                            .buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { if !busy { model.cancelHold(j.name) } }.disabled(busy).opacity(busy ? 0.5 : 1)
+                            .hint(busy ? "Wait for the last request to finish" : "Run it at its usual time again", help)
+                    }
+                }
+                if j.held == nil && j.delayable && started == nil {
+                    HStack(spacing: 14) {
+                        Label("Delay", systemImage: "clock.arrow.circlepath").foregroundStyle(P.fg2)
+                        delay("1 hour", busy) { model.delayJob(j.name, hours: 1) }
+                        delay("3 hours", busy) { model.delayJob(j.name, hours: 3) }
+                        delay("to tomorrow 09:00", busy) { model.delayJob(j.name, until: tomorrowAt(9, r.now)) }
+                    }
                 }
             }
             .font(F.meta).foregroundStyle(P.blue).padding(.vertical, 2)
@@ -374,6 +375,12 @@ struct DropdownView: View {
             if model.openJobs.contains(j.name) { jobDetail(j) }
         }
         .padding(.horizontal, 10).padding(.bottom, 10)
+    }
+
+    private func delay(_ label: String, _ busy: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Text(label) }.buttonStyle(LitButton()).menuStop(pad: 4, radius: 5) { if !busy { act() } }
+            .disabled(busy).opacity(busy ? 0.5 : 1)
+            .hint(busy ? "Wait for the last request to finish" : "Delay the next run", help)
     }
 
     /// What Run early says under the pointer, including why it is switched off.

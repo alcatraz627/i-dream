@@ -497,7 +497,7 @@ enum Probe {
                        : "FAIL paused job: \(paused.name) read on=\(before) before and on=\(paused.on) after a registry pause")
         }
         for j in mr.record!.jobs where j.asksFirst && !j.name.hasSuffix("audit-monthly") {
-            log.append(j.runEarlyWarning.contains("tokens")
+            log.append([true, false].allSatisfy { j.runEarlyWarning(tuesday: $0).contains("tokens") }
                        ? "PASS run early \(j.name): the question states measured token cost"
                        : "FAIL run early \(j.name): no measured token cost in the question")
         }
@@ -682,6 +682,20 @@ enum Probe {
             ap.performAsCurrentDrawingAppearance { v.cacheDisplay(in: v.bounds, to: rep) }
             try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("panel-arrows-\(tag).png"))
         }
+        // A row that answers and goes leaves its place to the next one, and a held return acts once.
+        let c = MenuCursor()
+        var hits: [String] = []
+        let rows = ["a", "b", "c"].map { n in MenuCursor.Stop(id: UUID()) { hits.append(n) } }
+        func send(_ code: UInt16, held: Bool = false) {
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                        characters: "", charactersIgnoringModifiers: "", isARepeat: held, keyCode: code) { _ = c.take(e) }
+        }
+        c.stops = rows
+        send(125); send(125); send(36); send(36, held: true)
+        c.stops = [rows[0], rows[2]]
+        send(125); let below = c.at == rows[2].id
+        c.stops = rows; send(126); c.stops = [rows[0], rows[2]]; send(126)
+        check(hits == ["b"] && below && c.at == rows[0].id, "a row that goes leaves the arrows in place, and a held return acts once", "\(hits), below \(below)")
         press(53, "\u{1b}")
         check(!win.isVisible && closed == 1, "one esc closes it, with a row open", "closed \(closed) time")
     }

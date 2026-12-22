@@ -78,10 +78,8 @@ export function create(root, theme, api) {
     redrawOverlay: () => drawOver(),
   });
 
-  input.addEventListener("input", () => { st.search = input.value; refilter(); api.changed(); });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && rows.length) { e.preventDefault(); input.blur(); st.cursor = 0; select(rows[0].i, { fly: true }); }
-  });
+  // A new search starts from its best match: return opens that one until an arrow moves on.
+  input.addEventListener("input", () => { st.search = input.value; st.cursor = -1; refilter(); api.changed(); });
 
   // ---- data and filters ----
   const node = (i) => g.nodes[i];
@@ -464,7 +462,7 @@ export function create(root, theme, api) {
   const paneKeys = {
     j: () => moveCursor(1),
     k: () => moveCursor(-1),
-    Enter: () => { const r = rows[st.cursor]; if (r) select(r.i, { fly: true }); },
+    Enter: () => { const r = rows[Math.max(0, st.cursor)]; if (r) select(r.i, { fly: true }); },
     Escape: () => escape(),
     "/": () => { input.focus(); input.select(); },
     f: () => { const c = sec?.categories?.[0]; if (!c) return; st.cats.has(c) ? st.cats.delete(c) : st.cats.add(c); refilter(); api.changed(); },

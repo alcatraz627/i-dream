@@ -39,16 +39,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         d.onClose = { [weak self] in
             guard let self else { return }
-            self.model.visible = self.panel.isShown
+            self.model.visible = self.panel.isShown || self.settingsWindow.isVisible
         }
         return d
     }
-    private lazy var settingsWindow = SettingsWindow(model: model) { [weak self] key, value in
-        MainActor.assumeIsolated {
-            guard let self else { return }
-            if key == "lastLook.forget" { self.dashboard.forgetLook(self.model) } else { _ = self.dashboard.setUI(key, value) }
+    private lazy var settingsWindow: SettingsWindow = {
+        let w = SettingsWindow(model: model) { [weak self] key, value in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if key == "lastLook.forget" { self.dashboard.forgetLook(self.model) } else { _ = self.dashboard.setUI(key, value) }
+            }
         }
-    }
+        w.onVisible = { [weak self] in self?.lookAgain() }
+        return w
+    }()
+    /// Something is on screen while any of the three is open, and the readings come faster then.
+    private func lookAgain() { model.visible = panel.isShown || window?.isVisible ?? false || settingsWindow.isVisible }
     private var window: NSWindow? { MainActor.assumeIsolated { dashboard.window } }
     private var bag = Set<AnyCancellable>()
     private var dashboardSignal: DispatchSourceSignal?
@@ -75,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         // Every dive goes to the page, which draws every pane.
         model.webOpen = { [weak self] d in MainActor.assumeIsolated { self?.dashboard.open(d) } }
+        // The menu makes way for what it opens, even when that app was already in front.
+        model.openURL = { [weak self] u in self?.panel.close(); NSWorkspace.shared.open(u) }
         model.openDashboard = { [weak self] in MainActor.assumeIsolated { self?.dashboard.show() } }
 
         // `i-dream dashboard` asks for the dashboard with SIGUSR1. Left to its
@@ -101,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: the icon
 
-    @objc func mouseEntered(with e: NSEvent) {
+    @objc(mouseEntered:) func mouseEntered(with e: NSEvent) {
         guard !panel.isShown else { return }
         let w = DispatchWorkItem { [weak self] in
             guard let self, !self.panel.isShown, let b = self.item.button else { return }
@@ -114,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
     }
 
-    @objc func mouseExited(with e: NSEvent) { hideCard() }
+    @objc(mouseExited:) func mouseExited(with e: NSEvent) { hideCard() }
 
     private func hideCard() {
         guard let w = cardWait else { return }
@@ -137,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.refresh()
         model.logOpen("dropdown")
         model.cursor.clear()
+        model.menuRoom = sender.window?.screen?.visibleFrame.height
         panel.show(under: sender)
     }
 
@@ -170,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Today's daemon log in the system log viewer. The widget does not read
     /// it; the file name comes from the status contract.
     private func openLogs() {
+        panel.close()
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/subconscious/logs")
         let url = model.record?.logFile.map { dir.appendingPathComponent($0) } ?? dir
         NSWorkspace.shared.open(FileManager.default.fileExists(atPath: url.path) ? url : dir)
@@ -177,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func panelClosed() {
         model.markLooked()
-        model.visible = window?.isVisible ?? false
+        lookAgain()
     }
 
     /// Clicking the Dock icon with the window closed reopens it where the owner left it.
@@ -221,12 +231,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let name = sender.representedObject as? String else { return }
         MainActor.assumeIsolated {
             // From the menu, a pane's key opens the window on it.
-            if name.hasPrefix("pane:"), panel.isShown || dashboard.web == nil {
+            if name.hasPrefix("pane:"), window?.isKeyWindow != true {
                 if let p = Pane(rawValue: String(name.dropFirst(5))) { model.open(Dive(pane: p)) }
                 return
             }
-            if panel.isShown || dashboard.web == nil { dashboard.show() }
-            dashboard.command(name)
+            if name.hasPrefix("zoom") || name == "fit", settingsWindow.isKey {
+                let all = ["S", "M", "L"], i = all.firstIndex(of: UIScale.current.rawValue) ?? 0
+                _ = dashboard.setUI("ui.scale", name == "fit" ? "S" : all[min(max(i + (name == "zoomIn" ? 1 : -1), 0), 2)])
+                return
+            }
+            // Asked from the menu or from Settings, the dashboard comes forward, and its search opens rather than closes.
+            let behind = window?.isKeyWindow != true
+            if behind { dashboard.show() }
+            dashboard.command(behind && name == "toggleSearch" ? "search" : name)
         }
     }
 
@@ -235,14 +252,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let name = item.representedObject as? String else { return true }
         return MainActor.assumeIsolated {
-            let map = dashboard.lastPane == "patterns"
+            let map = dashboard.lastPane == "patterns" && !settingsWindow.isKey
+            let size = name.hasPrefix("zoom") || name == "fit"
             switch name {
             case "zoomIn": item.title = map ? "Zoom In" : "Bigger"
             case "zoomOut": item.title = map ? "Zoom Out" : "Smaller"
             case "fit": item.title = map ? "Fit the Map" : "Normal Size"
             default: break
             }
-            return name.hasPrefix("pane:") || name == "toggleSearch" || dashboard.web != nil
+            return name.hasPrefix("pane:") || name == "toggleSearch" || dashboard.web != nil || size && settingsWindow.isKey
         }
     }
 }

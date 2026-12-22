@@ -217,6 +217,7 @@ async function remanifest() {
 
 /** A native menu item, by name. */
 function command(name) {
+  if (name !== "keys") keySheet.close();
   if (name.startsWith("pane:")) { search.close(); nav.go(name.slice(5)); return; }
   // Back steps out of an open search or card first, as Swift's goBack does.
   if (name === "back") { if (!search.back()) nav.goBack(); return; }

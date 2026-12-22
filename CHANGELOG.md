@@ -20,6 +20,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 ### Changed
 - The menu opens with one headline, such as "All is well" or "6 items for you", beside the week's dreaming. What needs you comes next, then three figures and what runs next. It hangs flush under the icon and closes on esc.
 - Search puts an exact name first, marks what matched and wraps its text.
+- The first search in the dashboard is ready in about half the time.
 - Flow lists as many findings as the window has room for, and the menu is only as tall as its rows.
 - `verify` answers in under a second (it took 8). Hovering the menu and switching panes are 2 to 6 times faster.
 - Dreaming makes one rule per topic and renews the one that already says it. A rule you voted down is not renewed.
@@ -37,6 +38,8 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - New insights are kept until they are judged. Since 17 December a full store had dropped every one first.
 - Holding an arrow key in a long list keeps the selected row in view, and opening a row far down no longer makes the list jump.
 - A refresh no longer takes the keyboard from a field you are typing in.
+- Return in a page's search opens the row the arrows are on, on every page.
+- The dashboard shows i-dream's own version, the same one Settings shows.
 - `verify` turns red when a part stops. Six parts, each broken on purpose, used to leave it green.
 - The metacog health row no longer turns red after three quiet days with no new session.
 - The daily read no longer looks inside Documents, Desktop or Downloads to name a project.

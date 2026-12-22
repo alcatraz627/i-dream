@@ -99,6 +99,8 @@ final class SettingsModel: ObservableObject {
     /// scheduler's pause is a registry flag the reports do not carry, so
     /// without this the switch would snap back to its old position.
     @Published private(set) var switched: [String: Bool] = [:]
+    /// Values asked for and not read back yet, so a control stays where it was put while the change saves.
+    @Published private(set) var asked: [String: String] = [:]
 
     // What the pane runs and reads. The probe swaps each for a stand-in, so a
     // check never writes the owner's config, schedules or daemon.
@@ -144,12 +146,13 @@ final class SettingsModel: ObservableObject {
             do { return (try JSONDecoder().decode(ConfigDoc.self, from: bytes), nil) }
             catch { return (nil, "config --json did not match its contract: \(error.localizedDescription)") }
         }
-        if sync { let (d, e) = work(); doc = d; error = e; return }
+        if sync { let (d, e) = work(); doc = d; error = e; asked = [:]; return }
         DispatchQueue.global(qos: .userInitiated).async {
             let (d, e) = work()
             DispatchQueue.main.async {
                 if let d { self.doc = d }
                 if e != nil || !self.commandFailed { self.error = e }
+                if self.queued == 0 { self.asked = [:] }
             }
         }
     }
@@ -165,7 +168,7 @@ final class SettingsModel: ObservableObject {
             DispatchQueue.main.async {
                 self.queued -= 1
                 if self.queued == 0 { self.busy = nil }
-                if let f = r.failure { self.error = "Not done: \(f). Try again, or run the same command in a terminal"; self.notice = nil } else { self.error = nil; self.notice = what }
+                if let f = r.failure { self.error = "Not done: \(f). Try again, or run the same command in a terminal"; self.notice = nil } else { self.error = nil; self.say(what) }
                 self.commandFailed = r.failure != nil
                 after(r.ok)
                 self.revision += 1
@@ -174,7 +177,15 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// "Saved" stands for a few seconds, then leaves.
+    private func say(_ what: String) {
+        notice = what
+        let mine = revision
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if self.notice == what, self.revision <= mine + 1 { self.notice = nil } }
+    }
+
     func set(_ key: String, _ value: String, done: @escaping (Bool) -> Void = { _ in }) {
+        asked[key] = value
         let applies = doc?.applies(key)
         if applies == "restart", original[key] == nil, let was = current(key) { original[key] = was }
         perform("saved", doing: "Saving the setting", binary(), ["config", "set", key, value]) { ok in
@@ -188,6 +199,7 @@ final class SettingsModel: ObservableObject {
     /// The usage guard's one switch: both windows on at the suggested Claude Pro
     /// limits, or both off. Two writes, in order; `done` gets the keys that failed.
     func setUsageGuard(_ on: Bool, done: @escaping ([String]) -> Void = { _ in }) {
+        asked["limits.guard"] = on ? "true" : "false"
         let writes = [("limits.output_tokens_5h", on ? "40000" : "0"), ("limits.output_tokens_7d", on ? "500000" : "0")]
         var failed: [String] = []
         var left = writes.count
@@ -218,6 +230,7 @@ final class SettingsModel: ObservableObject {
     /// Pause or resume one of the reader's scheduled runs through gcc-schedule,
     /// which keeps launchd, its registry and the Calendar companion in step.
     func setSchedule(_ name: String, on: Bool) {
+        asked[name] = on ? "true" : "false"
         perform(on ? "schedule resumed" : "schedule paused", doing: on ? "Resuming the schedule" : "Pausing the schedule", scheduleToolPath(), [on ? "enable" : "disable", name]) { ok in
             if ok { self.switched[name] = on }
         }

@@ -118,6 +118,16 @@ window.__drive = async function (name, expected, opts = {}) {
       ok(changed || atEnd, `key ${k === "Enter" ? "return" : k === "Escape" ? "esc" : k} on ${paneName}`, changed ? "" : "nothing changed");
       if (k === "/") { ok(document.activeElement?.id === fieldId, `/ focuses the ${paneName} search`); document.activeElement.blur(); }
     }
+    // From the search box: down twice, then return opens the row the arrows are on.
+    P.clear?.(); document.body.focus(); key("/", document.body);
+    const box = document.activeElement;
+    if (box?.id === fieldId && (P.state().rows?.length ?? 0) > 1 && "cursorId" in P.state()) {
+      const opened = (s) => JSON.stringify([s.sel, s.expanded, s.focus]);
+      key("ArrowDown", box); key("ArrowDown", box);
+      const a = P.state(); key("Enter", box); const b = P.state();
+      ok(opened(a) !== opened(b) && opened(b).includes(a.cursorId) && b.cursorId === a.cursorId, `down, down, return in the ${paneName} search opens the second row`, `${a.cursorId}: ${opened(b)}`);
+      P.clear?.(); box.blur();
+    }
   }
 
   /** Deep-sorted JSON, so two objects compare equal whatever order their keys came in (the WebKit lane hands Swift dictionaries over). */
@@ -864,6 +874,14 @@ window.__drive = async function (name, expected, opts = {}) {
     key("ArrowDown", document.activeElement); const w2 = at();
     key("ArrowUp", document.activeElement); const w3 = at();
     ok(w1 === 0 && w2 === Math.min(1, sec.rows.length - 1) && w3 === 0, "down and up move between the changes", `${w1}, ${w2}, ${w3}`);
+    // The place is kept when the page is left and opened again, and ⌘ commands put the key list away first.
+    key("ArrowDown", document.activeElement); const kept = at();
+    A.command("keys"); const sheet = !!document.querySelector("dialog[open]");
+    A.command("pane:flow"); await wait(20);
+    ok(sheet && !document.querySelector("dialog[open]"), "a command closes the key list before it runs");
+    A.command("pane:changes"); await wait(20);
+    document.activeElement?.blur(); key("ArrowUp", document.body);
+    ok(kept === 1 && at() === 0, "Changes keeps its row when it is left and opened again", `${kept}, then up: ${at()}`);
   }
 
   async function driveReader() {
@@ -1603,6 +1621,17 @@ window.__drive = async function (name, expected, opts = {}) {
       const nb = P.state().neighbours;
       ok(others.every((m) => nb.includes(m)), "its neighbours include every other member of the group", `${others.filter((m) => !nb.includes(m)).length} missing of ${others.length}`);
     } else out.push("FAIL no association with three or more members in the record");
+
+    // In the search box: return alone opens the best match; down, down, return opens the second.
+    {
+      P.clear(); body().focus(); key("/", body());
+      const box = document.activeElement, type = (v) => { box.value = v; box.dispatchEvent(new Event("input", { bubbles: true })); };
+      type("e"); const best = P.state().rows[0]; key("Enter", box); const one = P.state().sel;
+      P.clear(); box.focus(); type("e"); const second = P.state().rows[1];
+      key("ArrowDown", box); key("ArrowDown", box); key("Enter", box); const two = P.state().sel;
+      ok(!!best && one === best && !!second && two === second, "return in the Patterns search opens the best match, and after down, down the second", `${one}, ${two}`);
+      P.clear(); box.blur();
+    }
 
     // With a filter on, rank 8, Return, then j: the card shows rank 9 of the filtered list.
     const big = (expected.patternStates || []).find((x) => x.ids.length >= 9 && x.filter.cats.length);

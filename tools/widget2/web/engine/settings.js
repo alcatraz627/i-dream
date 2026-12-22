@@ -271,6 +271,8 @@ export function create(root, theme, api) {
       el.hidden = false; setShown("settings", true); keys.setPaneKeys(paneKeys);
       // The report is read when Settings first opens, as today's pane does on appear.
       if (sec && !sec.loaded && !sec.error && !asked) { asked = true; post("settings.load"); }
+      // The daily run and the command line change these too, so each opening reads them again.
+      else if (sec?.loaded) post("settings.load");
       if (stale) render();
     },
     hide() { el.hidden = true; if (!sec?.loaded) stale = true; setShown("settings", false); clearTimeout(waitTimer); api.hover(""); },

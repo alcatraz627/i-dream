@@ -167,16 +167,17 @@ struct JobRow: Identifiable {
     var isDailyRun: Bool { name.hasPrefix("gcc-daily") || name == "gcc-tuesday" }
 
     /// What running a review early does and what it costs, in the owner's terms.
-    var runEarlyWarning: String {
+    var runEarlyWarning: String { runEarlyWarning(tuesday: Calendar.current.component(.weekday, from: Date()) == 3) }
+
+    func runEarlyWarning(tuesday: Bool) -> String {
         if name.hasSuffix("audit-monthly") {
             return "Raises the monthly audit card now, even outside the first week. Nothing spends until you start it from the card; the audit itself is an Opus session that costs about $10 to $20 of your Claude usage."
         }
         if isDailyRun {
-            let cost = name == "gcc-tuesday"
-                ? (Calendar.current.component(.weekday, from: Date()) == 3
-                    ? "The weekly page and the review cost about $1 and $5.50 of your Claude usage. The review alone takes about 490,000 tokens."
-                    : "Before Tuesday this is only the daily jobs.")
-                : "i-dream's read takes about 45,000 to 70,000 tokens of your Claude usage. Triage and the mistake review add to that."
+            let daily = "i-dream's read takes about 45,000 to 70,000 tokens of your Claude usage. Triage and the mistake review add to that."
+            let cost = name != "gcc-tuesday" ? daily : tuesday
+                ? "The weekly page and the review cost about $1 and $5.50 of your Claude usage. The review alone takes about 490,000 tokens."
+                : "Off Tuesdays this is only the daily jobs. \(daily)"
             return "Runs what is still owed and skips what is done. \(cost) Over your weekly limit, those jobs wait."
         }
         if name.hasSuffix("reader-daily") {

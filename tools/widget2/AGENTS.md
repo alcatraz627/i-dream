@@ -34,8 +34,10 @@ bash tools/widget2/make-icon.sh   # rebuild AppIcon.icns after editing icon.svg
 ## Before calling a change done
 
 1. `probe.sh` and the scripts in `checks/` pass.
-2. Install, then open the menu and the dashboard on the real screen, in dark
-   and light.
+2. Install, then run `uv run tools/widget2/checks/real-screen.py <out-dir>`
+   inside an `s4s` screen turn and read its pictures. It uses the installed app
+   with a real mouse and keys. The off-screen checks cannot see hover, focus or
+   ⌘H: on 2026-12-22 all of them passed while the hover card never opened.
 
 ## Constraints
 

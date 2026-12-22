@@ -37,8 +37,9 @@ final class AnchoredPanel {
         DispatchQueue.main.async { [weak self] in if self?.isShown == true { view.highlight(true) } }
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
         // macOS can report a click on the icon as another app's; closing here would let that same click open the menu again.
-        let icon = view.window?.convertToScreen(view.convert(view.bounds, to: nil)) ?? .zero
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self, weak view] _ in
+            // Read at the click: the count beside the icon can change its width while the menu is open.
+            let icon = view.flatMap { v in v.window?.convertToScreen(v.convert(v.bounds, to: nil)) } ?? .zero
             if !icon.insetBy(dx: -2, dy: -4).contains(NSEvent.mouseLocation) { self?.close() }
         }) { monitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] e in
@@ -84,6 +85,8 @@ final class AnchoredWindow: NSPanel {
         hasShadow = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
+        // The icon still answers after ⌘H has hidden the app's windows.
+        canHide = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
     }
 
@@ -136,6 +139,8 @@ final class MenuCursor: ObservableObject {
     @Published private(set) var at: UUID?
     /// Every row in the order it is drawn, written as the menu lays out.
     var stops: [Stop] = []
+    /// Where in the order it last was, for when that row has gone.
+    private var last = 0
 
     func clear() { if at != nil { at = nil } }
 
@@ -146,7 +151,8 @@ final class MenuCursor: ObservableObject {
         case (126, _), (_, "k"): return move(-1)
         case (36, _), (76, _):
             guard let s = stops.first(where: { $0.id == at }) else { return false }
-            s.act()
+            // Held down, return acts once.
+            if !e.isARepeat { s.act() }
             return true
         default: return false
         }
@@ -154,8 +160,10 @@ final class MenuCursor: ObservableObject {
 
     private func move(_ d: Int) -> Bool {
         guard !stops.isEmpty else { return true }
-        let i = stops.firstIndex { $0.id == at }
-        at = stops[i.map { min(max($0 + d, 0), stops.count - 1) } ?? (d > 0 ? 0 : stops.count - 1)].id
+        // A row that answered and went leaves its place: the next one down has moved into it.
+        let i = stops.firstIndex { $0.id == at } ?? (at == nil ? nil : d > 0 ? last - 1 : last)
+        last = i.map { min(max($0 + d, 0), stops.count - 1) } ?? (d > 0 ? 0 : stops.count - 1)
+        at = stops[last].id
         return true
     }
 }

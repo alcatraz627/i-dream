@@ -113,6 +113,8 @@ fn collect_sorted_stats(home: &PathBuf, now: DateTime<Utc>) -> (Vec<(String, Slu
         sev_rank(&b.1.max_sev)
             .cmp(&sev_rank(&a.1.max_sev))
             .then(b.1.total.cmp(&a.1.total))
+            // Ties keep one order, so two reads of the same record are the same bytes.
+            .then(a.0.cmp(&b.0))
     });
     (stats, inj, rate)
 }

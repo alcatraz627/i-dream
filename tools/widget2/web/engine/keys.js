@@ -66,7 +66,8 @@ export function handle(e) {
       e.preventDefault();
       return true;
     }
-    // From a pane's search, the arrows move through what it found and the cursor stays in the box.
+    // From a pane's search, the arrows move through what it found, return opens it, and the cursor stays in the box.
+    if (e.key === "Enter" && t.type === "search" && paneKeys?.Enter) { paneKeys.Enter(e); e.preventDefault(); return true; }
     const step = t.type === "search" && { ArrowDown: "j", ArrowUp: "k" }[e.key];
     if (step && paneKeys?.[step]) { paneKeys[step](e); e.preventDefault(); return true; }
     return false;

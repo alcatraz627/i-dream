@@ -8,6 +8,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let model: AppModel
     private let change: (String, String) -> Void
     private var window: NSWindow?
+    /// Told when the window opens and closes.
+    var onVisible: () -> Void = {}
+    var isKey: Bool { window?.isKeyWindow ?? false }
     var isVisible: Bool { window?.isVisible ?? false }
 
     /// `change` applies one of the app's own settings: its key and its new value.
@@ -29,15 +32,17 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             w.delegate = self
             // On the screen under the pointer; the main one may be asleep.
             let under = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
-            if let v = (under ?? NSScreen.main)?.visibleFrame {
+            if !w.setFrameUsingName("i-dream-settings"), let v = (under ?? NSScreen.main)?.visibleFrame {
                 w.setFrameOrigin(NSPoint(x: v.midX - w.frame.width / 2, y: v.midY - w.frame.height / 2))
             }
             w.setFrameAutosaveName("i-dream-settings")
             window = w
         }
-        if model.settings.doc == nil { model.settings.load() }
+        // Read on every opening: the daily run and the command line change these too.
+        model.settings.load()
         DockPresence.windowOpened()
         window?.makeKeyAndOrderFront(nil)
+        onVisible()
         // Nothing starts with a focus ring; Tab still walks the controls.
         DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(nil) }
     }
@@ -46,6 +51,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ note: Notification) {
         window?.contentViewController = nil
         window = nil
+        onVisible()
         MainActor.assumeIsolated { DockPresence.windowClosed() }
     }
 }
@@ -102,6 +108,13 @@ struct SettingGroup: Identifiable {
         inactive = d["inactive"] as? String
         rows = (d["rows"] as? [[String: Any]] ?? []).map(SettingRow.init)
     }
+
+    /// The same rows, each showing what was asked of it while that saves.
+    func asked(_ values: [String: String]) -> SettingGroup {
+        var g = self
+        for i in g.rows.indices { if let v = values[g.rows[i].id] { g.rows[i].value = v; g.rows[i].on = v == "true" } }
+        return g
+    }
 }
 
 /// One thing the search can find, and the page it is on.
@@ -123,6 +136,8 @@ struct SettingsView: View {
     @AppStorage("ui.appearance") private var appearance = "system"
     @AppStorage(Looks.themeKey) private var look = Looks.defaultTheme
     @AppStorage(DockPresence.switcherKey) private var dock = DockPresence.switcherDefault
+    /// The page a search result is on, until the search is cleared or the result is opened.
+    @State private var peek: SettingsPage?
     @State private var query = ""
     @State private var at = 0
     @State private var forgot = false
@@ -138,13 +153,13 @@ struct SettingsView: View {
 
     private var page: SettingsPage {
         if let only { return only }
-        return SettingsPage(rawValue: kept) ?? .runs
+        return peek ?? SettingsPage(rawValue: kept) ?? .runs
     }
-    private func open(_ p: SettingsPage) { kept = p.rawValue }
+    private func open(_ p: SettingsPage) { peek = nil; kept = p.rawValue }
 
     var body: some View {
         let doc = SettingsExport.build(settings, jobs: model.record?.jobs ?? [], dock: dock, cli: settings.binary())
-        let groups = (doc["groups"] as? [[String: Any]] ?? []).map(SettingGroup.init)
+        let groups = (doc["groups"] as? [[String: Any]] ?? []).map(SettingGroup.init).map { $0.asked(settings.asked) }
         let all = doc["all"] as? [String: Any]
         let found = matches(groups, all)
         let hit = found.isEmpty ? nil : found[min(at, found.count - 1)]
@@ -185,8 +200,11 @@ struct SettingsView: View {
                 TextField("Search  ⌘F", text: $query).textFieldStyle(.plain).font(F.body).focused($searching)
                     // The first esc clears the search, the second leaves it.
                     .onExitCommand { if query.isEmpty { searching = false } else { query = "" } }
-                    .onSubmit { step(1, found) }
-                    .onChange(of: query) { _, _ in at = 0; if let f = matchesNow().first { open(f.page) } }
+                    .onSubmit { if !found.isEmpty { open(found[min(at, found.count - 1)].page) } }
+                    .onKeyPress(.downArrow) { step(1, found); return .handled }
+                    .onKeyPress(.upArrow) { step(-1, found); return .handled }
+                    // Clearing the search goes back to the page that was open.
+                    .onChange(of: query) { _, _ in at = 0; peek = matchesNow().first?.page }
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(P.fg2) }
                         .buttonStyle(.plain).help("Clear the search").accessibilityLabel("Clear the search")
@@ -380,7 +398,7 @@ struct SettingsView: View {
     private func step(_ d: Int, _ found: [SettingFound]) {
         guard !found.isEmpty else { return }
         at = (at + d + found.count) % found.count
-        open(found[at].page)
+        peek = found[at].page
     }
 
     private func turn(_ d: Int) {
@@ -419,7 +437,7 @@ struct SettingsView: View {
 enum KeyList {
     struct Group { var title: String; var rows: [(keys: [String], does: String)] }
     static let all: [Group] = [
-        Group(title: "Menu", rows: [(["↑", "↓"], "Move"), (["return"], "Open"), (["esc"], "Close"), (["⌘K"], "Search everything"), (["⌘1", "to", "⌘5"], "Open a dashboard page")]),
+        Group(title: "Menu", rows: [(["↑", "↓"], "Move, also j and k"), (["return"], "Open"), (["esc"], "Close"), (["⌘K"], "Search everything"), (["⌘1", "to", "⌘5"], "Open a dashboard page")]),
         Group(title: "Dashboard", rows: [
             (["↑", "↓"], "Move in a list, also j and k"), (["return"], "Open"), (["esc"], "Back out"), (["⌘K"], "Search everything"), (["⌘F"], "Search this page"),
             (["⌘G", "⇧⌘G"], "Next and previous result"), (["⌘1", "to", "⌘5"], "Change page"), (["⌘[", "⌘]"], "Back and forward"), (["⌘+", "⌘−", "⌘0"], "Text size, or the map's zoom on Patterns"),
@@ -446,7 +464,9 @@ struct SettingCard<C: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(P.card))
+                .background(P.card)
+                // A highlighted first or last row keeps the card's round corners.
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5))
         }
     }
@@ -494,6 +514,13 @@ private struct ControlRow: View {
     var quiet: Bool
     var send: (String) -> Void
     @State private var typed = ""
+    @FocusState private var typing: Bool
+
+    /// A whole number is saved; anything else goes back to the saved one.
+    private func save() {
+        let n = typed.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
+        if let v = Int(n), v >= 0 { if String(v) != row.value { send(String(v)) } } else { typed = row.value }
+    }
 
     var body: some View {
         // A switched-off control says why under it, except for a wait of a moment.
@@ -507,12 +534,13 @@ private struct ControlRow: View {
                 case "number":
                     HStack(spacing: 6) {
                         TextField(row.title, text: $typed).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 90).labelsHidden()
-                            .onSubmit { let n = typed.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces); if Int(n) != nil { send(n) } else { typed = row.value } }
+                            .focused($typing).onSubmit(save)
+                            .onChange(of: typing) { _, on in if !on { save() } }
                         Text(row.unit ?? "").font(F.meta).foregroundStyle(P.fg2)
                     }
                     .onAppear { typed = row.value }
-                    .onChange(of: revision) { _, _ in typed = row.value }
-                    .onChange(of: row.value) { _, v in typed = v }
+                    .onChange(of: revision) { _, _ in if !typing { typed = row.value } }
+                    .onChange(of: row.value) { _, v in if !typing { typed = v } }
                 default:
                     Toggle(row.title, isOn: Binding(get: { row.on }, set: { send($0 ? "true" : "false") })).toggleStyle(.switch).labelsHidden()
                 }

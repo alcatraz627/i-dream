@@ -12,7 +12,7 @@ import { setShown, countDraw } from "./scheduler.js";
 export function create(root, theme, api) {
   // Set when something arrived while the pane was away: an unchanged pane comes back as it was drawn.
   let stale = true;
-  let sec = null, copy = null, meta = null, waitSince = null, waitTimer = 0;
+  let sec = null, at = null, copy = null, meta = null, waitSince = null, waitTimer = 0;
 
   const el = h("section", { class: "pane pane-changes", data: { id: "changes" }, "aria-label": "Changes", hidden: true });
   const scroll = h("div", { class: "pane-scroll" });
@@ -38,14 +38,17 @@ export function create(root, theme, api) {
     empty.hidden = true;
     body.hidden = false;
     line.textContent = sec.line;
+    const held = list.contains(document.activeElement);
     fill(list, sec.rows.length ? sec.rows.map(row) : h("p", { class: "empty-line ch-empty" }, sec.empty));
+    // The keyboard stays on its row when new data draws the list again.
+    if (held) rowOf(at)?.focus();
     countDraw("changes", "rows");
   }
 
   function row(c) {
     return h("button", {
       class: ["ch-row", c.unseen && "unseen"], role: "listitem", title: "Open where it happened", data: { id: `change:${c.id}`, kind: c.kind },
-      on: { click: () => api.follow({ dive: c.dive }), mouseenter: () => api.hover("Open where it happened"), mouseleave: () => api.hover("") },
+      on: { click: () => api.follow({ dive: c.dive }), focus: () => { at = c.id; }, mouseenter: () => api.hover("Open where it happened"), mouseleave: () => api.hover("") },
     },
     h("span", { class: ["ch-dot", c.unseen && "unseen"], role: "img", title: c.unseen ? "Not seen yet" : "Seen", "aria-label": c.unseen ? "Not seen yet" : "Seen" }),
     h("span", { class: "ch-kind" }, c.word),
@@ -74,11 +77,13 @@ export function create(root, theme, api) {
     }
   }
 
+  const rowOf = (id) => (id == null ? null : list.querySelector(`[data-id="${CSS.escape(`change:${id}`)}"]`));
+
   /** The keyboard goes from row to row; return then presses the row it is on. */
   function move(d) {
     const rows = [...list.querySelectorAll(".ch-row")];
-    const at = rows.indexOf(document.activeElement);
-    rows[at < 0 ? (d > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + d))]?.focus();
+    const i = rows.indexOf(rowOf(at));
+    rows[i < 0 ? (d > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, i + d))]?.focus();
   }
   const paneKeys = { j: () => move(1), k: () => move(-1) };
 
@@ -92,12 +97,13 @@ export function create(root, theme, api) {
     },
     show() { el.hidden = false; setShown("changes", true); keys.setPaneKeys(paneKeys); if (stale) render(); },
     hide() { el.hidden = true; if (!sec) stale = true; setShown("changes", false); clearTimeout(waitTimer); api.hover(""); },
-    capture: () => ({ terms: hdr.isOpen(), scroll: scroll.scrollTop }),
+    capture: () => ({ row: at, terms: hdr.isOpen(), scroll: scroll.scrollTop }),
     restore(s) {
       if (!s) return;
       if (s.terms) hdr.update({ open: true });
       render();
       if (s.scroll) scroll.scrollTop = s.scroll;
+      at = s.row ?? null;
     },
     applyScope: () => { scroll.scrollTop = 0; return "changes"; },
     selected: () => null,

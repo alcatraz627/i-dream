@@ -175,7 +175,7 @@ final class WindowDoc {
         } ?? []
         let last = m.globalSearch.query.isEmpty ? (m.defaults.string(forKey: AppModel.savedQueryKey) ?? "") : m.globalSearch.query
         return [
-            "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+            "appVersion": AppFacts.version(m.record),
             "hasRecord": r != nil,
             "reading": reading,
             "verifying": m.verifying,

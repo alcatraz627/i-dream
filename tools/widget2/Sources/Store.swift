@@ -47,6 +47,8 @@ final class AppModel: ObservableObject {
     let help = HoverHelp()
     /// Where the arrow keys are in the menu.
     let cursor = MenuCursor()
+    /// The height of the screen the icon was clicked on, which may not be the main one.
+    var menuRoom: CGFloat?
     let settings = SettingsModel()
 
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
