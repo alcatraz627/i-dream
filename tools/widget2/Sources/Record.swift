@@ -903,15 +903,17 @@ enum RecordBuilder {
         case "rem-associations": ("No links found", Dive(pane: .patterns))
         case "wake-insights": ("No new insights", Dive(pane: .insights))
         case "ingest-queue": ("Queue not moving", Dive(pane: .ledger, scope: .source("ingest-queue")))
-        case "metacog-calls": ("Metacog calls were empty", Dive(pane: .ledger, scope: .source("metacog")))
+        case "metacog-calls": ("Metacog not working", Dive(pane: .ledger, scope: .source("metacog")))
         case "nudge-delivery": ("Nudges not arriving", Dive(pane: .hints))
         case "hint-delivery": ("Hints not arriving", Dive(pane: .hints))
         case "delivery-agrees": ("Delivery counts disagree", Dive(pane: .hints))
         case "firing-scan": ("Hint checks stopped", Dive(pane: .hints))
         case "reader-answered": ("Weekly page unanswered", Dive(pane: .reader))
-        case "effect": ("Most fixes did not help", Dive(pane: .landing))
+        case "weekly-ran": ("No recent weekly review", Dive(pane: .reader))
+        case "rules-ready": ("No rules or briefs for sessions", Dive(pane: .insights))
+        case "effect": ("Fixes show no clear effect", Dive(pane: .landing))
         case "fixes-built": ("Accepted fixes unbuilt", Dive(pane: .landing))
-        case "gate-replay": ("A gate misses its mistake", Dive(pane: .gates))
+        case "gate-replay": ("Gates not proven", Dive(pane: .gates))
         case "class-count": ("Corrections not counted lately", Dive(pane: .gates))
         default: ("Check failing: \(row.replacingOccurrences(of: "-", with: " "))", Dive(pane: .flow))
         }
@@ -950,7 +952,10 @@ enum RecordBuilder {
         let deadIds = Set(r.dead.map(\.id))
         // When outcomes are re-judged is said once, in the System note
         // (Record.nextRecheck), not on every red row.
-        for c in r.failingOutcomes where !deadIds.contains(c.row) {
+        // A failed run has its own row, with its reason and time; its check would say it again.
+        let dailyFailed = s.daily_run?.ours.contains { $0.name == "idream-daily" && $0.state == "failed" } == true
+        let said = Set((dailyFailed ? ["extractors-ok"] : []) + (r.weeklyBroken != nil ? ["weekly-ran"] : []))
+        for c in r.failingOutcomes where !deadIds.contains(c.row) && !said.contains(c.row) {
             let (title, dive) = outcomeText(c.row)
             rows.append(Row(id: "outcome-" + c.row, icon: "exclamationmark.triangle", title: title,
                             detail: c.detail.replacingOccurrences(of: "(s)", with: "s"), sev: .bad, dive: dive))

@@ -146,12 +146,17 @@ pub struct DailyRunSection {
 pub struct DailyJob {
     pub name: String,
     pub state: String,
+    /// When the daily run's pass began. A late job in a long pass starts well
+    /// after this.
     pub started: Option<chrono::DateTime<chrono::Utc>>,
     pub seconds: u64,
     pub reason: String,
+    /// The job's process while it runs, for `verify`; not part of the report.
+    #[serde(skip)]
+    pub pid: Option<i32>,
 }
 
-fn gather_daily_run(home: &std::path::Path) -> Option<DailyRunSection> {
+pub(crate) fn gather_daily_run(home: &std::path::Path) -> Option<DailyRunSection> {
     if !crate::settings::daily_run_is_on() {
         return None;
     }
@@ -183,6 +188,7 @@ fn daily_run_from(record: &serde_json::Value, jobs: &serde_json::Value) -> Daily
                     .map(|t| t.with_timezone(&chrono::Utc)),
                 seconds: row.get("seconds").and_then(|x| x.as_u64()).unwrap_or(0),
                 reason: text(row, "reason"),
+                pid: row.get("pid").and_then(|x| x.as_i64()).and_then(|p| i32::try_from(p).ok()),
                 state,
             });
         }

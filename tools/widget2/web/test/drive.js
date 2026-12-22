@@ -15,6 +15,8 @@ window.__drive = async function (name, expected, opts = {}) {
     .dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
   const mark = () => A.actions.length;
   const since = (n) => A.actions.slice(n);
+  // Waits for something the page does after an answer from Swift, which a busy machine delays.
+  const until = async (f, ms = 3000) => { for (const t = performance.now(); !f() && performance.now() - t < ms;) await wait(20); };
   const native = (n) => since(n).find((a) => a.action === "nav.native");
   const heads = () => F.state().headlines.map(Number);
   const ptr = (type, el, x, y) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, isPrimary: true }));
@@ -185,7 +187,7 @@ window.__drive = async function (name, expected, opts = {}) {
       ok(links.length === Math.min(24, (assoc.related ?? []).length) && (assoc.related.length <= 24 || !!card.querySelector(".dc-more")), "the card lists what it points at, 24 at most, with the rest counted", `${links.length} of ${(assoc.related ?? []).length}`);
       let n = mark();
       card?.querySelector('[data-act="oic-copy"]')?.click();
-      await wait(20);
+      await until(() => since(n).some((a) => a.action === "copy"));
       ok(since(n).some((a) => a.action === "openInClaude" && a.args.kind === assoc.kind && a.args.id === assoc.id), "the card's Open in Claude asks Swift for the item's command");
       n = mark();
       card?.querySelector(".idchip-open")?.click();
@@ -421,7 +423,7 @@ window.__drive = async function (name, expected, opts = {}) {
       // Open in Claude asks Swift for the hint's command.
       const m = mark();
       document.querySelector(".pane-hints .ls-entry.open [data-act=oic-copy]")?.click();
-      await wait(20);
+      await until(() => since(m).some((a) => a.action === "copy"));
       ok(since(m).some((a) => a.action === "openInClaude" && a.args.kind === "hint" && a.args.id === hint), "the opened row's Open in Claude asks Swift for the item's command");
       // The detail leaves out what the columns already show, and every field it lists is the item's.
       const dts = [...document.querySelectorAll(".pane-hints .ls-entry.open .fields dt")].map((d) => d.textContent);
@@ -863,7 +865,7 @@ window.__drive = async function (name, expected, opts = {}) {
       ok(!f.evidence.length || since(n).some((a) => a.action === "openId" && a.args.id === f.evidence[0].id), "an evidence id chip sends openId with the evidence id", f.evidence[0]?.id);
       n = mark();
       c?.querySelector('[data-act="oic-copy"]')?.click();
-      await wait(20);
+      await until(() => since(n).some((a) => a.action === "copy"));
       const asked = since(n).find((a) => a.action === "openInClaude");
       ok(asked?.args.kind === "finding" && asked?.args.id === f.cluster && since(n).some((a) => a.action === "copy"), "Open in Claude asks Swift for the finding's command and copies it", JSON.stringify(asked?.args ?? null));
     } else out.push("FAIL no finding in the record");
@@ -985,7 +987,7 @@ window.__drive = async function (name, expected, opts = {}) {
       ok(!!d?.querySelector(".ln-sum") && (!named.chain || !!d.querySelector(".crow")), "the open row shows its counts and the finding's chain row", named.slug);
       const n = mark();
       d?.querySelector('[data-act="oic-copy"]')?.click();
-      await wait(20);
+      await until(() => since(n).some((a) => a.action === "copy"));
       const asked = since(n).find((a) => a.action === "openInClaude");
       ok(asked?.args.kind === "slug" && asked?.args.id === named.slug, "Open in Claude asks Swift for the slug's command", JSON.stringify(asked?.args ?? null));
     }
@@ -1135,7 +1137,7 @@ window.__drive = async function (name, expected, opts = {}) {
     ok(since(n).some((a) => a.action === "openId" && a.args.id === withPath.id), "the id chip sends openId with the source id", JSON.stringify(since(n)[0] ?? null));
     n = mark();
     det?.querySelector('[data-act="oic-copy"]')?.click();
-    await wait(20);
+    await until(() => since(n).some((a) => a.action === "copy"));
     const asked = since(n).find((a) => a.action === "openInClaude"), copied = since(n).find((a) => a.action === "copy");
     ok(asked?.args.kind === "source" && asked?.args.id === withPath.id && !!copied?.args.text, "Open in Claude asks Swift for the source's command and copies it", JSON.stringify(asked?.args ?? null));
     L.clear();

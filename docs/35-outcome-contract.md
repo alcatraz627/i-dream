@@ -24,55 +24,69 @@ So the rule here is:
 | Row | Passes when | Read from | Replayable |
 |---|---|---|---|
 | `cycle-ran` | the newest dream cycle is under 36h old | journal timestamps | yes |
-| `extractors-ok` | no module failed in the newest daily run | extractor spend log | no |
+| `extractors-ok` | the newest daily run finished and no module failed in it | extractor spend log, daily run record | no |
 | `idle-cycle` | the daemon's own no-model cycle ran in the last 48h | daemon state | no |
 | `sws-patterns` | the last 3 cycles that read sessions found a pattern | journal | yes |
-| `rem-associations` | the last 3 cycles found an association | journal | yes |
-| `wake-insights` | the last 3 cycles promoted an insight | journal | yes |
+| `rem-associations` | the last 3 cycles stored an association | journal | yes |
+| `wake-insights` | the last 3 cycles promoted an insight, and one became a rule | journal, dream rules | the insight half |
+| `rules-ready` | at least one dream rule is live and one project brief exists | dream rules, project briefs | no |
 | `cycle-budget` | the newest cycle spent at most its budget | journal | yes |
 | `ingest-queue` | the oldest queued item is under 48h old | journal | yes |
 | `nudge-delivery` | a live nudge reached a session in the last 7 days | transcripts | no |
 | `hint-delivery` | a live hint reached a session in the last 7 days | transcripts | no |
 | `reader-answered` | no reader page has waited over 7 days | reader state | no |
-| `effect` | at least half the built fixes saw their mistake recorded less | weekly runs, mistakes and proposals | no |
+| `weekly-ran` | the weekly review last ran under 8 days ago and did not fail since | reader state, daily run record | no |
+| `effect` | fixed mistakes dropped clearly more often than unfixed ones, and stayed down | weekly runs, mistakes and proposals | no |
 | `fixes-built` | no accepted fix has waited over 30 days to be built | weekly runs and proposals | no |
-| `gate-replay` | each gate blocks the corrected replies of its kind | the gate replay summary | no |
+| `gate-replay` | each gate blocks the corrected replies of its kind, in a replay newer than the gate | the gate replay summary, hook files | no |
 | `class-count` | corrections were counted by kind in the last 35 days | the monthly count | no |
 
-`verify` also reports three supporting rows. `delivery-agrees` checks that the firing ledger and the transcripts agree on what was delivered. `firing-scan` checks that the firing ledger is judging what was shown, and `metacog-calls` checks that metacog never sent an empty call.
+`verify` also reports three supporting rows. `delivery-agrees` checks that the firing ledger and the transcripts agree on what was delivered. `firing-scan` checks that the firing ledger judged at least three quarters of what was shown more than two days ago. `metacog-calls` checks that metacog still runs and never sent an empty call: it fails after three daily reads with no call, and is left out when metacog is switched off.
 
 ### Where each row reads from
 
 | Source | Path and field | Rows |
 |---|---|---|
 | Journal | `subconscious/dreams/journal.jsonl`: timestamps, `patterns_extracted`, `associations_found`, `insights_promoted`, `assay.budget_ratio`, `assay.queue_oldest_hours` | the cycle rows |
-| Extractor spend log | `subconscious/logs/extractor-spend.jsonl`, field `failed` | `extractors-ok` |
+| Extractor spend log | `subconscious/logs/extractor-spend.jsonl`, field `failed` | `extractors-ok`, `metacog-calls` |
+| Daily run record | `state/daily-run/record.json`, the newest try of `idream-daily` and `idream-weekly` | `extractors-ok`, `weekly-ran` |
+| Dream rules | `subconscious/intentions/registry.jsonl` and `expired.jsonl` | `wake-insights`, `rules-ready` |
+| Project briefs | `subconscious/dreams/project-briefs/*.md` | `rules-ready` |
 | Daemon state | `subconscious/state.json`, field `last_consolidation` | `idle-cycle` |
 | Transcripts | `[i-dream:<id>]` tags inside hook attachment records of every `.jsonl` under `~/.claude/projects`, sub-agent transcripts included | the delivery rows |
-| Reader state | `i-dream/reader/state.json`, field `pending_pages` | `reader-answered` |
+| Reader state | `i-dream/reader/state.json`, fields `pending_pages`, `last_weekly`, `weekly_failure` | `reader-answered`, `weekly-ran` |
 | Weekly runs and mistakes | `i-dream/reader/runs/<week>/run.json` and `~/.claude/atone/events.jsonl` | `effect` |
 
 A reader page is aged from the Monday of the week its slug names. `hint-delivery` only applies when live hints exist.
 
 ### How `effect` judges a fix
 
-A fix counts as working when its mistake was recorded less often after the owner accepted it.
+Mistakes fall back without help, so a fix has to beat the mistakes nobody fixed.
 
 1. Each accepted item on a weekly page is one fix. Declined and noted items are not fixes.
 2. A fix counts from the day it was built: the day its proposal was marked done, or the acceptance itself for a hook armed on the spot. A fix whose proposal is still open is listed as not built and is never judged.
 3. Its mistake is recorded some number of times in the 14 days before the build, and again in the 14 days after.
 4. A fix is judged only once it has been built for 14 days, and only if its mistake was recorded at least twice before. One recording is usually the one that put it on the page.
-5. The row passes when at least half the judged fixes show fewer recordings after.
+5. The same before-and-after test is run on every mistake in the fortnights no built fix touched, over the last sixteen weeks. That gives the share that drops with no fix at all.
+6. A judged fix did not last when its mistake never dropped, or when the newest 14 days hold as many recordings as the 14 before the build.
 
-This row has no comparison group. A mistake reaches the page because it just spiked, and a spike falls back without help, so a drop here is weak evidence. The `class-count` row exists because a count by kind, taken monthly, is the measure that can show a real change.
+| Verdict | When |
+|---|---|
+| PASS | fixed mistakes dropped more often than unfixed ones, by 15 points or more |
+| FAIL | over half the judged fixes did not last, or fixed mistakes dropped less often by 15 points or more |
+| UNKNOWN | the two shares are closer than that, or there is nothing to compare |
+
+The menu draws its line at the same 15 points, so its word and this row agree. When over 85% of unfixed mistakes drop anyway, no fix can beat them by 15 points and the row cannot pass. The `class-count` row exists because a count by kind, taken monthly, is the measure that can show a real change.
+
+The count of fixes accepted and not built is the one `fixes-built` judges. Rejected proposals are in neither.
 
 ### The three rows about getting a gate in the way
 
 - **`fixes-built`** fails when an accepted fix has sat unbuilt for over 30 days. A rejected or replaced proposal is not owed. One that was put off, or that has gone from the backlog file, still is. An accepted gate change counts the same way until it is built.
-- **`gate-replay`** reads `i-dream/gate-replay/summary.json`, written by `scripts/gate-replay/replay_cases.py`. That script runs each real Stop gate over the replies that drew a correction. The row fails when a gate blocked fewer of its kind than there were, and when the replay is over 35 days old. To refresh it after a gate changes, run `scripts/gate-replay/rerun.sh`; it replays the same cases and clean sessions as the first run.
+- **`gate-replay`** reads `i-dream/gate-replay/summary.json`, written by `scripts/gate-replay/replay_cases.py`. That script runs each real Stop gate over the replies that drew a correction. The row fails when a gate blocked fewer of its kind than there were, when the replay is over 35 days old, and when one of its gates changed after it ran. A gate's change is the time on its script file, so a change in a file the script loads is not seen. To refresh it after a gate changes, run `scripts/gate-replay/rerun.sh`; it replays the same cases and clean sessions as the first run.
 - **`class-count`** reads `i-dream/class-count/latest.json`, written by `scripts/gate-replay/class_count.py` from cases two readers both judged real. A count that found no cases reads as missing.
 
-Nothing runs the replay or the count on a schedule. Both are run by hand, about monthly, so either row turning red after 35 days means that run is due, not that something broke.
+Nothing runs the replay or the count on a schedule. Both are run by hand, about monthly, so either row turning red after 35 days, or `gate-replay` after a gate changes, means that run is due, not that something broke.
 
 ### The brake judges a review on what was built
 
@@ -130,6 +144,9 @@ A row that stays UNKNOWN for more than 14 days turns to FAIL, and its message sa
 
 ### When data is missing
 
+- A part with no data on file reads UNKNOWN: no metacog call, no ingest queue, no weekly review, no daily run.
+- A part that used to run and stopped reads FAIL, since the runs around it show it should have.
+- A job the daily run marks as running reads FAIL only when its process is gone. The time in the record is when the whole pass began, so it cannot say how long the job has run.
 - When the transcripts or `interventions.json` cannot be read, the delivery rows are UNKNOWN and the other rows still report.
 - Journal lines that fail to parse add a `journal-readable` UNKNOWN row, since the cycle rows may then be judging an older cycle.
 
@@ -148,6 +165,8 @@ Hints are now delivered by the synchronous prompt hook, and `HINTS_DELIVERED` in
 - **3 cycles for SWS, REM and Wake.** One quiet night is normal, and three in a row is not. Before 2026-10-06 the cycle ran several times a day, and almost every run found 8 to 13 associations.
 - **48h for the queue.** This is the ingest-queue lane's own drain cadence (`cadence_hours: 48` in src/modules/registry.rs).
 - **7 days for the reader.** The weekly run will not write a new page while the previous one is unanswered, so a page older than a week stalls the review.
+- **8 days for the weekly review.** It runs every Tuesday, so eight days allows a run one day late. `status` calls it overdue at the same age.
+- **2 days and three quarters for `firing-scan`.** The scan runs with the idle cycle, at least daily, once a session has settled. On the live store in December every pair older than two days had been judged.
 
 ## Replaying history
 
