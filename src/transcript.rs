@@ -187,7 +187,8 @@ pub struct TranscriptFile {
     pub session_id: String,
 }
 
-/// Walk `projects_dir` and return every `*.jsonl` session transcript.
+/// Walk `projects_dir` and return every `*.jsonl` session transcript, the one
+/// written most recently first.
 ///
 /// Returns an empty Vec if the directory doesn't exist — the daemon may
 /// be running in an environment where Claude Code has never run, and
@@ -231,8 +232,12 @@ pub fn scan_projects(projects_dir: &Path) -> Result<Vec<TranscriptFile>> {
         }
     }
 
-    // Stable ordering so repeated scans produce deterministic output.
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    // Newest first, so a capped scan reads recent work. Ties fall to the path,
+    // which keeps repeated scans in the same order.
+    files.sort_by_cached_key(|f| {
+        let modified = fs::metadata(&f.path).and_then(|m| m.modified()).ok();
+        (std::cmp::Reverse(modified), f.path.clone())
+    });
     Ok(files)
 }
 
@@ -1243,6 +1248,22 @@ mod tests {
         assert!(ids.contains(&"session-1"));
         assert!(ids.contains(&"session-2"));
         assert!(ids.contains(&"session-3"));
+    }
+
+    #[test]
+    fn scan_projects_lists_the_newest_file_first_whatever_its_folder() {
+        let dir = TempDir::new().unwrap();
+        let now = std::time::SystemTime::now();
+        for (folder, name, age_secs) in [("a-proj", "newest", 0), ("m-proj", "oldest", 200), ("z-proj", "middle", 100)] {
+            let p = dir.path().join(folder);
+            fs::create_dir_all(&p).unwrap();
+            let file = p.join(format!("{name}.jsonl"));
+            fs::write(&file, "").unwrap();
+            let f = fs::File::options().write(true).open(&file).unwrap();
+            f.set_modified(now - std::time::Duration::from_secs(age_secs)).unwrap();
+        }
+        let ids: Vec<String> = scan_projects(dir.path()).unwrap().into_iter().map(|f| f.session_id).collect();
+        assert_eq!(ids, vec!["newest", "middle", "oldest"]);
     }
 
     /// Smoke test against a real Claude Code transcript on disk.

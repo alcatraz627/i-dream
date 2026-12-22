@@ -6,7 +6,7 @@
 //! output is checked against the batch: an evidence id the cluster does not
 //! own is dropped, and an item left with none is rejected (docs/32 §4).
 
-use super::evidence::Evidence;
+use super::evidence::{Evidence, is_model};
 use super::join::Cluster;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -198,7 +198,8 @@ pub fn render_batch(clusters: &[Cluster], rows: &[Evidence], per_cluster: usize)
             c.summary
         ));
         let mut ev: Vec<&Evidence> = c.evidence.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect();
-        ev.sort_by(|a, b| b.ts.cmp(&a.ts));
+        // A model's notes come last, so they never push out what was witnessed.
+        ev.sort_by(|a, b| is_model(&a.provenance).cmp(&is_model(&b.provenance)).then(b.ts.cmp(&a.ts)));
         for e in ev.iter().take(per_cluster) {
             out.push_str(&format!(
                 "- {} | {} | {} | {} | {} | {}\n",
@@ -284,8 +285,10 @@ pub fn validate(raw: RawNaming, clusters: &[Cluster]) -> Validated {
             continue;
         }
         let before = item.happened.len();
-        item.happened
-            .retain(|h| ids.contains(h.evidence_id.as_str()) && !h.what.trim().is_empty());
+        // A model's note is not a time the problem happened.
+        item.happened.retain(|h| {
+            ids.contains(h.evidence_id.as_str()) && !h.evidence_id.starts_with("metacog:") && !h.what.trim().is_empty()
+        });
         v.dropped_ids += before - item.happened.len();
         if let Some(g) = &item.guard
             && !["yes", "partly", "no"].contains(&g.verdict.as_str())
@@ -522,6 +525,16 @@ mod tests {
         assert!(v.items.is_empty());
         assert_eq!(v.rejected.len(), 2);
         assert_eq!(v.dropped_ids, 1, "the foreign instance is counted as dropped");
+    }
+
+    #[test]
+    fn a_models_note_is_not_a_dated_instance() {
+        let cs = vec![cluster("c-1", &["atone:a", "metacog:n"])];
+        let mut noted = item("c-1", "repeat", &["atone:a", "metacog:n"]);
+        noted.happened = vec![Instance { evidence_id: "metacog:n".into(), what: "x".into() }];
+        let v = validate(RawNaming { items: vec![noted], ..Default::default() }, &cs);
+        assert!(v.items.is_empty());
+        assert_eq!(v.dropped_ids, 1);
     }
 
     #[test]

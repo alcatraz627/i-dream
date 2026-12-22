@@ -14,7 +14,7 @@ It replaces the dream pass, the daily digest, the L3 audit and the Monday review
 
 ## 2. Sources (row 2.1)
 
-Twelve external domains, each read through its manifest's event stream, plus i-dream's own correction signals (`~/.claude/subconscious/logs/signals.jsonl`).
+Twelve external domains, each read through its manifest's event stream, plus two of i-dream's own: correction signals (`~/.claude/subconscious/logs/signals.jsonl`) and metacog's findings (`~/.claude/subconscious/metacog/calibration.jsonl`).
 
 | domain | stream | keys it really carries | provenance rule |
 |---|---|---|---|
@@ -30,6 +30,7 @@ Twelve external domains, each read through its manifest's event stream, plus i-d
 | checkpoints | `~/.claude/checkpoints-domain/events.jsonl` | session_id, project, the Pending heading | `human` |
 | skill-usage | `~/.claude/skill-usage-domain/events.jsonl` | session_id, skill | `agent` |
 | seats | `~/.claude/seats-domain/events.jsonl` | session_id, project, role, model | `agent` |
+| metacog | `metacog/calibration.jsonl` | session_id, paths inside text | `model` |
 
 Proposal provenance from tags: `src:owner-ask`, `src:owner-request`, `src:user-request` → `human`; `src:atone-graduation`, `src:auto-stub`, `auto-filed`, `dream-derived` → `echo`; `residue-review` → `residue-review`; anything else (`src:session-contrib`, `src:gcc-proposal-skill`, `src:post-catchup`) → `agent`.
 
@@ -44,6 +45,8 @@ Acceptance: `i-dream domain list` shows each external domain, with a last read y
 Every event becomes one evidence row: `{id: "<domain>:<event id>", domain, ts, provenance, slug?, session?, project?, paths[], text}`. `project` is reduced to its leaf name so `/Users/x/Code/y` and `-Users-x-Code-y` meet.
 
 Four cluster kinds, each a pure function over the rows:
+
+A `model` row is a model's own note. It can be listed in a cluster that witnesses formed (a session cluster with the same session, or a hotspot or repeat with the same path or slug), and adds nothing to its score or date. It forms no cluster by itself and cannot form a drift.
 
 - **repeat**: one slug seen in two or more domains with *different non-echo provenance*, or in three or more `human` events. An `echo` row never counts toward independence, so an auto-stub proposal that copies an atone slug is not a second witness.
 - **path-hotspot**: one file path named by two or more domains, or by three or more atone events.

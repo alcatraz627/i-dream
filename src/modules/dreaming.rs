@@ -1274,7 +1274,7 @@ Output ONLY a JSON array of objects. No preamble, no commentary."#;
         let mut sessions_seen: Vec<(String, u64)> = Vec::new();
         let mut scanned = 0usize;
 
-        for file in files.iter().rev() {
+        for file in &files {
             if scanned >= max_sessions {
                 break;
             }

@@ -9,6 +9,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - `tools/widget2/AGENTS.md`, the setup guide for working on the widget.
 - The dashboard is now a web page inside the menu bar app, with four looks (Librarium, Star Atlas, Survey, Culture), each dark and light. It has every pane the old window had, plus search across everything and the daily run's controls in Settings.
 - The menu shows i-dream's own daily read and weekly page, and compares mistakes that got a fix with mistakes that did not.
+- The weekly review reads what metacog found, as a model's note beside what you and your sessions recorded.
 - `i-dream verify` has rows for the weekly review and for the rules ready for sessions.
 - i-dream can be paused from Switchboard: for good, until a time, or while a condition holds. The menu says so, and a pause does not read as broken.
 
@@ -25,6 +26,9 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The metacog health row no longer turns red after three quiet days with no new session.
 - The daily read no longer looks inside Documents, Desktop or Downloads to name a project.
 - The daemon may hold 4,096 open files, up from macOS's default.
+- The nightly reads take the newest sessions first. They went by folder name, so the same old ones filled the window.
+- Metacog sends your corrections first and no longer marks a session read while one of them is unsent.
+- Metacog saves each sample once. A session waiting its turn was saved again every night.
 
 ---
 
