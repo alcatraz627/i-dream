@@ -2007,6 +2007,8 @@ mod consumer_tests {
 mod max_bytes_tests {
     use super::*;
 
+    // It moves buckets with macOS's own `trash` command.
+    #[cfg(target_os = "macos")]
     #[test]
     fn an_archive_over_its_byte_cap_loses_its_oldest_buckets_first() {
         let d = tempfile::tempdir().unwrap();

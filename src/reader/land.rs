@@ -916,6 +916,7 @@ mod tests {
     fn a_mute_target_arms_instead_of_filing() {
         let home = dirs::home_dir().unwrap();
         let probe = home.join(".claude/.no-idream-reader-test-probe");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::write(&probe, "").unwrap();
         let items = vec![named("c-1", "structural-need", "~/.claude/.no-idream-reader-test-probe")];
         let verdicts: HashMap<String, bool> = [("c-1".to_string(), true)].into();
