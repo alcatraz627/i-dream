@@ -12,7 +12,7 @@ use crate::transcript;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tracing::{info, warn};
 
 /// Per-module ledger of sessions we've already ingested. Stored at
@@ -26,6 +26,21 @@ struct ProcessedState {
     /// How many times a call over each session came back unusable.
     #[serde(default)]
     refusals: HashMap<String, u32>,
+    /// Owner corrections already answered for, by session. They are not sent
+    /// again while the rest of a long session waits its turn.
+    #[serde(default)]
+    read_corrections: HashMap<String, Vec<String>>,
+}
+
+impl ProcessedState {
+    fn note_corrections<'a>(&mut self, sent: impl IntoIterator<Item = &'a &'a ExecutionUnit>) {
+        for u in sent.into_iter().filter(|u| u.input.is_correction) {
+            let read = self.read_corrections.entry(u.session_id.clone()).or_default();
+            if !read.contains(&u.unit_id) {
+                read.push(u.unit_id.clone());
+            }
+        }
+    }
 }
 
 /// When metacog looked and no session had anything new. The health check reads
@@ -36,6 +51,16 @@ pub const QUIET_LEDGER: &str = "metacog/quiet.jsonl";
 /// batch the model keeps refusing stops costing a call every run.
 const MAX_REFUSALS: u32 = 3;
 
+/// Sessions with an owner correction that was left out of the call.
+fn unread_corrections<'a>(units: &'a [ExecutionUnit], sent: &[&ExecutionUnit]) -> HashSet<&'a str> {
+    let sent_ids: HashSet<&str> = sent.iter().map(|u| u.unit_id.as_str()).collect();
+    units
+        .iter()
+        .filter(|u| u.input.is_correction && !sent_ids.contains(u.unit_id.as_str()))
+        .map(|u| u.session_id.as_str())
+        .collect()
+}
+
 /// The sessions whose every sampled unit went into the call. A session with
 /// no sampled units has nothing to read and counts as read; one with a unit
 /// left out of the call stays queued for the next run.
@@ -43,12 +68,15 @@ const MAX_REFUSALS: u32 = 3;
 /// When no session fits whole, the sessions that had any unit in the call
 /// count as read instead. Without that, a queue of long sessions never moves:
 /// each run re-reads the same sessions and none is ever retired.
+///
+/// A session with an unsent owner correction is never counted as read.
 fn sessions_read(
     seen: &[(String, u64)],
     units: &[ExecutionUnit],
     sent: &[&ExecutionUnit],
 ) -> Vec<(String, u64)> {
-    let sent_ids: std::collections::HashSet<&str> = sent.iter().map(|u| u.unit_id.as_str()).collect();
+    let sent_ids: HashSet<&str> = sent.iter().map(|u| u.unit_id.as_str()).collect();
+    let held = unread_corrections(units, sent);
     // Per session: (units sampled, units sent).
     let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
     for u in units {
@@ -65,7 +93,7 @@ fn sessions_read(
     seen.iter()
         .filter(|(sid, _)| {
             let (total, sent_n) = count(sid);
-            sent_n == total || (partial_ok && sent_n > 0)
+            !held.contains(sid.as_str()) && (sent_n == total || (partial_ok && sent_n > 0))
         })
         .cloned()
         .collect()
@@ -378,6 +406,33 @@ fn is_trigger_unit(unit: &ExecutionUnit) -> bool {
     unit.input.is_correction || unit.tools.windows(2).any(|w| !w[0].success && !w[1].success)
 }
 
+/// Lowest goes first: the owner's corrections, then other turns that went
+/// wrong, then the rest.
+fn send_rank(unit: &ExecutionUnit) -> u8 {
+    match (unit.input.is_correction, is_trigger_unit(unit)) {
+        (true, _) => 0,
+        (false, true) => 1,
+        _ => 2,
+    }
+}
+
+/// Cut a correction down so that it fits even the smallest call. One too big
+/// to send would hold its session in the queue for good.
+fn trim_correction(unit: &mut ExecutionUnit) {
+    let cut = |s: &mut String, max: usize| {
+        if let Some((end, _)) = s.char_indices().nth(max) {
+            s.truncate(end);
+        }
+    };
+    unit.tools.truncate(12);
+    for target in unit.tools.iter_mut().filter_map(|t| t.target.as_mut()) {
+        cut(target, 100);
+    }
+    for word in &mut unit.input.topic_keywords {
+        cut(word, 40);
+    }
+}
+
 impl<'a> MetacogModule<'a> {
     pub fn new(config: &'a Config, store: &'a Store) -> Self {
         Self { config, store }
@@ -454,12 +509,17 @@ impl<'a> MetacogModule<'a> {
             };
 
             let units = transcript::into_execution_units(&entries, &file.session_id);
-            let (mut sampled, ordinary): (Vec<ExecutionUnit>, Vec<ExecutionUnit>) = units
+            let read = processed.read_corrections.get(&file.session_id);
+            let mut sampled: Vec<ExecutionUnit> = units
                 .into_iter()
                 .filter(|u| self.should_sample(u))
-                .partition(is_trigger_unit);
-            sampled.extend(ordinary);
-            sampled.truncate(max_per_session);
+                .filter(|u| !read.is_some_and(|ids| ids.contains(&u.unit_id)))
+                .collect();
+            sampled.sort_by_key(send_rank);
+            // The per-session cap never cuts a correction.
+            let corrections = sampled.iter().filter(|u| u.input.is_correction).count();
+            sampled.truncate(max_per_session.max(corrections));
+            sampled.iter_mut().filter(|u| u.input.is_correction).for_each(trim_correction);
 
             // Append each sampled unit to the canonical samples log.
             for unit in &sampled {
@@ -507,7 +567,7 @@ impl<'a> Module for MetacogModule<'a> {
             }
             // Still record that we looked at these sessions so we don't
             // rescan empty ones forever.
-            self.persist_processed(&batch.sessions_seen)?;
+            self.persist_processed(&batch.sessions_seen, &[])?;
             return Ok(0);
         }
 
@@ -581,8 +641,8 @@ Output as JSON matching this shape:
         // Compact JSON (not pretty) to keep token cost down. Fit as many
         // complete units as possible within the effort-level's char budget
         // instead of raw-truncating (which would send malformed JSON).
-        // Turns where something went wrong go first, then newer sessions
-        // (the scan runs newest-first).
+        // The owner's corrections go first, then other turns that went wrong,
+        // then newer sessions before older ones.
         let sample_budget = sample_char_budget(
             budget,
             params.max_response_tokens,
@@ -599,7 +659,7 @@ Output as JSON matching this shape:
                 "Metacog: none of {total_units} units fits the {}k-char budget, skipping the call",
                 sample_budget / 1000
             );
-            self.persist_processed(&batch.sessions_seen)?;
+            self.persist_processed(&batch.sessions_seen, &[])?;
             return Ok(0);
         }
         let serialized = serde_json::to_string(&budget_units)?;
@@ -683,15 +743,14 @@ Output as JSON matching this shape:
                 }
                 // Only a usable answer retires sessions, and only those whose
                 // units were all in the call; the rest wait for the next run.
-                self.persist_processed(&sessions_read(
-                    &batch.sessions_seen,
-                    &batch.units,
+                self.persist_processed(
+                    &sessions_read(&batch.sessions_seen, &batch.units, &budget_units),
                     &budget_units,
-                ))?;
+                )?;
             }
             Err(e) => {
                 warn!("metacog: failed to parse LLM calibration response, sessions stay queued: {e:#}");
-                self.note_refusal(&batch.sessions_seen)?;
+                self.note_refusal(&batch.sessions_seen, &batch.units, &budget_units)?;
             }
         }
 
@@ -716,9 +775,9 @@ Output as JSON matching this shape:
 fn units_within_budget(units: &[ExecutionUnit], budget_chars: usize) -> Vec<&ExecutionUnit> {
     let mut picked = Vec::new();
     let mut running_len = 2usize; // the "[]" wrapper
-    let (triggered, ordinary): (Vec<&ExecutionUnit>, Vec<&ExecutionUnit>) =
-        units.iter().partition(|u| is_trigger_unit(u));
-    for unit in triggered.into_iter().chain(ordinary) {
+    let mut ordered: Vec<&ExecutionUnit> = units.iter().collect();
+    ordered.sort_by_key(|u| send_rank(u));
+    for unit in ordered {
         let Ok(json) = serde_json::to_string(unit) else { continue };
         let sep = usize::from(!picked.is_empty());
         if running_len + sep + json.len() > budget_chars {
@@ -942,11 +1001,22 @@ impl<'a> MetacogModule<'a> {
 
     /// Record an unusable answer for these sessions, retiring any that have
     /// used up their tries.
-    fn note_refusal(&self, seen: &[(String, u64)]) -> Result<()> {
+    fn note_refusal(
+        &self,
+        seen: &[(String, u64)],
+        units: &[ExecutionUnit],
+        sent: &[&ExecutionUnit],
+    ) -> Result<()> {
         let mut state: ProcessedState = self.store.read_json("metacog/processed.json").unwrap_or_default();
+        let held = unread_corrections(units, sent);
         for (sid, size) in record_refusal(&mut state, seen) {
             warn!("metacog: giving up on session {sid} after {MAX_REFUSALS} unusable answers");
-            state.sessions.insert(sid, size);
+            // What was asked about is given up; a correction never asked about
+            // keeps the session queued.
+            state.note_corrections(sent.iter().filter(|u| u.session_id == sid));
+            if !held.contains(sid.as_str()) {
+                state.sessions.insert(sid, size);
+            }
         }
         self.store.write_json("metacog/processed.json", &state)?;
         Ok(())
@@ -956,8 +1026,8 @@ impl<'a> MetacogModule<'a> {
     /// and persist. Storing the file size at scan time enables the staleness
     /// check in `load_new_samples` — a session is re-queued when its JSONL
     /// file has grown, meaning new turns have been appended.
-    fn persist_processed(&self, sessions: &[(String, u64)]) -> Result<()> {
-        if sessions.is_empty() {
+    fn persist_processed(&self, sessions: &[(String, u64)], sent: &[&ExecutionUnit]) -> Result<()> {
+        if sessions.is_empty() && sent.is_empty() {
             return Ok(());
         }
         let mut state: ProcessedState = if self.store.exists("metacog/processed.json") {
@@ -967,6 +1037,7 @@ impl<'a> MetacogModule<'a> {
         } else {
             ProcessedState::default()
         };
+        state.note_corrections(sent);
         for (sid, size) in sessions {
             state.sessions.insert(sid.clone(), *size);
         }
@@ -1475,6 +1546,83 @@ mod tests {
         let batch = MetacogModule::new(&config, &store).load_new_samples().unwrap();
         let ids: Vec<&str> = batch.sessions_seen.iter().map(|(s, _)| s.as_str()).collect();
         assert_eq!(ids, vec!["s-new"]);
+    }
+
+    #[test]
+    fn a_session_with_an_unsent_correction_is_not_retired() {
+        let mut units = vec![unit_in("s-a", "a1"), unit_in("s-a", "a2"), unit_in("s-b", "b1"), unit_in("s-b", "b2")];
+        units[1].input.is_correction = true;
+        let seen = vec![("s-a".to_string(), 1), ("s-b".to_string(), 2)];
+        // No session fits whole, and s-a's correction is the part left out.
+        let sent = vec![&units[0], &units[2]];
+        let read = sessions_read(&seen, &units, &sent);
+        let ids: Vec<&str> = read.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(ids, vec!["s-b"]);
+    }
+
+    /// A stand-in for the CLI that always returns a usable answer.
+    fn answering_client(dir: &std::path::Path) -> ClaudeClient {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("claude.sh");
+        let answer = r#"{"calibration_score":0.5,"overconfident_count":0,"underconfident_count":0,"well_calibrated_count":1}"#;
+        std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{answer}'\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ClaudeClient::new_subprocess(path.to_string_lossy().into_owned())
+    }
+
+    #[tokio::test]
+    async fn long_sessions_are_retired_only_after_every_correction_was_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store")).unwrap();
+        let projects = dir.path().join("projects");
+        let prompts = vec!["no, that is wrong"; 30];
+        write_session(&projects, "p", "s-a", &prompts, 0);
+        write_session(&projects, "p", "s-b", &prompts, 60);
+        // One correction followed by far more tool calls than any budget holds.
+        let calls: Vec<serde_json::Value> = (0..200)
+            .map(|i| serde_json::json!({"type": "tool_use", "id": format!("t{i}"), "name": "Bash",
+                "input": {"command": "x".repeat(500)}}))
+            .collect();
+        let reply = serde_json::json!({"type": "assistant", "uuid": "a", "timestamp": Utc::now(),
+            "message": {"role": "assistant", "content": calls}});
+        let path = projects.join("p/s-b.jsonl");
+        let body = std::fs::read_to_string(&path).unwrap() + &reply.to_string() + "\n";
+        std::fs::write(&path, body).unwrap();
+        let mut config = Config::default();
+        config.ingestion.projects_dir = projects;
+        let client = answering_client(dir.path());
+        let module = MetacogModule::new(&config, &store);
+
+        let mut sent = 0;
+        for _ in 0..20 {
+            module.run(&client, 0).await.unwrap();
+            let state: serde_json::Value = store.read_json("metacog/processed.json").unwrap();
+            if state["sessions"].as_object().unwrap().len() == 2 {
+                break;
+            }
+        }
+        for entry in store.read_jsonl::<CalibrationEntry>("metacog/calibration.jsonl").unwrap() {
+            sent += entry.units_sampled;
+        }
+        let state: serde_json::Value = store.read_json("metacog/processed.json").unwrap();
+        assert_eq!(state["sessions"].as_object().unwrap().len(), 2, "the queue moves");
+        assert_eq!(sent, 60, "every correction was sent once");
+    }
+
+    #[test]
+    fn giving_up_on_a_batch_keeps_a_session_whose_correction_was_never_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store")).unwrap();
+        let config = Config::default();
+        let mut units = vec![unit_in("s1", "c1"), unit_in("s1", "c2")];
+        units.iter_mut().for_each(|u| u.input.is_correction = true);
+        let seen = vec![("s1".to_string(), 7)];
+        for _ in 0..MAX_REFUSALS {
+            MetacogModule::new(&config, &store).note_refusal(&seen, &units, &[&units[0]]).unwrap();
+        }
+        let state: ProcessedState = store.read_json("metacog/processed.json").unwrap();
+        assert!(!state.sessions.contains_key("s1"));
+        assert_eq!(state.read_corrections["s1"], vec!["c1"], "the one asked about is not asked again");
     }
 
     #[test]
