@@ -72,12 +72,18 @@ pub(crate) fn built_dates(proposals: &str) -> HashMap<String, DateTime<Utc>> {
     out
 }
 
-/// Each proposal's own description of the change it asks for, by id.
+/// What each proposal asks for, by id: its description, and the notes added
+/// while it was open.
 pub(crate) fn proposal_bodies(proposals: &str) -> HashMap<String, String> {
     proposals
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter_map(|v| Some((v.get("id")?.as_str()?.to_string(), v.get("body")?.as_str()?.to_string())))
+        .filter_map(|v| {
+            let notes = v.get("updates").and_then(|u| u.as_array()).into_iter().flatten();
+            let notes = notes.filter_map(|u| u.get("note")?.as_str());
+            let text = std::iter::once(v.get("body")?.as_str()?).chain(notes).collect::<Vec<_>>().join("\n");
+            Some((v.get("id")?.as_str()?.to_string(), text))
+        })
         .collect()
 }
 

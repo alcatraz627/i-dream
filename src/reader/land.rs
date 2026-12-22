@@ -583,12 +583,14 @@ pub struct Landed {
     pub proposal_status: Option<String>,
 }
 
-/// Apply the owner's verdicts. `file` files one proposal and returns its id;
-/// `arm` re-arms one mute file. Both are passed in so tests can stand in.
+/// Apply the owner's verdicts. `closed` holds the backlog items already
+/// decided. `file` files one proposal and returns its id; `arm` re-arms one
+/// mute file. Both are passed in so tests can stand in.
 pub fn apply(
     items: &[Named],
     verdicts: &HashMap<String, bool>,
     filed_path: &Path,
+    closed: &HashSet<String>,
     now: DateTime<Utc>,
     mut file: impl FnMut(&Named) -> Result<String>,
     mut arm: impl FnMut(&Path) -> Result<()>,
@@ -624,12 +626,15 @@ pub fn apply(
             continue;
         }
         let fp = fingerprint(&p.target, &p.change);
-        // The model rewords the same cluster's advice week to week, so a
-        // cluster already filed within the TTL counts too, not just the
-        // exact wording.
+        // The model rewords the same cluster's advice week to week, so an
+        // open item for the cluster counts too, not just the exact wording. A
+        // closed one cannot carry a new fix, so that is filed on its own.
         let prev = live
             .get(&fp)
-            .or_else(|| live.values().find(|f| f.cluster == n.cluster));
+            .or_else(|| {
+                let open = |f: &&Filed| f.proposal_id.as_ref().is_none_or(|id| !closed.contains(id));
+                live.values().find(|f| f.cluster == n.cluster && open(f))
+            });
         if let Some(prev) = prev {
             out.push(landed("already-filed", prev.proposal_id.clone()));
             continue;
@@ -774,7 +779,7 @@ mod tests {
         assert_eq!((old["c-aa"], old["c-bb"], old["c-cc"]), (true, true, false));
         // And the verdicts drive apply: the declined item files nothing.
         let dir = tempfile::tempdir().unwrap();
-        let out = apply(&items, &v, &dir.path().join("f.jsonl"), Utc::now(), |n| Ok(format!("prop-{}", n.cluster)), |_| Ok(())).unwrap();
+        let out = apply(&items, &v, &dir.path().join("f.jsonl"), &HashSet::new(), Utc::now(), |n| Ok(format!("prop-{}", n.cluster)), |_| Ok(())).unwrap();
         assert_eq!(out.iter().map(|l| l.outcome.as_str()).collect::<Vec<_>>(), vec!["filed", "declined", "noted"]);
     }
 
@@ -888,16 +893,16 @@ mod tests {
         verdicts.insert("c-2".into(), false);
         let mut filed = 0;
         let now = Utc::now();
-        let first = apply(&items, &verdicts, &ledger, now, |_| { filed += 1; Ok(format!("prop-{filed}")) }, |_| Ok(())).unwrap();
+        let first = apply(&items, &verdicts, &ledger, &HashSet::new(), now, |_| { filed += 1; Ok(format!("prop-{filed}")) }, |_| Ok(())).unwrap();
         assert_eq!(first.iter().map(|l| l.outcome.as_str()).collect::<Vec<_>>(), vec!["filed", "declined", "noted", "filed", "noted"], "a rising mistake with a drafted fix is filed");
         assert_eq!(first[0].accepted.as_deref(), Some("Add a gate"));
         assert_eq!(first[1].accepted, None, "a declined fix was not agreed to");
-        let second = apply(&items, &verdicts, &ledger, now, |_| { filed += 1; Ok(format!("prop-{filed}")) }, |_| Ok(())).unwrap();
+        let second = apply(&items, &verdicts, &ledger, &HashSet::new(), now, |_| { filed += 1; Ok(format!("prop-{filed}")) }, |_| Ok(())).unwrap();
         assert_eq!(second[0].outcome, "already-filed");
         assert_eq!(second[0].detail.as_deref(), Some("prop-1"));
         assert_eq!(filed, 2, "filed exactly once across two runs");
         let later = now + Duration::days(REFILE_TTL_DAYS + 1);
-        let third = apply(&items, &verdicts, &ledger, later, |_| { filed += 1; Ok("prop-x".into()) }, |_| Ok(())).unwrap();
+        let third = apply(&items, &verdicts, &ledger, &HashSet::new(), later, |_| { filed += 1; Ok("prop-x".into()) }, |_| Ok(())).unwrap();
         assert_eq!(third[0].outcome, "filed", "the fingerprint expires after its TTL");
     }
 
@@ -909,14 +914,19 @@ mod tests {
         let mut filed = 0;
         let now = Utc::now();
         let week1 = vec![named("c-1", "repeat", "~/x/hook.sh")];
-        apply(&week1, &verdicts, &ledger, now, |_| { filed += 1; Ok("prop-1".into()) }, |_| Ok(())).unwrap();
+        apply(&week1, &verdicts, &ledger, &HashSet::new(), now, |_| { filed += 1; Ok("prop-1".into()) }, |_| Ok(())).unwrap();
         let mut week2 = vec![named("c-1", "repeat", "~/x/other.sh")];
         week2[0].proposal.as_mut().unwrap().change = "a differently worded fix".into();
         let later = now + Duration::days(13);
-        let out = apply(&week2, &verdicts, &ledger, later, |_| { filed += 1; Ok("prop-2".into()) }, |_| Ok(())).unwrap();
+        let out = apply(&week2, &verdicts, &ledger, &HashSet::new(), later, |_| { filed += 1; Ok("prop-2".into()) }, |_| Ok(())).unwrap();
         assert_eq!(out[0].outcome, "already-filed");
         assert_eq!(out[0].detail.as_deref(), Some("prop-1"));
         assert_eq!(filed, 1);
+        let closed: HashSet<String> = ["prop-1".to_string()].into();
+        let out = apply(&week2, &verdicts, &ledger, &closed, later, |_| { filed += 1; Ok("prop-2".into()) }, |_| Ok(())).unwrap();
+        assert_eq!((out[0].outcome.as_str(), out[0].detail.as_deref()), ("filed", Some("prop-2")), "a closed item cannot carry a new fix");
+        let again = apply(&week1, &verdicts, &ledger, &closed, later, |_| panic!("the same fix, word for word"), |_| Ok(())).unwrap();
+        assert_eq!(again[0].outcome, "already-filed");
     }
 
     #[test]
@@ -929,7 +939,7 @@ mod tests {
         let verdicts: HashMap<String, bool> = [("c-1".to_string(), true)].into();
         let dir = tempfile::tempdir().unwrap();
         let mut armed = vec![];
-        let out = apply(&items, &verdicts, &dir.path().join("f.jsonl"), Utc::now(), |_| panic!("must not file"), |p| { armed.push(p.to_path_buf()); Ok(()) }).unwrap();
+        let out = apply(&items, &verdicts, &dir.path().join("f.jsonl"), &HashSet::new(), Utc::now(), |_| panic!("must not file"), |p| { armed.push(p.to_path_buf()); Ok(()) }).unwrap();
         std::fs::remove_file(&probe).unwrap();
         assert_eq!(out[0].outcome, "armed");
         assert_eq!(armed, vec![probe]);

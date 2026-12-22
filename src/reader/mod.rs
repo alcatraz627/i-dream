@@ -545,10 +545,9 @@ pub fn count_open_proposals(body: &str) -> usize {
         .count()
 }
 
-/// Give each filed or already-filed landing the current status of the
-/// proposal it names, so a surface can tell a built fix from a filed one.
-pub fn attach_proposal_status(run: &mut WeeklyRun, proposals_body: &str) {
-    let status: std::collections::HashMap<String, String> = proposals_body
+/// The current status of every backlog item, by id.
+fn proposal_statuses(proposals_body: &str) -> std::collections::HashMap<String, String> {
+    proposals_body
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .filter_map(|v| {
@@ -556,7 +555,13 @@ pub fn attach_proposal_status(run: &mut WeeklyRun, proposals_body: &str) {
             let s = v.get("status").and_then(|s| s.as_str()).unwrap_or("open").to_string();
             Some((id, s))
         })
-        .collect();
+        .collect()
+}
+
+/// Give each filed or already-filed landing the current status of the
+/// proposal it names, so a surface can tell a built fix from a filed one.
+pub fn attach_proposal_status(run: &mut WeeklyRun, proposals_body: &str) {
+    let status = proposal_statuses(proposals_body);
     let bodies = effect::proposal_bodies(proposals_body);
     for l in run.landed.iter_mut().filter(|l| l.outcome == "filed" || l.outcome == "already-filed") {
         l.proposal_status = l.detail.as_ref().and_then(|d| status.get(d)).cloned();
@@ -879,10 +884,13 @@ pub fn apply_answers_with(
             "all items agreed in chat".to_string()
         };
         let verdicts = land::verdicts_by_cluster(&text, &run.items);
+        let backlog = backlog_text().unwrap_or_default();
+        let closed = proposal_statuses(&backlog).into_iter().filter(|(_, s)| s != "open").map(|(id, _)| id).collect();
         let mut landed = land::apply(
             &run.items,
             &verdicts,
             &filed,
+            &closed,
             now,
             |n| land::file_with_propose(n, &week),
             land::arm_with_trash,
@@ -891,6 +899,18 @@ pub fn apply_answers_with(
         let script = triage::propose_script();
         landed.extend(triage::apply(&run.triage, &text, &week, now, |args| triage::run_propose(&script, args)));
         landed.extend(recheck::apply(&run.recheck, &text, &week, now, |args| triage::run_propose(&script, args)));
+        // An open proposal takes on the wording agreed this time, so building
+        // it builds that too.
+        let bodies = effect::proposal_bodies(&backlog);
+        for l in landed.iter().filter(|l| l.outcome == "already-filed") {
+            let (Some(id), Some(text)) = (l.detail.as_deref(), l.accepted.as_deref()) else { continue };
+            if !closed.contains(id)
+                && !effect::holds_accepted(l, &run.items, &bodies)
+                && let Err(e) = land::attach_note(id, &format!("also agreed: {text}"), &week)
+            {
+                tracing::warn!("reader: could not add the agreed fix to {id}: {e}");
+            }
+        }
         // A note on an item the owner agreed to travels with its proposal.
         let notes = land::notes_by_cluster(&text, &run.items);
         for l in &landed {
