@@ -8,9 +8,9 @@ Complete setup instructions for running i-dream on a new system.
 
 | Requirement | Version | Purpose |
 |-------------|---------|---------|
-| **Rust** | 1.78+ | Compiles the daemon |
-| **socat** | any | Unix socket communication (hook to daemon) |
-| **Claude Code CLI** or **ANTHROPIC_API_KEY** | latest / — | Claude access for consolidation (CLI mode recommended — see Step 3) |
+| **Rust** | 1.88+ | Compiles the daemon |
+| **python3** | any | The hook scripts run it to talk to the daemon |
+| **Claude Code CLI** or an Anthropic API key | latest | Claude access for the model calls (see Step 3) |
 | **Claude Code** | latest | The CLI tool whose sessions i-dream processes |
 
 ### Optional
@@ -18,11 +18,11 @@ Complete setup instructions for running i-dream on a new system.
 | Requirement | Purpose |
 |-------------|---------|
 | **Xcode Command Line Tools** | Required on macOS for compiling the menu-bar widget |
-| **jq** | Useful for inspecting dream data from the terminal |
+| **jq** | The session-start hook uses it to send the working directory and session id |
 
 ---
 
-## Step 1 — Install Rust
+## Step 1: Install Rust
 
 If you don't have Rust installed:
 
@@ -34,132 +34,57 @@ source "$HOME/.cargo/env"
 Verify:
 
 ```bash
-rustc --version   # should show 1.78+
+rustc --version   # should show 1.88+
 cargo --version
 ```
 
-## Step 2 — Install socat
+## Step 2: Check python3
 
 ```bash
-# macOS
-brew install socat
-
-# Ubuntu / Debian
-sudo apt install socat
-
-# Arch
-sudo pacman -S socat
+python3 --version
 ```
 
-## Step 3 — Choose your billing mode
+## Step 3: Choose your billing mode
 
-i-dream supports two ways to call Claude for analysis:
+i-dream calls Claude in one of two ways. [`docs/09-cli-vs-api.md`](09-cli-vs-api.md) compares them.
 
-| Mode | Config | Billing | Prompt caching | Token tracking |
-|------|--------|---------|----------------|----------------|
-| **Direct API** (default) | `ANTHROPIC_API_KEY` env var | Per-token API credits | Yes (ephemeral) | Exact |
-| **Local CLI** (recommended) | `use_claude_code_cli = true` | Claude.ai subscription (flat rate) | No | Estimated |
+| Mode | Config | Billing |
+|------|--------|---------|
+| **Local CLI** (recommended) | `use_claude_code_cli = true` | Claude subscription |
+| **Direct API** (default) | `use_claude_code_cli = false`, plus an API key | Per-token API credits |
 
-### Option A — Local CLI mode (recommended)
-
-Delegates analysis to your local `claude` CLI. Billing goes through your
-Claude.ai subscription — no per-token charges. This is significantly cheaper
-for most users: a Pro subscription ($20/month) covers far more tokens than
-the equivalent API spend (~$3–5/cycle × 30+ cycles/month = $90–150+/month).
+For CLI mode, set the two `[budget]` keys in the config file you create in Step 5. Give the full path: a launchd job does not inherit your shell's `PATH`.
 
 ```toml
-# In ~/.claude/subconscious/config.toml
-[budget]
 use_claude_code_cli = true
-# If `claude` isn't on the daemon's PATH (common under launchd):
-# claude_code_cli_path = "/Users/you/.local/bin/claude"
+claude_code_cli_path = "/Users/you/.local/bin/claude"
 ```
 
-No API key needed. The daemon shells out to `claude --print` and routes
-through your logged-in Claude.ai session.
+For API mode, add your key to `~/.claude/subconscious/.env` in the format of [`.env.example`](../.env.example). The daemon and the reader both load that file.
 
-> **Note:** Prompt caching and exact token counts are not available in CLI
-> mode. Token usage shown in `state.json` is estimated at ~4 chars/token.
-
-### Option B — Direct API mode
-
-Uses the Anthropic API directly with per-token billing. Supports prompt
-caching (can reduce input costs by ~90% on repeated system prompts).
-
-Add to your shell profile (`~/.zshrc`, `~/.bashrc`, etc.):
-
-```bash
-export ANTHROPIC_API_KEY="sk-ant-..."
-```
-
-Then reload:
-
-```bash
-source ~/.zshrc
-```
-
-For the daemon service (which doesn't inherit your shell env), create
-`~/.claude/subconscious/.env`:
-
-```bash
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-> **Cost comparison:** A typical cycle uses ~50K tokens (mostly Sonnet, some
-> Opus for REM). At API rates: ~$0.50–3.00/cycle depending on model mix.
-> Running 1–2 cycles/day = $15–180/month. A Claude Pro subscription at
-> $20/month covers the same workload at a fraction of the cost.
-
-## Step 4 — Clone and build
+## Step 4: Clone and build
 
 ```bash
 git clone https://github.com/alcatraz627/i-dream.git
 cd i-dream
-cargo build --release
+bash scripts/install.sh
 ```
 
-The binary is at `./target/release/i-dream`. Optionally install it to your PATH:
+`scripts/install.sh` builds the release binary, installs it to `~/.local/bin` and `~/.cargo/bin`, copies the sessions, memory, checkpoints and skill-usage extractors under `~/.claude/`, and reloads any i-dream LaunchAgents. Put `~/.local/bin` on your `PATH`.
+
+## Step 5: Create the config file
+
+The daemon keeps its data under `~/.claude/subconscious/`. With no config file it runs on the defaults. To change a value, copy the whole example and edit it:
 
 ```bash
-cargo install --path .
-```
-
-## Step 5 — Initialize data directory
-
-The daemon stores all data under `~/.claude/subconscious/`. The directory is created automatically on first run, but you can generate a config first:
-
-```bash
-# Create the data directory
 mkdir -p ~/.claude/subconscious
-
-# Generate default config (edit to taste)
-i-dream config > ~/.claude/subconscious/config.toml
+cp -n config.toml.example ~/.claude/subconscious/config.toml
+i-dream config                  # prints what is in effect
 ```
 
-### Key config values
+Keep every section in the file. A file that holds only the lines you changed fails to load. [`docs/12-config-reference.md`](12-config-reference.md) lists each key.
 
-```toml
-[idle]
-threshold_hours = 4              # Hours idle before a cycle runs
-check_interval_minutes = 15      # Polling interval
-
-[budget]
-max_tokens_per_cycle = 50000     # Token cap per cycle
-max_runtime_minutes = 10         # Hard timeout
-model = "claude-sonnet-4-6"      # Analytical model (SWS, Metacog)
-model_heavy = "claude-opus-4-6"  # Creative model (REM phase)
-use_claude_code_cli = true       # Use local CLI instead of API (recommended)
-# claude_code_cli_path = "/Users/you/.local/bin/claude"  # If not on PATH
-
-[ingestion]
-max_sessions_per_scan = 50       # Sessions to process per cycle
-
-[modules.dreaming]
-wake_promotion_threshold = 0.5   # Min confidence to promote to insights
-min_sessions_since_last = 1      # Skip cycle if fewer new sessions
-```
-
-## Step 6 — Install Claude Code hooks
+## Step 6: Install Claude Code hooks
 
 i-dream integrates with Claude Code via hooks in `~/.claude/settings.json`:
 
@@ -167,13 +92,15 @@ i-dream integrates with Claude Code via hooks in `~/.claude/settings.json`:
 i-dream hooks install
 ```
 
-This adds three hooks:
+This registers hooks on five events:
 
-| Hook | Trigger | Purpose |
-|------|---------|---------|
-| `SessionStart` | New Claude session | Signals activity to daemon |
-| `PostToolUse` | After each tool call | Signals activity + metacog sampling |
-| `Stop` | Session ends | Records session outcome for valence |
+| Event | Purpose |
+|------|---------|
+| `SessionStart` | Returns the project brief and active intentions to the session |
+| `PostToolUse` | Activity signal and metacog sampling |
+| `Stop` | Records the session end |
+| `UserPromptSubmit` | Records corrections, and delivers rules and hints that match the prompt |
+| `PreToolUse` | Delivers nudges before a matching tool call |
 
 Verify:
 
@@ -187,33 +114,63 @@ To remove hooks later:
 i-dream hooks uninstall
 ```
 
-## Step 7 — Start the daemon
+## Step 7: Start the daemon
 
 ```bash
-# Start in background (daemonized)
-i-dream start -d
-
-# Verify it's running
+i-dream service install     # macOS: LaunchAgent that keeps the daemon running
 i-dream status
 ```
 
-The daemon will:
-1. Watch for Claude Code activity via the Unix socket
-2. Receive hook events and run its scheduled jobs (`i-dream status` lists them)
-3. Leave dreaming (SWS -> REM -> Wake) and the other paid extractors to the reader's daily recon, once a day and usage-gated, which writes patterns, associations and insights to `~/.claude/subconscious/dreams/`
+Without launchd, use `i-dream start -d`.
 
-### Manual dream cycle
+The daemon:
 
-You don't have to wait for idle — trigger cycles manually:
+1. Receives hook events on `~/.claude/subconscious/daemon.sock`
+2. Runs a free upkeep cycle when the machine is idle, or after 24 hours without one (valence collection, expiry, domain extractors, retention)
+3. Leaves the model calls to the reader (Step 8)
+
+## Step 8: Schedule the reader
+
+The daemon spends no model tokens, so without this step no patterns, associations, insights or pages are written. Two commands do the paid work:
+
+| Command | How often | What it does |
+|---------|-----------|--------------|
+| `i-dream reader recon` | daily | Reads every stream, then runs the dreaming, metacog and introspection extractors |
+| `i-dream reader run` | weekly | Names the strongest clusters and puts them on a decision page |
+
+The weekly page needs `~/.claude/scripts/decision-page/decision-page.sh` and its server on `127.0.0.1:5106`, which are not part of i-dream. Without them `reader run` stops before any model call, so schedule only the daily command.
+
+On a machine where the gcc daily run already starts these (jobs `idream-daily` and `idream-weekly` in `~/.claude/scripts/daily-run/jobs.json`), skip this step.
+
+On macOS, one LaunchAgent for the daily read:
 
 ```bash
-# Run all phases
-i-dream dream all
+cat > ~/Library/LaunchAgents/dev.i-dream.reader-daily.plist <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>dev.i-dream.reader-daily</string>
+  <key>ProgramArguments</key><array>
+    <string>$HOME/.local/bin/i-dream</string><string>reader</string><string>recon</string>
+  </array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>11</integer><key>Minute</key><integer>0</integer></dict>
+</dict></plist>
+PLIST
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.i-dream.reader-daily.plist
+```
 
-# Run individual phases
-i-dream dream sws    # Extract patterns only
-i-dream dream rem    # Find associations only
-i-dream dream wake   # Verify and promote only
+For the weekly page, make a second file with the label `dev.i-dream.reader-weekly`, the last argument `run`, and `<key>Weekday</key><integer>2</integer>` (Tuesday) inside `StartCalendarInterval`. Elsewhere, run the same two commands from cron.
+
+`i-dream status` lists only jobs in the gcc schedule registry, so it does not show these two.
+
+### Run it by hand
+
+```bash
+i-dream reader recon --dry-run   # read and join only: nothing saved, no model calls
+i-dream reader recon             # the daily job (spends tokens)
+i-dream reader                   # the latest findings
+i-dream dream all                # the daemon's free cycle, no model calls
+i-dream dream sws                # one paid phase: sws, rem or wake
 ```
 
 ### Inspect module state
@@ -226,132 +183,34 @@ i-dream inspect introspection  # Reasoning chain analysis
 i-dream inspect prospective    # Active intentions, fire log
 ```
 
-### Commands shipped in v0.2+
+### Other commands
 
 ```bash
-# Open the native dashboard panel (or generate HTML if widget isn't running)
-i-dream dashboard
-i-dream dashboard --no-open       # Generate HTML only, don't open browser
+i-dream dashboard                    # Open the dashboard
+i-dream dashboard --no-open          # Generate the HTML snapshot only
 
-# Manage the menubar widget
-i-dream widget start             # Launch the installed widget (or the in-tree build)
-i-dream widget stop              # Quit the widget cleanly
-i-dream widget logs              # tail ~/Library/Logs/i-dream-bar/i-dream-bar.log
-i-dream widget install           # Build, copy to ~/Applications, start at login
+i-dream widget start                 # Launch the installed widget
+i-dream widget stop                  # Quit it
+i-dream widget logs                  # Tail ~/Library/Logs/i-dream-bar/i-dream-bar.log
 
-# D6 — per-project SessionStart briefs (D2-tagged patterns required)
-i-dream brief-projects                    # Backfill + generate for all projects
-i-dream brief-projects --cwd "$PWD"       # Generate just for the current project
+i-dream brief-projects --cwd "$PWD"  # Write this project's brief (spends tokens)
+i-dream graph-metrics --snapshot     # Graph metrics plus a snapshot
+i-dream prune --dry-run              # Preview trimming of the large logs
 
-# Patterns Graph metrics (degree centrality + hubs + isolated count)
-i-dream graph-metrics                     # Compute + write dreams/graph-metrics.json
-i-dream graph-metrics --snapshot          # Also snapshot patterns.json + associations.json
+i-dream domain list                  # Domains and what the reader read from each
+i-dream contract                     # How another system feeds i-dream
+i-dream contract --install           # Write ~/.claude/i-dream/CONTRACT.md
 
-# Prune large stores
-i-dream prune                             # Trim oldest entries to keep limits
-i-dream prune --dry-run                   # Preview without changes
-```
-
-### Commands shipped in v0.4+ — dream-domain plugins, the reader
-
-The `dream-pass`, `digest`, `board`, `audit run`, `cron` and `briefing` commands were retired on 2026-09-18 and `i-dream --help` no longer lists them. Dreaming now runs inside the reader's daily recon, which also runs the paid extractors, usage-gated ([`docs/32-reader-spec.md`](32-reader-spec.md)). The `dream-pass` and `cron` commands the older guide taught are gone, so there is no chain to schedule by hand.
-
-```bash
-# The reader
-i-dream reader                            # Latest findings (--json is the widget's contract)
-i-dream reader recon                      # Join every signal stream now, then run the paid extractors
-i-dream reader run --dry-run              # Name this week's clusters without a page
-
-# Dream-domain plugins
-i-dream domain list                       # Registered domains and what the reader read from each
-i-dream contract                          # Print the ingestion contract
-i-dream contract --install                # Write ~/.claude/i-dream/CONTRACT.md
-
-# Open-thread lifecycle
 i-dream thread add "loose end" --target-file path/to/file.rs
-i-dream thread list                       # Open threads (auto-decay after 14d)
-i-dream thread resolve <id>               # or: reopen <id>
+i-dream thread list                  # Open threads (they close after 14 days)
+i-dream thread resolve <id>          # or: reopen <id>
 
-# Session-pinned insights (recorded; no dream pass reads them now)
-i-dream pin add ...                       # (or via the /pin-for-dream skill)
+i-dream pin add --help               # Pin an insight; the reader reads pins
 ```
 
-Run `i-dream <command> --help` for authoritative per-command flags — `--help`
-is always current; this guide highlights the common paths.
+`i-dream <command> --help` gives the flags of each command.
 
-## Step 8 — Session injection (optional but recommended)
-
-To inject dream insights into every new Claude session, add a `SessionStart` hook script:
-
-Create `~/.claude/scripts/dream-insights.sh`:
-
-```bash
-#!/bin/bash
-SUBCON="$HOME/.claude/subconscious/dreams"
-DIGEST_FILE="$SUBCON/insight-digest.md"
-ASSOC_FILE="$SUBCON/associations.json"
-
-[ -f "$DIGEST_FILE" ] || [ -f "$ASSOC_FILE" ] || exit 0
-
-python3 - "$DIGEST_FILE" "$ASSOC_FILE" <<'PYEOF'
-import sys, json, os
-
-digest_path = sys.argv[1]
-assoc_path = sys.argv[2]
-parts = []
-
-if os.path.isfile(digest_path):
-    with open(digest_path, 'r') as f:
-        digest = f.read().strip()
-    if digest:
-        parts.append(digest)
-
-if os.path.isfile(assoc_path):
-    try:
-        with open(assoc_path, 'r', errors='replace') as f:
-            assocs = json.loads(f.read(), strict=False)
-    except (OSError, json.JSONDecodeError):
-        assocs = []
-
-    rules = [(a['confidence'], a['suggested_rule'])
-             for a in assocs
-             if a.get('actionable') and a.get('suggested_rule') and a.get('confidence', 0) >= 0.82]
-    rules.sort(key=lambda x: -x[0])
-
-    seen = set()
-    unique = []
-    for conf, rule in rules:
-        key = rule[:60].lower().strip()
-        if key not in seen:
-            seen.add(key)
-            unique.append((conf, rule))
-
-    if unique[:20]:
-        lines = [f"[{c:.2f}] {r}" for c, r in unique[:20]]
-        parts.append("## Top Behavioral Rules\n" + "\n".join(lines))
-
-if parts:
-    content = "## Dream Insights (i-dream)\n\n" + "\n\n".join(parts)
-    print(json.dumps({"additionalContext": content[:3500]}))
-PYEOF
-```
-
-Then register it in `~/.claude/settings.json` under hooks:
-
-```json
-{
-  "hooks": {
-    "SessionStart": [
-      {
-        "type": "command",
-        "command": "bash ~/.claude/scripts/dream-insights.sh"
-      }
-    ]
-  }
-}
-```
-
-## Step 9 — macOS menu-bar widget (optional)
+## Step 9: macOS menu-bar widget (optional)
 
 A native SwiftUI status-bar app. Click its icon to see whether i-dream is alive,
 what moved since you last looked, and what waits on you, then open the dashboard
@@ -368,24 +227,15 @@ i-dream widget restart     # Stop, then start
 scripts: `tools/widget2/build.sh` and `tools/widget2/install.sh`. Do not use the
 old `tools/menubar/build.sh`; it refuses to run so it cannot kill the live widget.
 
-## Step 10 — Verify everything works
+## Step 10: Verify everything works
 
 ```bash
-# 1. Check daemon
-i-dream status
-
-# 2. Check hooks
-i-dream hooks status
-
-# 3. Run a test cycle
-i-dream dream all
-
-# 4. Check outputs
-ls ~/.claude/subconscious/dreams/
-cat ~/.claude/subconscious/dreams/patterns.json | python3 -c "import json,sys; d=json.loads(sys.stdin.read(),strict=False); print(f'{len(d)} patterns')"
-
-# 5. Run tests
-cargo test
+i-dream status                     # daemon
+i-dream hooks status               # five events installed
+i-dream domain list                # domains the reader will read
+i-dream reader recon --dry-run     # event counts per stream, no model calls
+i-dream verify                     # outcome checks; rows fail until the reader has run
+cargo test                         # in the repo
 ```
 
 ---
@@ -393,8 +243,12 @@ cargo test
 ## Stopping and uninstalling
 
 ```bash
-# Stop daemon
-i-dream stop
+# Stop and remove the daemon service
+i-dream service uninstall      # or `i-dream stop` if you used `start -d`
+
+# Remove the reader's schedule (Step 8)
+launchctl bootout gui/$(id -u)/dev.i-dream.reader-daily
+trash ~/Library/LaunchAgents/dev.i-dream.reader-daily.plist
 
 # Remove hooks
 i-dream hooks uninstall
@@ -403,7 +257,7 @@ i-dream hooks uninstall
 i-dream widget uninstall
 
 # Remove data (irreversible)
-rm -rf ~/.claude/subconscious
+rm -rf ~/.claude/subconscious ~/.claude/i-dream
 ```
 
 ## Troubleshooting
@@ -423,17 +277,18 @@ rm ~/.claude/subconscious/daemon.pid
 i-dream start -d
 ```
 
-### No patterns after a cycle
+### No patterns
 
-- If using direct API mode, check that `ANTHROPIC_API_KEY` is set: `echo $ANTHROPIC_API_KEY`
+- Check that the reader has run: `i-dream reader` shows the latest findings (Step 8)
+- If using direct API mode, check that the key is in `~/.claude/subconscious/.env`
 - If using CLI mode, verify `claude` is reachable: `which claude` (or check `budget.claude_code_cli_path` in config)
 - Check daemon logs: `cat ~/.claude/subconscious/logs/i-dream.log.*`
 - Ensure Claude Code sessions exist: `ls ~/.claude/projects/`
-- Run with debug logging: `i-dream dream all --log-level debug`
+- Run with debug logging: `i-dream reader recon --log-level debug` (spends tokens)
 
 ### Socket connection errors
 
-- Verify socat is installed: `which socat`
+- Verify python3 is available: `which python3`
 - Check socket file exists: `ls ~/.claude/subconscious/daemon.sock`
 - If stale, remove it: `rm ~/.claude/subconscious/daemon.sock && i-dream start -d`
 
@@ -447,7 +302,7 @@ i-dream start -d
 
 ## Data safety
 
-- All data is local — nothing leaves your machine except Claude analysis calls (direct API or local CLI)
+- All data is local: nothing leaves your machine except Claude analysis calls (direct API or local CLI)
 - Session transcripts are read-only (i-dream never modifies Claude Code data)
 - The daemon respects token budgets and hard timeouts
-- Hooks are non-blocking — they signal via touch files, never delay Claude Code
+- Hooks talk to the daemon over a local socket with a short timeout; the prompt-hint and pre-tool hooks run inline, so they add a little time to a turn
