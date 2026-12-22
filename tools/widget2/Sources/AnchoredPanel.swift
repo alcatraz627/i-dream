@@ -36,7 +36,11 @@ final class AnchoredPanel {
         // The button drops its own highlight as the click ends.
         DispatchQueue.main.async { [weak self] in if self?.isShown == true { view.highlight(true) } }
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in self?.close() }) { monitors.append(m) }
+        // macOS can report a click on the icon as another app's; closing here would let that same click open the menu again.
+        let icon = view.window?.convertToScreen(view.convert(view.bounds, to: nil)) ?? .zero
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+            if !icon.insetBy(dx: -2, dy: -4).contains(NSEvent.mouseLocation) { self?.close() }
+        }) { monitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] e in
             // The icon closes the panel with its own click; a menu opened from a row is part of the panel.
             if let self, let w = e.window, w !== self.window, w !== self.button?.window, w.parent !== self.window,
