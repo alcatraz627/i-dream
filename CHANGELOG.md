@@ -10,6 +10,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The dashboard is now a web page inside the menu bar app, with four looks (Librarium, Star Atlas, Survey, Culture), each dark and light. It has every pane the old window had, plus search across everything and the daily run's controls in Settings.
 - The menu shows i-dream's own daily read and weekly page, and compares mistakes that got a fix with mistakes that did not.
 - `i-dream verify` has rows for the weekly review and for the rules ready for sessions.
+- i-dream can be paused from Switchboard: for good, until a time, or while a condition holds. The menu says so, and a pause does not read as broken.
 
 ### Changed
 - The menu starts with what needs you and what is broken, by name, and each row opens the pane that explains it. One health word drives every dot, so it never reads calm beside something broken.

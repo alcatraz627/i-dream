@@ -374,6 +374,12 @@ impl Daemon {
     /// causes the timer to fire again while the previous cycle is still running,
     /// doubling or tripling token consumption.
     async fn check_and_run(&self) {
+        let home = dirs::home_dir().unwrap_or_default();
+        if crate::pause::current(&home).is_some() {
+            debug!("Paused by the owner, skipping this check");
+            crate::pause::note_seen(&home, Utc::now());
+            return;
+        }
         match self.should_consolidate() {
             Ok(true) => {
                 // Atomically claim the cycle slot. If another cycle is
@@ -1786,6 +1792,7 @@ fn retry_extractors_if_due(last_spawn: &mut Option<tokio::time::Instant>) {
         || last_spawn.is_some_and(|t| t.elapsed() < EXTRACTOR_RETRY_SPACING)
         || crate::power::sleep_bound_reason().is_some()
         || shared_usage_gate_closed().is_some()
+        || dirs::home_dir().is_some_and(|h| crate::pause::current(&h).is_some())
     {
         return;
     }

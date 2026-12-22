@@ -23,6 +23,9 @@ use crate::modules::registry::{self, LaneHealth, LaneStatus};
 #[derive(Serialize)]
 pub struct StatusReport {
     pub daemon: DaemonSection,
+    /// Present while the owner has i-dream paused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<crate::pause::Pause>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<DaemonState>,
     /// Present when state.json exists but can't be parsed — status must
@@ -821,6 +824,7 @@ pub fn gather(deep: bool) -> Result<StatusReport> {
 
     Ok(StatusReport {
         daemon,
+        paused: crate::pause::current(&dirs::home_dir().unwrap_or_default()),
         state,
         state_error,
         lanes,
@@ -1894,6 +1898,7 @@ not json
                 pid: None,
                 pid_file: None,
             },
+            paused: None,
             state: None,
             state_error: None,
             lanes: section(vec![lane("a", LaneStatus::Red, "store absent (x)")]),
@@ -1936,6 +1941,7 @@ not json
                 pid: None,
                 pid_file: None,
             },
+            paused: None,
             state: None,
             state_error: None,
             lanes: section(vec![lane("a", LaneStatus::Green, "fresh")]),
@@ -1975,6 +1981,7 @@ not json
                 pid: None,
                 pid_file: None,
             },
+            paused: None,
             state: None,
             state_error: None,
             lanes: section(vec![]),

@@ -58,6 +58,9 @@ impl Check {
 #[derive(Serialize)]
 pub struct Report {
     pub as_of: DateTime<Utc>,
+    /// Present while the owner has i-dream paused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<crate::pause::Pause>,
     pub checks: Vec<Check>,
 }
 
@@ -1023,12 +1026,40 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     let before = since.clone();
-    age_unknowns(&mut checks, &mut since, now);
+    let paused = crate::pause::current(home);
+    if paused.is_some() {
+        crate::pause::note_seen(home, now);
+        since.clear();
+    } else {
+        age_unknowns(&mut checks, &mut since, now);
+    }
+    excuse_pause(&mut checks, paused.is_some(), crate::pause::last_seen(home), now);
     // Losing this file only restarts the clocks, so a failed write is not an error.
     if since != before && let Ok(body) = serde_json::to_string_pretty(&since) {
         let _ = std::fs::write(&since_path, body);
     }
-    Ok(Report { as_of: now, checks })
+    Ok(Report { as_of: now, paused, checks })
+}
+
+/// The rows that go red just because i-dream has not run lately.
+const RUN_ROWS: [&str; 11] = [
+    "cycle-ran", "sws-patterns", "rem-associations", "wake-insights", "ingest-queue", "extractors-ok",
+    "idle-cycle", "weekly-ran", "firing-scan", "nudge-delivery", "hint-delivery",
+];
+/// How long after a pause the first runs have to catch up.
+const RESUME_GRACE_HOURS: i64 = 36;
+
+/// A part the owner stopped is not a broken part. While paused no row fails;
+/// for a day and a half after, the rows that wait on a run do not either.
+pub fn excuse_pause(checks: &mut [Check], paused: bool, last_paused: Option<DateTime<Utc>>, now: DateTime<Utc>) {
+    let catching_up = last_paused.is_some_and(|t| (now - t).num_hours() < RESUME_GRACE_HOURS);
+    let word = if paused { "paused" } else { "catching up after a pause" };
+    for c in checks.iter_mut().filter(|c| c.verdict == Verdict::Fail) {
+        if paused || (catching_up && RUN_ROWS.contains(&c.row)) {
+            c.verdict = Verdict::Unknown;
+            c.detail = format!("{word}; {}", c.detail);
+        }
+    }
 }
 
 /// How long a row may go unmeasured before that fails the run.
@@ -1083,6 +1114,9 @@ fn history_of(entries: &[DreamEntry], now: DateTime<Utc>) -> Vec<(NaiveDate, Vec
 
 pub fn render_text(r: &Report) -> String {
     let mut s = String::new();
+    if r.paused.is_some() {
+        s.push_str("PAUSED in Switchboard\n\n");
+    }
     for c in &r.checks {
         let mark = match c.verdict {
             Verdict::Pass => "PASS   ",
@@ -1310,6 +1344,21 @@ mod tests {
         assert!(c.detail.contains("last 3 daily read"), "{}", c.detail);
         assert_eq!(metacog_calls_check(&[], &[read(2), read(1), read(0)], now).verdict, Verdict::Fail);
         assert_eq!(metacog_calls_check(&[], &[], now).verdict, Verdict::Unknown, "no call on file is not a pass");
+    }
+
+    #[test]
+    fn a_pause_and_the_day_after_it_do_not_read_as_broken() {
+        let now: DateTime<Utc> = "2026-12-22T12:00:00Z".parse().unwrap();
+        let verdicts = |paused: bool, last: Option<i64>| {
+            let mut checks =
+                vec![Check::new("cycle-ran", Verdict::Fail, "80h ago"), Check::new("gate-replay", Verdict::Fail, "missed")];
+            excuse_pause(&mut checks, paused, last.map(|h| now - Duration::hours(h)), now);
+            (checks[0].verdict, checks[1].verdict)
+        };
+        assert_eq!(verdicts(true, Some(0)), (Verdict::Unknown, Verdict::Unknown));
+        assert_eq!(verdicts(false, Some(5)), (Verdict::Unknown, Verdict::Fail), "only a late run is excused");
+        assert_eq!(verdicts(false, Some(40)), (Verdict::Fail, Verdict::Fail));
+        assert_eq!(verdicts(false, None), (Verdict::Fail, Verdict::Fail));
     }
 
     #[test]
@@ -1591,7 +1640,7 @@ mod tests {
     /// on every check, plus as_of.
     #[test]
     fn json_report_carries_the_fields_the_widget_reads() {
-        let r = Report { as_of: at(5), checks: vec![Check::new("hint-delivery", Verdict::Fail, "0 of 17")] };
+        let r = Report { as_of: at(5), paused: None, checks: vec![Check::new("hint-delivery", Verdict::Fail, "0 of 17")] };
         let v = serde_json::to_value(&r).unwrap();
         assert!(v["as_of"].is_string());
         assert_eq!(v["checks"][0]["row"], "hint-delivery");
@@ -1602,7 +1651,7 @@ mod tests {
     #[test]
     fn a_failing_row_fails_the_report_and_unknown_does_not() {
         let row = |v| Check::new("x", v, "");
-        let report = |vs: Vec<Verdict>| Report { as_of: at(5), checks: vs.into_iter().map(row).collect() };
+        let report = |vs: Vec<Verdict>| Report { as_of: at(5), paused: None, checks: vs.into_iter().map(row).collect() };
         assert!(report(vec![Verdict::Pass, Verdict::Unknown]).ok());
         assert!(!report(vec![Verdict::Pass, Verdict::Fail]).ok());
         assert!(!report(vec![Verdict::Unknown, Verdict::Fail]).ok());

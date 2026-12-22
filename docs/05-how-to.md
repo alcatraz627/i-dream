@@ -122,6 +122,24 @@ i-dream service uninstall  # remove LaunchAgent
 > and one for the daemon (`dev.i-dream.daemon`). They are independent. You can run one
 > without the other.
 
+### Pause
+
+Switchboard, Agents, Permissions, the **i-dream** card. The switch and its conditions live there; i-dream only reads them (`src/pause.rs`, policy key `idream.run`).
+
+| To pause | Do |
+|---|---|
+| For good | Drag the card to Blocked. Drag it back to resume |
+| Until a time | Open the card, then its clock |
+| While a condition holds | Open the card, New rule, Blocked, then a condition: a usage meter, hours and days, a limit's reset, or the signed-in account |
+
+| While paused | |
+|---|---|
+| Stops | The daily read, the weekly page, the mistake review, the audit card, the daemon's upkeep, and every hint, nudge, rule and brief in a session |
+| Keeps going | Log cleanup, the record of what you say about replies, and runs you start by hand |
+| Afterwards | Late jobs run at the next daily run (11:00 or 19:00). `verify` excuses late runs for 36 hours |
+
+`i-dream status --json` carries `paused` while it lasts, and the menu says "paused" with the reason.
+
 ---
 
 ## Troubleshooting

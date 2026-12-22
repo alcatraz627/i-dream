@@ -149,7 +149,11 @@ struct StatusDoc: Decodable {
         var associations: [Association]
     }
 
+    /// The owner's pause: the rule that made it, or when a timed one ends.
+    struct Paused: Decodable { var why: String?; var until: String? }
+
     var daemon: Daemon
+    var paused: Paused?
     var state: State?
     var state_error: String?
     var lanes: Lanes

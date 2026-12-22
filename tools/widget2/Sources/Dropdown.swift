@@ -183,7 +183,7 @@ struct DropdownView: View {
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
             // The tide sits in its own band under the text, never behind it.
-            Tide(level: ["calm": 0, "settled": 1, "restless": 2][mood.word] ?? 3)
+            Tide(level: ["calm": 0, "paused": 0, "settled": 1, "restless": 2][mood.word] ?? 3)
                 .frame(maxWidth: .infinity)
                 .frame(height: 26)
         }

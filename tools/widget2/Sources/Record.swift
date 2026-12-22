@@ -390,6 +390,8 @@ struct Record {
     var weeklyHeldSince: Date?
     /// Set when the weekly review failed or has not produced a page in 8 days.
     var weeklyBroken: (title: String, detail: String, at: Date?)? = nil
+    /// Set while the owner has i-dream paused: "until Thu 14:00", the rule, or empty.
+    var paused: String? = nil
     /// i-dream's scheduled jobs, soonest next run first.
     var jobs: [JobRow] = []
     /// i-dream's source changed after the installed build: someone is working on it.
@@ -486,6 +488,9 @@ struct Record {
     /// them can never disagree.
     var broken: Int { system.filter { $0.sev == .bad }.count }
     var mood: (word: String, sentence: String, sev: Sev) {
+        if let paused, broken == 0 {
+            return ("paused", "Paused in Switchboard" + (paused.isEmpty ? "" : " · " + paused), awaitingItems > 0 ? .wait : .none)
+        }
         let n = (awaitingItems > 0 ? 2 : 0) + count(.stale) + broken * 3
         let w = n >= 6 ? "troubled" : n >= 3 ? "restless" : n >= 1 ? "settled" : "calm"
         let s = "\(broken) broken · \(plural(awaitingItems, "item")) waiting on you · \(plural(count(.stale), "stale source")) · \(plural(retired.count, "retired source"))"
@@ -745,7 +750,10 @@ enum RecordBuilder {
             associations: s.patterns.associations,
             evidence: Dictionary(r.evidence.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
             you: [], system: [], quiet: [], since: since, checks: [])
-        rec.weeklyBroken = weeklyBroken(status: s)
+        rec.paused = s.paused.map { p in
+            p.why ?? parseDate(p.until).map { "until " + whenText($0, now) } ?? ""
+        }
+        rec.weeklyBroken = rec.paused == nil ? weeklyBroken(status: s) : nil
         rec.outcomes = verify?.checks
         let judged = (s.reader.fix_effects ?? []).filter { $0.built != nil && $0.after != nil && $0.before >= 2 }
         rec.fixes = (judged.count, judged.filter { $0.after! < $0.before }.count)
@@ -958,6 +966,13 @@ enum RecordBuilder {
                             detail: "no cycles run until it starts: i-dream start", sev: .bad,
                             age: r.lastCycle.map { r.now.timeIntervalSince($0) }, ageNote: "last cycle",
                             dive: Dive(pane: .flow)))
+        }
+        // Nothing i-dream does is late or stopped while the owner has it paused.
+        if let paused = r.paused {
+            rows.append(Row(id: "paused", icon: "pause.circle", title: "Paused",
+                            detail: paused.isEmpty ? "Switchboard" : "\(paused) · Switchboard", sev: .none, dive: Dive(pane: .flow)))
+            if let row = r.logRow, row.sev == .bad { rows.append(row) }
+            return rows
         }
         // A failing outcome that names a dead source says the same thing twice;
         // the source row carries the age and the fix, so it alone is shown.

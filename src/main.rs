@@ -19,6 +19,7 @@ mod index;
 mod logging;
 mod modules;
 mod pin;
+mod pause;
 mod power;
 mod reader;
 mod reflect;

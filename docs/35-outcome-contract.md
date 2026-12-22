@@ -43,6 +43,8 @@ So the rule here is:
 
 `verify` also reports three supporting rows. `delivery-agrees` checks that the firing ledger and the transcripts agree on what was delivered. `firing-scan` checks that the firing ledger judged at least three quarters of what was shown more than two days ago. `metacog-calls` checks that metacog still runs and never sent an empty call: it fails after three daily reads with no call, not counting reads that found no new session, and is left out when metacog is switched off.
 
+While i-dream is [paused](05-how-to.md#pause) no row fails, and for 36 hours after, a row that only waits on a run reads UNKNOWN.
+
 ### Where each row reads from
 
 | Source | Path and field | Rows |

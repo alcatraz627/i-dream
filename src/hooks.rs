@@ -291,6 +291,8 @@ if command -v jq >/dev/null 2>&1; then
 else
     PAYLOAD='{{"event":"session_start","ts":'$(date +%s)'}}'
 fi
+# The owner can pause i-dream from Switchboard; a paused i-dream adds nothing here.
+[ "$(bash "$HOME/.claude/scripts/pol/pol.sh" get idream.run 2>/dev/null)" = "block" ] && SOCKET=""
 if [ -S "$SOCKET" ]; then
     # The daemon reads with read_line: the trailing newline is what lets it
     # parse BEFORE this client's 2s recv timeout, instead of only at EOF:
@@ -554,6 +556,8 @@ fn write_user_prompt_hint_hook(dir: &std::path::Path, socket: &Path, priming_hou
 # Hints are for a person at a terminal or editor; headless runs (claude -p
 # linters, jurors) only pay for them. Mirrors events::is_interactive_entrypoint.
 case "${CLAUDE_CODE_ENTRYPOINT:-}" in ""|cli|claude-vscode) ;; *) exit 0 ;; esac
+# The owner can pause i-dream from Switchboard; a paused i-dream adds nothing here.
+[ "$(bash "$HOME/.claude/scripts/pol/pol.sh" get idream.run 2>/dev/null)" = "block" ] && exit 0
 # i-dream: UserPromptSubmit hint hook, registered SYNCHRONOUS (no "async").
 # stdout carries at most one hookSpecificOutput/additionalContext JSON.
 # Mute: touch ~/.claude/.no-idream-hints
@@ -734,6 +738,8 @@ fn write_pre_tool_use_hook(dir: &std::path::Path, priming_hours: f64) -> Result<
 # not feed the daemon (it was downvoting its own intentions, 2026-10-06).
 [ -n "${I_DREAM_CHILD:-}" ] && exit 0
 case "${CLAUDE_CODE_ENTRYPOINT:-}" in ""|cli|claude-vscode) ;; *) exit 0 ;; esac
+# The owner can pause i-dream from Switchboard; a paused i-dream adds nothing here.
+[ "$(bash "$HOME/.claude/scripts/pol/pol.sh" get idream.run 2>/dev/null)" = "block" ] && exit 0
 # i-dream: PreToolUse hook — compiled-intervention nudges (advisory only).
 # stdout carries at most one hookSpecificOutput/additionalContext JSON.
 HOOK_INPUT=$(cat)
@@ -923,6 +929,29 @@ mod tests {
         age_recent_markers(&home);
         let later = run_hook_script(&script, &home, &hint_payload("deploy it", "sid-b"));
         assert!(later.contains("[i-dream:liveHint]"), "the wait did not spend it for sid-b: {later}");
+    }
+
+    #[test]
+    fn a_paused_i_dream_adds_nothing_to_a_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = dir.path().join("hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        write_user_prompt_hint_hook(&hooks, Path::new("/nonexistent.sock")).unwrap();
+        write_pre_tool_use_hook(&hooks).unwrap();
+        let home = dir.path().join("home");
+        intervention_fixture(&home);
+        let nudge = |sid: &str| {
+            let input = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "rg -rn x ."},
+                "cwd": "/x/proj", "session_id": sid});
+            run_hook_script(&hooks.join("pre-tool-use.sh"), &home, &input.to_string())
+        };
+        let hint = |sid: &str| run_hook_script(&hooks.join("user-prompt-hint.sh"), &home, &hint_payload("deploy it", sid));
+
+        crate::pause::fake_policy(&home, "block");
+        assert_eq!((hint("p1").trim(), nudge("p1").trim()), ("", ""));
+        crate::pause::fake_policy(&home, "allow");
+        assert!(hint("p2").contains("[i-dream:"));
+        assert!(nudge("p2").contains("[i-dream:"));
     }
 
     #[test]
