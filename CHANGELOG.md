@@ -11,6 +11,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The menu shows i-dream's own daily read and weekly page, and compares mistakes that got a fix with mistakes that did not.
 - The weekly review reads what metacog found, as a model's note beside what you and your sessions recorded.
 - `i-dream verify` has rows for the weekly review and for the rules ready for sessions.
+- A nudge whose mistake comes back on a file it was shown for now holds the first matching call of a session. `i-dream promotions --gate` and `--ungate` set it by hand.
 - i-dream can be paused from Switchboard: for good, until a time, or while a condition holds. The menu says so, and a pause does not read as broken.
 
 ### Changed
@@ -19,6 +20,11 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - `verify` answers in under a second (it took 8). Hovering the menu and switching panes are 2 to 6 times faster.
 - Dreaming makes one rule per topic and renews the one that already says it. A rule you voted down is not renewed.
 - A config file may hold only the lines you changed.
+- Nudges skip read-only commands and scratch files, and can look at what a file holds. Hints stay quiet when you say halt, stop, wait or ask me.
+- A dream rule goes out only with a prompt that asks for its kind of thing.
+- A new rule that a standing rule already says in other words is held back. A small model compares them, only on nights with a new rule.
+- Agreeing to a rising mistake on the weekly page files its fix.
+- The daily run says when a week had nothing to review, and marks a week failed when its problems were found but never named.
 
 ### Removed
 - Four settings that did nothing: `[daemon] socket_path` and `log_level`, `journal_max_entries` and the introspection `sample_rate`. A config file that still holds them loads as before.

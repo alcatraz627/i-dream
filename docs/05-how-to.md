@@ -140,6 +140,29 @@ Switchboard, Agents, Permissions, the **i-dream** card. The switch and its condi
 
 `i-dream status --json` carries `paused` while it lasts, and the menu says "paused" with the reason.
 
+### Hints, nudges and gates
+
+| | When | Effect |
+|---|---|---|
+| Hint | A prompt matches its words | Adds a line beside the prompt. Silent when the prompt says halt, stop, wait or ask me |
+| Nudge | A tool call matches its trigger | Adds a line beside the call. Skips commands that only read, and scratch files |
+| Gate | A nudge whose mistake came back on a file it was shown for | Denies the first matching call of a session and says why. The same call then passes |
+
+```bash
+i-dream promotions                  # every hint and nudge, its state and how often it fired
+i-dream promotions --gate <id8>     # make a live nudge hold the call
+i-dream promotions --ungate <id8>   # back to a nudge; it stays one until you say otherwise
+```
+
+A trigger in `~/.claude/i-dream/interventions.json` can hold more than a tool and a pattern:
+
+| Field | Fires only when |
+|---|---|
+| `content_pattern` | what is being written matches |
+| `done_pattern` | what is being written does not match, so the lesson is not followed yet |
+| `on_existing` | the file already exists |
+| `reads` | set it for a lesson about a command that changes nothing; others skip those |
+
 ---
 
 ## Troubleshooting
