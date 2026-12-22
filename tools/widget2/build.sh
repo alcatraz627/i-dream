@@ -18,7 +18,10 @@ BUILD_APP="$HERE/build/$APP_NAME.app"
 INSTALL_APP="$HOME/Applications/$APP_NAME.app"
 
 SOURCES=()
-while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$HERE/Sources" "$HERE/Vendor/ClaudeMacKit" -name '*.swift' | sort)
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$HERE/Sources" "$HERE/Vendor/ClaudeMacKit" "$HERE/Widget/NightState.swift" -name '*.swift' | sort)
+# The desktop widget is its own program inside the app; build-widget.sh compiles it.
+WIDGET_FILES=()
+while IFS= read -r f; do WIDGET_FILES+=("$f"); done < <(find "$HERE/Widget" "$HERE/Vendor/ClaudeMacWidget" -type f -not -name '.DS_Store' | LC_ALL=C sort)
 # The HTML dashboard's files ship in Contents/Resources/web/, except web/test/.
 WEB_FILES=()
 if [[ -d "$HERE/web" ]]; then
@@ -27,7 +30,7 @@ fi
 # Paths are hashed as well as contents, so a renamed web file reads as a change.
 src_hash() {
   {
-    cat "${SOURCES[@]}"
+    cat "${SOURCES[@]}" "${WIDGET_FILES[@]}"
     if (( ${#WEB_FILES[@]} )); then
       printf '%s\n' "${WEB_FILES[@]}"
       (cd "$HERE" && cat "${WEB_FILES[@]}")
@@ -121,9 +124,13 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# The widget is signed first, with its sandbox. Signing the app with --deep would sign the
+# widget again without it, and macOS then refuses to load it.
+W_VERSION="$VERSION" "$HERE/Widget/build-widget.sh" "$STAGE"
+
 # An ad hoc signature normally pins the binary's hash; naming the bundle id
 # as the designated requirement keeps any permission grant across rebuilds.
-/usr/bin/codesign --sign - --force --deep \
+/usr/bin/codesign --sign - --force \
   -r="designated => identifier \"$BUNDLE_ID\"" "$STAGE" >/dev/null
 [[ -d "$BUILD_APP" ]] && trash "$BUILD_APP"
 mv -f "$STAGE" "$BUILD_APP"

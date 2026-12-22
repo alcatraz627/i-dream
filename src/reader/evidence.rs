@@ -74,14 +74,21 @@ fn strs(v: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// An excerpt of at most `n` characters, ended between words.
 fn clip(text: &str, n: usize) -> String {
     let one_line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.chars().count() <= n {
         one_line
     } else {
         let cut: String = one_line.chars().take(n).collect();
-        format!("{cut}…")
+        let words = cut.rfind(' ').filter(|i| *i > cut.len() / 2).map_or(cut.as_str(), |i| &cut[..i]);
+        format!("{}…", words.trim_end_matches([',', ';', ':', '.', ' ']))
     }
+}
+
+/// Whether a stored text is an excerpt, with more of it in its own log.
+pub fn is_excerpt(text: &str) -> bool {
+    text.ends_with('…')
 }
 
 fn parse_ts(v: &Value, key: &str) -> Option<DateTime<Utc>> {
@@ -180,6 +187,18 @@ pub fn normalise(
     ts_field: &str,
     id_field: &str,
     cache: &mut HashMap<String, Option<String>>,
+) -> Option<Evidence> {
+    normalise_to(domain, raw, ts_field, id_field, cache, clip)
+}
+
+/// `normalise`, with the text put through `clip`, which decides how much of it is kept.
+fn normalise_to(
+    domain: &str,
+    raw: &Value,
+    ts_field: &str,
+    id_field: &str,
+    cache: &mut HashMap<String, Option<String>>,
+    clip: fn(&str, usize) -> String,
 ) -> Option<Evidence> {
     let ts = parse_ts(raw, ts_field)?;
     let id = match raw.get(id_field)? {
@@ -433,6 +452,50 @@ pub fn load_all(store: &Store, since: DateTime<Utc>) -> (Vec<Evidence>, Vec<Stre
     (out, reads)
 }
 
+/// The whole text of each evidence row named in `ids`, read back from the log it came from.
+///
+/// A stored row keeps a short excerpt, because a model reads thousands of them. A person
+/// reads a few, and gets all of it. An id whose log no longer holds the event is left out.
+pub fn whole_texts(ids: &std::collections::HashSet<&str>) -> HashMap<String, String> {
+    let whole = |t: &str, _: usize| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = HashMap::new();
+    let mut by_domain: HashMap<&str, std::collections::HashSet<&str>> = HashMap::new();
+    for (domain, id) in ids.iter().filter_map(|x| x.split_once(':')) {
+        by_domain.entry(domain).or_default().insert(id);
+    }
+    for m in crate::modules::registry::discover_external_manifests() {
+        let Some(wanted) = by_domain.get(m.domain.name.as_str()) else { continue };
+        let path = expand_tilde(Path::new(&m.event_stream.path));
+        for line in std::fs::read_to_string(&path).unwrap_or_default().lines() {
+            let Ok(mut raw) = serde_json::from_str::<Value>(line) else { continue };
+            let id = match raw.get(&m.event_stream.id_field) {
+                Some(Value::String(x)) => x.clone(),
+                Some(other) => other.to_string(),
+                None => continue,
+            };
+            if !wanted.contains(id.as_str()) {
+                continue;
+            }
+            // Only the text is wanted; naming the project would walk the disk.
+            if let Some(o) = raw.as_object_mut() {
+                o.remove("project");
+                o.remove("cwd");
+            }
+            if let Some(e) =
+                normalise_to(&m.domain.name, &raw, &m.event_stream.ts_field, &m.event_stream.id_field, &mut HashMap::new(), whole)
+            {
+                out.insert(e.id, e.text);
+            }
+        }
+    }
+    if let (Some(wanted), Some(home)) = (by_domain.get("metacog"), dirs::home_dir()) {
+        let log = home.join(".claude/subconscious").join(METACOG_LOG);
+        let rows = metacog_rows(&log, DateTime::<Utc>::MIN_UTC, whole);
+        out.extend(rows.into_iter().filter(|e| wanted.contains(&e.id["metacog:".len()..])).map(|e| (e.id, e.text)));
+    }
+    out
+}
+
 /// Correction prompts the owner typed, from the daemon's own signals log.
 /// Only rows with a session id can join anything.
 fn load_signals(store: &Store, since: DateTime<Utc>) -> Vec<Evidence> {
@@ -474,7 +537,13 @@ fn load_signals(store: &Store, since: DateTime<Utc>) -> Vec<Evidence> {
 /// The biases and recommendations metacog wrote down, one row each. A damaged
 /// line is passed over.
 fn load_metacog(store: &Store, since: DateTime<Utc>) -> Vec<Evidence> {
-    let body = std::fs::read_to_string(store.path("metacog/calibration.jsonl")).unwrap_or_default();
+    metacog_rows(&store.path(METACOG_LOG), since, clip)
+}
+
+const METACOG_LOG: &str = "metacog/calibration.jsonl";
+
+fn metacog_rows(log: &Path, since: DateTime<Utc>, clip: fn(&str, usize) -> String) -> Vec<Evidence> {
+    let body = std::fs::read_to_string(log).unwrap_or_default();
     let mut out = Vec::new();
     for row in body.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
         let Some(day) = s(&row, "date").and_then(|d| chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()) else {
@@ -575,6 +644,18 @@ mod tests {
         assert!(rows.iter().all(|e| e.provenance == "model" && e.session.as_deref() == Some("s1")));
         assert_eq!(rows[1].paths, vec!["/Users/x/a.rs".to_string()]);
         assert!(rows[0].text.contains("anchoring"));
+    }
+
+    #[test]
+    fn an_excerpt_ends_between_words_and_its_whole_text_can_be_read_back() {
+        let long = format!("{} the end", "a finding in plain words ".repeat(40));
+        let raw = json!({"id": "e1", "ts": "2026-10-19T10:00:00Z", "title": long, "slug": "x"});
+        let short = n("atone", raw.clone()).text;
+        assert!(is_excerpt(&short) && long.starts_with(short.trim_end_matches('…')));
+        assert_eq!(long.as_bytes()[short.trim_end_matches('…').len()], b' ', "cut inside a word: {short}");
+        let all = normalise_to("atone", &raw, "ts", "id", &mut HashMap::new(), |t, _| t.to_string()).unwrap().text;
+        assert!(all.contains("the end") && !is_excerpt(&all), "{all}");
+        assert_eq!(clip("short enough", 40), "short enough");
     }
 
     #[test]

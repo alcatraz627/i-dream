@@ -208,7 +208,8 @@ final class WindowDoc {
         let d = m.defaults
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let theme = Looks.theme(d)
-        return ["scale": d.string(forKey: "ui.scale") ?? "S",
+        return ["scale": UIScale(rawValue: d.string(forKey: "ui.scale") ?? "")?.rawValue ?? UIScale.standard.rawValue,
+                "shuffle": d.bool(forKey: Looks.shuffleKey),
                 "appearance": d.string(forKey: "ui.appearance") ?? "system",
                 "scheme": dark ? "dark" : "light",
                 "theme": theme,
@@ -253,7 +254,7 @@ final class WindowDoc {
             "cycles": marks.map { cycle($0) },
             "stages": stages(r, range: nil),
             // More than a small window shows; the page draws as many as fit.
-            "chain": r.findings.prefix(18).map { chainRow(r, $0) },
+            "chain": r.findings.prefix(40).map { chainRow(r, $0) },
             "chainTotal": r.findings.count,
             "latest": latest ?? NSNull(),
             // The stamp and the caption count the same cycles.
@@ -496,12 +497,12 @@ final class WindowDoc {
             let f = r.findings.first { $0.key == e.slug }
             let age = e.last.map { r.now.timeIntervalSince($0) }
             return [
-                "slug": e.slug, "total": e.total, "last7": e.last7, "prior7": e.prior7, "delta": e.delta,
+                "slug": e.slug, "name": mistakeName(e.slug), "total": e.total, "last7": e.last7, "prior7": e.prior7, "delta": e.delta,
                 "move": "\(e.delta > 0 ? "+" : "")\(e.delta)",
                 "last": age.map { ageText($0) } ?? NSNull(), "lastTip": age.map { "Last event \(absoluteTime(age: $0, now: r.now))" } ?? NSNull(),
                 "credit": e.landing ?? e.recentLanding ?? "no fix behind it", "credited": e.landing != nil,
                 "gate": e.gateCandidate, "groups": groups,
-                "summary": "\(e.slug): \(e.total) atone events in all; \(e.prior7) the week before, \(e.last7) this week.",
+                "summary": "Recorded \(plural(e.total, "time")) in all, \(e.prior7) the week before and \(e.last7) this week.",
                 "named": f.map { "The reader named it: \($0.title) (\($0.week))." } ?? NSNull(),
                 "chain": f.map { chainRow(r, $0) } ?? NSNull(),
             ]
@@ -529,9 +530,11 @@ final class WindowDoc {
         return "\(f.string(from: rg.lowerBound)) to \(f.string(from: rg.upperBound))"
     }
 
-    /// What joined a finding's evidence, for a person: a slug or a path as it is, a session without its 36 characters.
+    /// What joined a finding's evidence, for a person: a mistake in words, a path as it is, a session without its 36 characters.
     static func keyText(_ key: String) -> String {
-        UUID(uuidString: key) == nil ? key : "one session"
+        if UUID(uuidString: key) != nil { return "one session" }
+        if key.hasPrefix("hook:") { return "the \(mistakeName(String(key.dropFirst(5)), mid: true)) check" }
+        return key.contains("/") || key.contains(".") ? key : mistakeName(key, mid: true)
     }
 
     /// "answered 16 Dec": when the owner ruled on a finding.
@@ -623,6 +626,9 @@ final class WindowDoc {
 enum Looks {
     static let themeKey = "ui.theme"
     static let defaultTheme = "librarium"
+    /// On: another look each time the dashboard opens.
+    static let shuffleKey = "ui.theme.shuffle"
+    static func another(than id: String) -> String { built.keys.filter { $0 != id }.randomElement() ?? id }
     static let built: [String: [String: [String]]] = [
         "librarium": ["dark": ["night"], "light": ["day"]],
         "star-atlas": ["dark": ["night"], "light": ["dawn"]],

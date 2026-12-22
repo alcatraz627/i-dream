@@ -66,25 +66,57 @@ func applyAppearance(_ v: String?) {
     NSApp.appearance = v == "dark" ? NSAppearance(named: .darkAqua) : v == "light" ? NSAppearance(named: .aqua) : nil
 }
 
-/// The one size setting: S, M or L. Type grows most, icons less, controls least.
+/// The one size setting, in five steps. Text takes a whole step of 1.125, and icons,
+/// headings and spacing each take a smaller share of it, so a larger size reads larger
+/// without its margins and headings taking over. The page holds the same rule (`sizes.js`).
 enum UIScale: String, CaseIterable, Identifiable {
-    case small = "S", medium = "M", large = "L"
+    case smallest = "XS", small = "S", medium = "M", large = "L", largest = "XL"
+    static let standard = UIScale.medium
     var id: String { rawValue }
-    var text: CGFloat { switch self { case .small: 1.0; case .medium: 1.12; case .large: 1.26 } }
+    var name: String { switch self { case .smallest: "Smallest"; case .small: "Small"; case .medium: "Medium"; case .large: "Large"; case .largest: "Largest" } }
+    private var steps: CGFloat { CGFloat(Self.allCases.firstIndex(of: self)! - 1) }
+    private func share(_ part: CGFloat) -> CGFloat { pow(1.125, steps * part) }
+    var text: CGFloat { share(1) }
+    var icon: CGFloat { share(0.8) }
+    var display: CGFloat { share(0.75) }
+    var space: CGFloat { share(0.6) }
+    /// The letter that stands for it in a picker.
+    var letter: CGFloat { switch self { case .smallest: 9; case .small: 11; case .medium: 13; case .large: 15.5; case .largest: 18 } }
     static var current: UIScale {
-        UIScale(rawValue: UserDefaults.standard.string(forKey: "ui.scale") ?? "S") ?? .small
+        UIScale(rawValue: UserDefaults.standard.string(forKey: "ui.scale") ?? "") ?? standard
     }
+    /// The size `d` steps away, or this one at either end.
+    func moved(_ d: Int) -> UIScale {
+        let all = Self.allCases
+        return all[min(max(all.firstIndex(of: self)! + d, 0), all.count - 1)]
+    }
+}
+
+/// `12.sp` is a distance and `12.ic` an icon, both at the size in use.
+extension BinaryInteger { var sp: CGFloat { CGFloat(Int(self)) * UIScale.current.space }; var ic: CGFloat { CGFloat(Int(self)) * UIScale.current.icon } }
+extension Double { var sp: CGFloat { CGFloat(self) * UIScale.current.space }; var ic: CGFloat { CGFloat(self) * UIScale.current.icon } }
+
+/// A mistake's name in words: "ui-copy-cut" reads "UI copy cut". `mid` keeps it lower case,
+/// for inside a sentence. The page's `mistakeName` says the same.
+func mistakeName(_ id: String, mid: Bool = false) -> String {
+    let proper = ["ui": "UI", "css": "CSS", "html": "HTML", "pr": "PR", "rca": "RCA", "rcas": "RCAs", "ai": "AI", "tui": "TUI", "url": "URL", "api": "API", "id": "ID",
+                  "mcp": "MCP", "json": "JSON", "goahead": "go-ahead", "ux": "UX", "cli": "CLI", "ipc": "IPC", "claude": "Claude"]
+    let said = id.split(separator: "-").map { proper[String($0)] ?? String($0) }.joined(separator: " ")
+    return mid ? said : said.prefix(1).uppercased() + said.dropFirst()
 }
 
 enum F {
     static var k: CGFloat { UIScale.current.text }
+    private static var d: CGFloat { UIScale.current.display }
     static var label: Font { .system(size: 10 * k, weight: .semibold) }
     static var title: Font { .system(size: 13 * k, weight: .semibold) }
     static var head: Font { .system(size: 15 * k, weight: .semibold) }
     /// The menu's headline and the line under it.
-    static var hero: Font { .system(size: 16 * k, weight: .semibold) }
+    static var hero: Font { .system(size: 16 * d, weight: .semibold) }
+    /// The title at the top of a Settings page.
+    static var page: Font { .system(size: 18 * d, weight: .semibold) }
     static var heroSub: Font { .system(size: 12 * k) }
-    static var big: Font { .system(size: 20 * k, weight: .semibold).monospacedDigit() }
+    static var big: Font { .system(size: 20 * d, weight: .semibold).monospacedDigit() }
     static var body: Font { .system(size: 12.5 * k) }
     static var meta: Font { .system(size: 11 * k) }
     static var mono: Font { .system(size: 10.5 * k, design: .monospaced) }

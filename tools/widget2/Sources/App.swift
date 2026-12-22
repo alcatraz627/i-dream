@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var window: NSWindow? { MainActor.assumeIsolated { dashboard.window } }
     private var bag = Set<AnyCancellable>()
     private var dashboardSignal: DispatchSourceSignal?
+    /// Hands the desktop widget what the menu says.
+    private lazy var widget: WidgetHost = MainActor.assumeIsolated { WidgetHost(folder: "i-dream") }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if let mine = Bundle.main.bundleIdentifier,
@@ -99,6 +101,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self?.item.button?.setAccessibilityHelp(StatusFace.tooltip(r))
             }
             .store(in: &bag)
+        // A build that runs from the source folder must not speak for the installed app.
+        if Bundle.main.bundlePath.contains("/Applications/") {
+            MainActor.assumeIsolated { widget.start() }
+            model.objectWillChange.debounce(for: .seconds(1), scheduler: RunLoop.main)
+                .sink { [weak self] _ in
+                    guard let self, let s = NightState(self.model) else { return }
+                    MainActor.assumeIsolated { self.widget.publish(s, headline: s.headline) }
+                }
+                .store(in: &bag)
+        }
 
         model.start()
     }
@@ -236,8 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 return
             }
             if name.hasPrefix("zoom") || name == "fit", settingsWindow.isKey {
-                let all = ["S", "M", "L"], i = all.firstIndex(of: UIScale.current.rawValue) ?? 0
-                _ = dashboard.setUI("ui.scale", name == "fit" ? "S" : all[min(max(i + (name == "zoomIn" ? 1 : -1), 0), 2)])
+                _ = dashboard.setUI("ui.scale", (name == "fit" ? .standard : UIScale.current.moved(name == "zoomIn" ? 1 : -1)).rawValue)
                 return
             }
             // Asked from the menu or from Settings, the dashboard comes forward, and its search opens rather than closes.

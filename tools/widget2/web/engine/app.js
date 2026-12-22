@@ -10,6 +10,7 @@ import * as nav from "./nav.js";
 import * as snapshot from "./snapshot.js";
 import * as statusline from "./statusline.js";
 import * as sidebar from "./sidebar.js";
+import { SIZES, DEFAULT as DEFAULT_SIZE, tokens } from "./sizes.js";
 import { setBroken } from "./pane-header.js";
 import { stats, animate, reducedMotion, forceReduced } from "./scheduler.js";
 import { watchCount, observeResize } from "./observe.js";
@@ -29,7 +30,6 @@ import * as keySheet from "./key-sheet.js";
 const t0 = performance.now();
 const H = new URLSearchParams(location.hash.slice(1));
 const root = document.documentElement;
-const SCALE = { S: 1, M: 1.12, L: 1.26 };
 let theme = null;
 let flow = null;
 let patterns = null;
@@ -101,7 +101,33 @@ function applyPrefs(p) {
   const pal = paletteFor(theme, scheme, p?.palettes);
   root.dataset.palette = pal.id;
   link("palette", paletteHref(theme, pal));
-  root.style.setProperty("--k", SCALE[p?.scale || H.get("size")] ?? 1);
+  const size = tokens(p?.scale || H.get("size"));
+  if (root.style.getPropertyValue("--k") === size["--k"]) return;
+  keepPlace(() => { for (const [k, v] of Object.entries(size)) root.style.setProperty(k, v); });
+}
+
+/**
+ * Runs a change that lays the page out again, and puts the row the owner was reading
+ * back where it was: the selected row when it is on screen, else the first one that is.
+ */
+function keepPlace(change) {
+  const box = nav.pane() ? nav.paneApi(nav.pane())?.el?.querySelector(".pane-scroll") : null;
+  if (!box || !box.scrollTop) { change(); return; }
+  const seen = box.getBoundingClientRect();
+  const inView = (e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.bottom > seen.top && r.top < seen.bottom; };
+  const anchor = [...box.querySelectorAll(".cursor")].find(inView) ?? [...box.querySelectorAll("[data-id]")].find((e) => inView(e) && e.getBoundingClientRect().top >= seen.top);
+  const share = anchor ? (anchor.getBoundingClientRect().top - seen.top) / seen.height : 0;
+  // A pane may draw its rows again for the new width, so the row is found again by its name.
+  const name = anchor?.closest("[data-id]")?.dataset.id, cursor = anchor?.classList.contains("cursor");
+  const settle = () => {
+    const now = anchor?.isConnected ? anchor : cursor ? box.querySelector(".cursor") : name ? box.querySelector(`[data-id="${CSS.escape(name)}"]`) : null;
+    if (!now) return;
+    const b = box.getBoundingClientRect(), k = b.width / box.offsetWidth || 1;
+    box.scrollTop += (now.getBoundingClientRect().top - b.top - share * b.height) / k;
+  };
+  change();
+  settle();
+  requestAnimationFrame(() => requestAnimationFrame(settle));
 }
 
 /**
@@ -230,8 +256,8 @@ function command(name) {
   if (!["zoomIn", "zoomOut", "fit"].includes(name)) return;
   // The map zooms; every other pane changes the size of its text.
   if (nav.pane() === "patterns") { patterns.command(name); return; }
-  const sizes = Object.keys(SCALE), at = sizes.indexOf(prefs?.scale ?? "S");
-  const to = name === "fit" ? 0 : Math.max(0, Math.min(sizes.length - 1, at + (name === "zoomIn" ? 1 : -1)));
+  const sizes = SIZES.map((s) => s.id), at = sizes.indexOf(prefs?.scale ?? DEFAULT_SIZE);
+  const to = name === "fit" ? sizes.indexOf(DEFAULT_SIZE) : Math.max(0, Math.min(sizes.length - 1, at + (name === "zoomIn" ? 1 : -1)));
   if (to !== at) bridge.post("ui.set", { key: "ui.scale", value: sizes[to] });
 }
 
@@ -286,6 +312,11 @@ async function boot() {
   window.app.search = search.api;
   window.app.searchOverlay = search;
   nav.onNavigate((id) => { side.update({ pane: id }); snapshot.changed(); });
+  keys.onStep((d) => {
+    const all = sidebar.PAGES, at = all.indexOf(nav.pane());
+    const to = Math.max(0, Math.min(all.length - 1, at + d));
+    if (to !== at) nav.go(all[to]);
+  });
 
   const onPrefs = (p) => {
     // A different built look: the remount applies the preferences itself, under the new look.

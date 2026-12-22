@@ -10,7 +10,7 @@ import { openInClaude } from "./components/open-in-claude.js";
 import { firstWithId } from "./select.js";
 
 /** Fields drawn elsewhere in an opened item, or too long for one line. */
-const ELSEWHERE = new Set(["source", "log", "transcript"]);
+const ELSEWHERE = new Set(["source", "log", "transcript", "text"]);
 export const POINTS_SHOWN = 24;
 
 /** A piece of the detail sentence that only restates a field ("exit 0" beside exit = 0). */
@@ -27,7 +27,7 @@ export function detailCard(e, idx, follow) {
   const rel = e.related ?? [];
   return h("article", { class: "dcard", data: { id: `card:${e.uid}`, kind: e.kind } },
     h("div", { class: "dc-kind" }, e.kind),
-    h("h2", { class: "dc-title" }, e.title),
+    h("h2", { class: "dc-title" }, fields.text || e.title),
     parts.map((p) => h("p", { class: "dc-part" }, p)),
     rows.length ? fieldLines(rows) : null,
     h("div", { class: "dc-id" }, idChip(e.id),

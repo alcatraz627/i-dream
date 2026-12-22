@@ -143,7 +143,7 @@ export function create(root, theme, api) {
       class: "rd-face", "aria-expanded": String(open), data: { i: String(i) },
       on: {
         click: () => { st.cursor = i; toggle(c.cluster); },
-        mouseenter: () => api.hover(`${kindText(c.kind)}: ${c.title}`),
+        mouseenter: () => api.hover(open ? "Close it" : "Open its evidence"),
         mouseleave: () => api.hover(""),
       },
     },
@@ -156,7 +156,7 @@ export function create(root, theme, api) {
       h("div", { class: "rd-foot" },
         c.awaiting && c.pageURL ? h("button", { class: "linkish rd-rule", data: { act: "rule-on-it" }, title: "Open the decision page",
           on: { click: () => bridge.post("openURL", { url: c.pageURL }) } }, icon("external", 12), "Rule on it") : null,
-        c.effect ? h("button", { class: "linkish", data: { act: "its-effect" }, title: "Open this slug in Landing",
+        c.effect ? h("button", { class: "linkish", data: { act: "its-effect" }, title: "How often it has come up since, in Landing",
           on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "slug", value: c.key } } }) } }, icon("landing", 12), "Its effect") : null,
         open ? idChip(c.cluster, { label: "id" }) : null));
   }

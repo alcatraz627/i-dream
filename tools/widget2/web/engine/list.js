@@ -23,7 +23,7 @@ import { logBlock } from "./components/log-block.js";
 import { backlinks } from "./components/backlinks.js";
 
 /** Fields drawn elsewhere in an opened item, or too long for one line (`FieldLines.elsewhere`). */
-const ELSEWHERE = new Set(["source", "log", "transcript"]);
+const ELSEWHERE = new Set(["source", "log", "transcript", "text"]);
 
 /** Each column's width, as today's list draws it; a narrow window lets them give way. */
 const WIDTH = { cited: 84, keywords: 180, "promoted by": 110, intention: 110, confidence: 110, job: 170, corrections: 160,
@@ -164,25 +164,28 @@ export function create(root, theme, api, paneId) {
     book.hidden = !idx;
   }
 
+  /** A cell, with a tip only when it shows less than the whole value. */
+  const cell = (whole, brief) => h("span", { class: "ls-cell", title: brief === whole ? null : whole }, brief);
+
   function entry(e, sp, cols) {
     const open = st.expanded === e.id;
     const at = e.at ? new Date(e.at) : null;
     const age = at && !isNaN(at) ? Math.max(0, (Date.now() - at) / 1000) : null;
     const title = e.title || e.id;
-    const cells = { item: h("span", { class: "ls-item", title }, title),
+    const cells = { item: h("span", { class: "ls-item" }, title),
       when: h("span", { class: "ls-age", title: age == null ? "No time recorded" : absTime(at) }, age == null ? "–" : ageText(age)) };
     for (const c of sp.columns) {
       const v = e.fields?.[c.key] ?? "";
       // A column that says where an item stands is inked as a stamp; the rest are plain text.
       cells[c.key] = STATE_COLUMNS.has(c.key)
-        ? h("span", { class: ["ls-stamp", `v-${v.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`], title: v }, v)
-        : h("span", { class: "ls-cell", title: v }, BRIEF[c.key]?.(v, index.get()) ?? v);
+        ? h("span", { class: ["ls-stamp", `v-${v.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`] }, v)
+        : cell(v, BRIEF[c.key]?.(v, index.get()) ?? v);
     }
     const i = rows.indexOf(e);
     const row = h("button", {
       class: ["ls-row", i === st.cursor && "cursor", open && "open"], role: "row", "aria-expanded": String(open),
       data: { i: String(i), uid: e.uid },
-      on: { click: () => { st.cursor = i; toggle(e.id); }, mouseenter: () => api.hover(title), mouseleave: () => api.hover("") },
+      on: { click: () => { st.cursor = i; toggle(e.id); }, mouseenter: () => api.hover(open ? "Close it" : "Open it"), mouseleave: () => api.hover("") },
     }, tableCells(cols, cells));
     return h("div", { class: ["ls-entry", open && "open", i >= cap() && "pinned"], data: { id: `${paneId}/${e.id}` } },
       row, open ? detail(e, sp) : null);
@@ -196,6 +199,9 @@ export function create(root, theme, api, paneId) {
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const idx = index.get();
     return h("div", { class: "ls-detail", data: { detail: e.uid } },
+      // The row above holds a long text's beginning; here is all of it.
+      fields.text ? h("p", { class: "ls-whole" }, fields.text)
+        : e.kind === "evidence" && e.title.endsWith("…") ? h("p", { class: "ls-part" }, "The rest is no longer in its log") : null,
       parts.map((p) => h("p", { class: "ls-part" }, p)),
       grid.length ? fieldLines(grid) : null,
       fields.source ? fieldLines([["read from", fields.source, { mono: true, copy: true }]]) : null,

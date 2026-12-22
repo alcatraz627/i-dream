@@ -107,7 +107,7 @@ export function landingEffects(sec, f) {
   const groups = f?.groups ?? new Set();
   const q = (f?.search ?? "").toLowerCase();
   return (sec?.effects ?? [])
-    .filter((e) => (!groups.size || e.groups.some((g) => groups.has(g))) && (!q || e.slug.includes(q)))
+    .filter((e) => (!groups.size || e.groups.some((g) => groups.has(g))) && (!q || e.slug.includes(q) || e.name.toLowerCase().includes(q)))
     .map((e, i) => ({ e, i }))
     .sort((a, b) => (Math.abs(b.e.delta) - Math.abs(a.e.delta)) || (b.e.total - a.e.total) || (a.i - b.i))
     .map((x) => x.e);

@@ -136,6 +136,8 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
 
     /// Opens the window where the owner left it: no dive (the Dock's reopen).
     func show() {
+        // Rolled before the page is made or shown, so the window opens in its new look.
+        if window?.isVisible != true, let model, model.defaults.bool(forKey: Looks.shuffleKey) { _ = setUI(Looks.themeKey, Looks.another(than: Looks.theme(model.defaults))) }
         if window == nil { makeWindow() }
         if web == nil { makeWeb() }
         onShow?()
@@ -624,7 +626,9 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     func setUI(_ key: String, _ value: String) -> Bool {
         guard let model, let allowed = Self.uiValues[key], allowed.contains(value) else { return false }
         // Stored as a Bool, the type DockPresence reads.
-        if key == DockPresence.switcherKey { setDock(value == "true") } else { model.defaults.set(value, forKey: key) }
+        if key == DockPresence.switcherKey { setDock(value == "true") }
+        else if key == Looks.shuffleKey { model.defaults.set(value == "true", forKey: key) }
+        else { model.defaults.set(value, forKey: key) }
         if key == "ui.appearance" { applyAppearance(value); applyWindowAppearance() }
         note("ui.set \(key) \(value)")
         refreshDoc()
@@ -634,7 +638,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     /// Every setting the page may write, and the values each may take.
     static var uiValues: [String: Set<String>] {
         var v: [String: Set<String>] = [
-            "ui.scale": ["S", "M", "L"], "ui.appearance": ["system", "dark", "light"], "ui.settingsTab": ["controls", "all"],
+            "ui.scale": Set(UIScale.allCases.map(\.rawValue)), Looks.shuffleKey: ["true", "false"], "ui.appearance": ["system", "dark", "light"], "ui.settingsTab": ["controls", "all"],
             Looks.themeKey: Set(Looks.built.keys), DockPresence.switcherKey: ["true", "false"],
         ]
         v.merge(Looks.paletteValues) { a, _ in a }

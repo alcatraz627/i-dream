@@ -18,7 +18,6 @@ function cell(row, index, key) {
     class: ["immune-cell", `immune-${key}`,
       key === "landing" && `chole st-${item.state}`, key === "effect" && (item.dest ? "ceff" : "ceff none"),
       `tone-${item.tone ?? "none"}`],
-    title: key === "finding" ? item.text : item.sub,
     data: { row: index, cell: key },
   },
   key === "finding" ? antigen() : key === "landing" ? antibody()

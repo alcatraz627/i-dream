@@ -1,0 +1,248 @@
+import AppKit
+import SwiftUI
+
+/// The top of an app that has one window, with its tabs along the top and its
+/// settings among them: the app's banner with the live icon and its state, the
+/// theme, the text size and what the app costs, then the tabs.
+///
+/// It is the other shape of `SettingsKit.Shell`. An app whose only window is
+/// Settings uses the sidebar; an app that has a window of its own puts Settings
+/// in it as a tab, and never opens a second window for it.
+///
+/// `place` is one word for where the window is: a tab, or a page of Settings.
+/// The bar is a view apart from the content, so an app that draws its tabs with
+/// AppKit can use it too.
+extension SettingsKit {
+    /// The page the Settings tab opens on: the one that was open last.
+    public static func settingsPage(in pages: [Page]) -> String {
+        let last = UserDefaults.standard.string(forKey: "settings.last")
+        return pages.first { $0.id == last }?.id ?? pages.first?.id ?? ""
+    }
+
+    public struct TopBar<Icon: View, Back: View>: View {
+        let facts: Facts, state: String, tone: Color?, tabs: [Page], settings: [Page], icon: Icon, back: Back
+        @Binding var place: String
+        @Binding var look: Look
+        @Binding var size: Size
+        @Environment(\.settingsKitScale) private var k
+
+        /// `tabs` are the app's own, and may end with an "about". `settings` are
+        /// the pages of its Settings tab, which goes before About. `tone` colours
+        /// a dot before the state, which says the same in words.
+        public init(_ facts: Facts, state: String, tone: Color? = nil, tabs: [Page], settings: [Page], place: Binding<String>,
+                    look: Binding<Look>, size: Binding<Size>, @ViewBuilder icon: () -> Icon, @ViewBuilder back: () -> Back) {
+            (self.facts, self.state, self.tone, self.tabs, self.settings, self.icon, self.back) = (facts, state, tone, tabs, settings, icon(), back())
+            (_place, _look, _size) = (place, look, size)
+        }
+
+        private var inSettings: Bool { settings.contains { $0.id == place } }
+        private var all: [Page] {
+            let gear = Page("settings", "Settings", "gearshape", .gray)
+            guard !settings.isEmpty else { return tabs }
+            return tabs.last?.id == "about" ? tabs.dropLast() + [gear, tabs[tabs.count - 1]] : tabs + [gear]
+        }
+
+        public var body: some View {
+            VStack(spacing: 8 * k) {
+                banner
+                Tabs(all: all, chosen: Binding(get: { inSettings ? "settings" : place }, set: pick))
+                if inSettings, settings.count > 1 {
+                    Chips(all: settings, chosen: $place).transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 20 * k).padding(.top, 34).padding(.bottom, 8 * k)   // clears the window buttons
+            .animation(SettingsKit.still ? nil : SettingsKit.slow, value: inSettings)
+            .onChange(of: place) { now in
+                if settings.contains(where: { $0.id == now }) { UserDefaults.standard.set(now, forKey: "settings.last") }
+            }
+            .background {
+                // The usual key for Settings, for when the menu bar is not this app's.
+                Button("") { pick("settings") }.keyboardShortcut(",", modifiers: .command).opacity(0).accessibilityHidden(true)
+            }
+        }
+
+        private func pick(_ id: String) {
+            place = id == "settings" ? SettingsKit.settingsPage(in: settings) : id
+        }
+
+        private var banner: some View {
+            HStack(spacing: 11 * k) {
+                icon.frame(width: 42 * k, height: 42 * k)
+                VStack(alignment: .leading, spacing: 1 * k) {
+                    Text(facts.name).font(.system(size: 15 * k, weight: .semibold))
+                    HStack(spacing: 5 * k) {
+                        if let tone { Circle().fill(tone).frame(width: 7 * k, height: 7 * k) }
+                        Text(state).font(.system(size: 11.5 * k)).foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8 * k)
+                CostChip { place = "about" }
+                HStack(spacing: 6 * k) { LookPicker($look); SizePicker($size) }
+            }
+            .padding(.horizontal, 12 * k).padding(.vertical, 10 * k)
+            // The picture steps back where there are words or controls on it.
+            .background(back.mask(LinearGradient(stops: [.init(color: .black.opacity(0.3), location: 0), .init(color: .black.opacity(0.3), location: 0.26),
+                                                         .init(color: .black, location: 0.42), .init(color: .black, location: 0.56),
+                                                         .init(color: .black.opacity(0.22), location: 0.7)], startPoint: .leading, endPoint: .trailing)))
+            .modifier(Surface())
+        }
+    }
+
+    /// Tabs with an icon over each name, and one lit surface that slides to the
+    /// chosen one. Command and a digit picks one.
+    struct Tabs: View {
+        let all: [Page]
+        @Binding var chosen: String
+        @State private var over: String?
+        @Namespace private var spot
+        @Environment(\.settingsKitScale) private var k
+
+        var body: some View {
+            HStack(spacing: 2 * k) {
+                ForEach(Array(all.enumerated()), id: \.element.id) { i, t in
+                    let on = t.id == chosen
+                    Button { chosen = t.id } label: {
+                        VStack(spacing: 3 * k) {
+                            Image(systemName: t.symbol).font(.system(size: 14 * k, weight: .medium)).frame(height: 17 * k)
+                                .foregroundStyle(on ? t.tint : Color.secondary)
+                            Text(t.title).font(.system(size: 11 * k, weight: on ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                                .foregroundStyle(on ? Color.primary : Color.secondary)
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 42 * k)
+                        .background {
+                            let r = RoundedRectangle(cornerRadius: 7 * k, style: .continuous)
+                            if on { r.fill(t.tint.opacity(0.18)).overlay(r.strokeBorder(t.tint.opacity(0.45))).matchedGeometryEffect(id: "lit", in: spot) }
+                            else if over == t.id { r.fill(Color.primary.opacity(0.07)) }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(KeyEquivalent(Character("\(min(i + 1, 9))")), modifiers: .command)
+                    .onHover { if $0 { over = t.id } else if over == t.id { over = nil } }
+                    .help("\(t.title)  \u{2318}\(i + 1)")
+                    .accessibilityLabel(t.title)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(3 * k)
+            .background(RoundedRectangle(cornerRadius: 10 * k, style: .continuous).fill(Color.primary.opacity(0.05)))
+            .animation(SettingsKit.still ? nil : SettingsKit.slow, value: chosen)
+            .animation(SettingsKit.fast, value: over)
+        }
+    }
+
+    /// The pages of the Settings tab, as a row of small choices.
+    struct Chips: View {
+        let all: [Page]
+        @Binding var chosen: String
+        @State private var over: String?
+        @Environment(\.settingsKitScale) private var k
+
+        var body: some View {
+            HStack(spacing: 6 * k) {
+                ForEach(all) { p in
+                    let on = p.id == chosen
+                    Button { chosen = p.id } label: {
+                        HStack(spacing: 5 * k) {
+                            Image(systemName: p.symbol).font(.system(size: 10 * k, weight: .semibold)).foregroundStyle(on ? Color.white : p.tint)
+                            Text(p.title).font(.system(size: 12 * k, weight: .medium)).foregroundStyle(on ? Color.white : Color.primary)
+                        }
+                        .padding(.horizontal, 10 * k).padding(.vertical, 4.5 * k)
+                        .background(Capsule().fill(on ? Color.accentColor : Color.primary.opacity(over == p.id ? 0.12 : 0.06)))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { if $0 { over = p.id } else if over == p.id { over = nil } }
+                    .accessibilityLabel(p.title)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+            }
+            .animation(SettingsKit.fast, value: chosen)
+            .animation(SettingsKit.fast, value: over)
+        }
+    }
+
+    /// What this app costs the Mac, small, wherever its window has room. Absent
+    /// without sys-monitor, which measures it.
+    public struct CostChip: View {
+        let open: () -> Void
+        @State private var cost = CostChip.read()
+        @State private var over = false
+        @Environment(\.settingsKitScale) private var k
+        public init(open: @escaping () -> Void) { self.open = open }
+
+        public static func read() -> AppCost? { Bundle.main.bundleIdentifier.flatMap { AppCost.Sheet.read()?[$0] } }
+
+        public var body: some View {
+            Group {
+                if let c = cost {
+                    Button(action: open) {
+                        HStack(spacing: 5 * k) {
+                            Image(systemName: c.isHeavy ? "exclamationmark.triangle.fill" : "gauge.with.dots.needle.0percent")
+                                .foregroundStyle(c.isHeavy ? Color.orange : Color.secondary)
+                            Text("\(AppCost.percent(c.day)) \u{00B7} \(c.mem) MB").monospacedDigit()
+                        }
+                        .font(.system(size: 10.5 * k, weight: .medium)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 8 * k).padding(.vertical, 5 * k)
+                        .background(Capsule().fill(Color.primary.opacity(over ? 0.12 : 0.06)))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).onHover { over = $0 }
+                    .help("Average of one core over the past day, and memory now")
+                    .accessibilityLabel("This app costs \(AppCost.percent(c.day)) of one core and \(c.mem) megabytes")
+                    .fixedSize()
+                }
+            }
+            // Asks again only while it is on screen.
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 60_000_000_000)
+                    cost = Self.read()
+                }
+            }
+        }
+    }
+
+    /// The day by hour, for the About page: how much of a core the app took.
+    struct CostDay: View {
+        let cost: AppCost
+        @State private var over: Int?
+        @Environment(\.settingsKitScale) private var k
+
+        var body: some View {
+            let bars = cost.bars(), top = max(bars.compactMap { $0 }.max() ?? 0, 0.001)
+            VStack(alignment: .leading, spacing: 8 * k) {
+                HStack {
+                    Text(over.map(line) ?? "The past day").font(.system(size: 11.5 * k, weight: .medium))
+                    Spacer()
+                    if cost.widget > 0 { Text("Its widget \(AppCost.percent(cost.widget))").font(.system(size: 11 * k)).foregroundStyle(.secondary) }
+                    if cost.isHeavy { Label("Heavy", systemImage: "exclamationmark.triangle.fill").font(.system(size: 11 * k)).foregroundStyle(.orange) }
+                }
+                .monospacedDigit()
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(Array(bars.enumerated()), id: \.offset) { i, v in
+                        RoundedRectangle(cornerRadius: 1.5 * k)
+                            .fill(v == nil ? Color.primary.opacity(0.12) : (cost.isHeavy ? Color.orange : .blue).opacity(over == i ? 1 : 0.6))
+                            .frame(height: v.map { max(2, 38 * k * $0 / top) } ?? 1)
+                            .padding(.horizontal, 1)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .contentShape(Rectangle())
+                            .onHover { if $0 { over = i } else if over == i { over = nil } }
+                    }
+                }
+                .frame(height: 40 * k)
+            }
+            .padding(12 * k).modifier(Surface())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Processor use over the past day, \(AppCost.percent(cost.day)) of one core on average")
+        }
+
+        private func line(_ i: Int) -> String {
+            let at = Date().addingTimeInterval(Double(i - 23) * 3600)
+            let hour = at.formatted(.dateTime.hour())
+            return cost.bars()[i].map { "\(hour): \(AppCost.percent($0))" } ?? "\(hour): not running"
+        }
+    }
+}

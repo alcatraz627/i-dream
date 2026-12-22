@@ -1014,6 +1014,7 @@ pub fn view() -> ReaderView {
                 .collect();
         }
     }
+    restore_whole(&mut evidence);
     let mut runs = all_runs();
     if let Some(body) = dirs::home_dir().and_then(|h| std::fs::read_to_string(h.join(".claude/proposals.jsonl")).ok()) {
         for run in &mut runs {
@@ -1025,6 +1026,19 @@ pub fn view() -> ReaderView {
         recon,
         runs,
         evidence,
+    }
+}
+
+/// Gives each excerpt its whole text back, for a person to read.
+fn restore_whole(rows: &mut [Evidence]) {
+    let whole = {
+        let cut = rows.iter().filter(|e| evidence::is_excerpt(&e.text)).map(|e| e.id.as_str()).collect();
+        evidence::whole_texts(&cut)
+    };
+    for e in rows {
+        if let Some(t) = whole.get(&e.id) {
+            e.text = t.clone();
+        }
     }
 }
 

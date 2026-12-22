@@ -148,6 +148,14 @@ struct JobRow: Identifiable {
     var running: Bool
     var logTail: [String]
     var logPath: String
+    var logLines: [String] { logTail.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
+    /// The last line of the log that names an error, without its time stamp.
+    var errorLine: String? {
+        func has(_ l: String, _ re: String) -> Bool { l.range(of: re, options: .regularExpression) != nil }
+        let line = logLines.last { has($0, #"\b(ERROR|panicked)\b"#) }
+            ?? logLines.last { has($0, #"\b(error|failed)\b"#) && !has($0, #"\b(WARN|INFO|DEBUG)\b"#) }
+        return line?.replacingOccurrences(of: #"^\s*\[?\d{4}-\d\d-\d\d[T ][\d:.]+(Z|[+-]\d\d:?\d\d)?\]?\s*"#, with: "", options: .regularExpression)
+    }
     /// "gcc-cron" when the shared scheduler runs the job. launchd then reports
     /// it not loaded, which is expected and does not mean it is off.
     var runner: String? = nil
@@ -798,7 +806,7 @@ enum RecordBuilder {
             for i in live where !known.contains(i.id) {
                 let cause = i.promoted_by == "owner-flip" ? "you approved it"
                     : "its mistake kept coming back" + (totals[i.slug].map { " (\($0) recorded)" } ?? "")
-                add("hint:\(i.id)", "hint", "a \(i.form) about \(i.slug) is now shown to sessions", cause, .landing, "slug", i.slug)
+                add("hint:\(i.id)", "hint", "a \(i.form) about \(mistakeName(i.slug, mid: true)) is now shown to sessions", cause, .landing, "slug", i.slug)
             }
         }
         if let known = ll.proposalStatus {
@@ -815,11 +823,8 @@ enum RecordBuilder {
                 continue
             }
             // The error line says why; the last line is often an unrelated INFO.
-            let lines = j.logTail.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            func has(_ l: String, _ re: String) -> Bool { l.range(of: re, options: .regularExpression) != nil }
-            let err = lines.last(where: { has($0, #"\b(ERROR|panicked)\b"#) })
-                ?? lines.last(where: { has($0, #"\b(error|failed)\b"#) && !has($0, #"\b(WARN|INFO|DEBUG)\b"#) })
-            let cause = err.map { "its log says: \($0)" }
+            let lines = j.logLines
+            let cause = j.errorLine.map { "its log says: \($0)" }
                 ?? lines.last.map { "it exited with an error and logged no error line; its last line is: \($0)" }
                 ?? "it exited with an error and its log is empty"
             add("job:\(j.name):\(Int(at.timeIntervalSince1970))", "job", "\(j.title) failed \(ageText(r.now.timeIntervalSince(at))) ago", cause, .flow)
@@ -848,7 +853,7 @@ enum RecordBuilder {
         for e in r.effects {
             guard let was = ll.slugLast7[e.slug], was != e.last7 else { continue }
             if let fix = e.landing {
-                add("effect:\(e.slug):\(e.last7)", "effect", "\(e.slug): \(was) to \(e.last7) in the last 7 days", "credited to \(fix)", .landing, "slug", e.slug)
+                add("effect:\(e.slug):\(e.last7)", "effect", "\(mistakeName(e.slug, mid: true)): \(was) to \(e.last7) in the last 7 days", "credited to \(fix)", .landing, "slug", e.slug)
             } else if e.last7 > was { rose += 1 } else { fell += 1 }
         }
         if rose + fell > 0 {
@@ -1048,7 +1053,7 @@ enum RecordBuilder {
     static func quietRows(_ r: Record) -> [Row] {
         var rows: [Row] = []
         for e in r.effects where e.gateCandidate {
-            rows.append(Row(id: "gate-" + e.slug, icon: "lock.open", title: "Rising, no gate: \(e.slug.replacingOccurrences(of: "-", with: " "))",
+            rows.append(Row(id: "gate-" + e.slug, icon: "lock.open", title: "Rising, no gate: \(mistakeName(e.slug, mid: true))",
                             detail: "\(e.last7) this week, \(e.total) in all", sev: .warn,
                             age: e.last.map { r.now.timeIntervalSince($0) }, ageNote: "last",
                             dive: Dive(pane: .landing, scope: .slug(e.slug))))

@@ -4,7 +4,7 @@
 // to what the reader named about it. The engine owns the state (search, group
 // filters, the cursor, the open row), the keys and the counts.
 
-import { h, clear, fill, icon } from "./dom.js";
+import { h, clear, fill, icon, mistakeName } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
 import * as header from "./pane-header.js";
@@ -13,16 +13,17 @@ import { landingEffects, landingChipCounts, effectScale } from "./select.js";
 import { setShown, countDraw } from "./scheduler.js";
 import { filterChip, highlightChip } from "./components/chip.js";
 import { effectMeter } from "./components/effect-meter.js";
+import { idChip } from "./components/id-chip.js";
 import { openInClaude } from "./components/open-in-claude.js";
 import { tableHead, tableCells } from "./components/table.js";
 
 /** The register's columns; each header's tooltip is today's. */
 const COLUMNS = [
-  { key: "slug", label: "Slug", title: "The atone slug: one kind of mistake" },
-  { key: "weeks", label: "Week before · this week", title: "Atone events, the week before and this week" },
+  { key: "slug", label: "Mistake", title: "One kind of mistake" },
+  { key: "weeks", label: "Week before · this week", title: "Times recorded, the week before and this week" },
   { key: "move", label: "Move", title: "Change from the week before to this week" },
-  { key: "total", label: "Total", title: "All atone events for the slug" },
-  { key: "last", label: "Last", title: "Time since the last event" },
+  { key: "total", label: "Total", title: "Times recorded in all" },
+  { key: "last", label: "Last", title: "Time since the last one" },
   { key: "credit", label: "Credited to", title: "The fix that explains the move" },
 ];
 const NONE = "–";
@@ -44,7 +45,7 @@ export function create(root, theme, api) {
   const line = h("p", { class: "ln-line" });
   const high = h("div", { class: "ln-high" });
   const filedEl = h("p", { class: "ln-filed" });
-  const input = h("input", { id: "ln-q", type: "search", placeholder: "slug", autocomplete: "off", spellcheck: "false", "aria-label": "Search slugs" });
+  const input = h("input", { id: "ln-q", type: "search", placeholder: "search mistakes", autocomplete: "off", spellcheck: "false", "aria-label": "Search mistakes" });
   const chipsEl = h("div", { class: "ln-chips" });
   const tools = h("div", { class: "ln-tools" },
     h("label", { class: "ln-search" }, icon("search", 13), input, h("kbd", { title: "Focus search (/)" }, "/")), chipsEl);
@@ -108,7 +109,7 @@ export function create(root, theme, api) {
           onClick: () => bridge.post("openURL", { url: sec.awaitingURL }) })
         : stat(sec.awaiting, "waiting on you"),
       highlightChip({ act: "gate-candidates", text: "need a hook", count: sec.gates, on: gateOnly, tone: sec.gates ? "warn" : null,
-        title: "Filter to slugs that need a hook",
+        title: "Only mistakes that need a hook",
         onClick: () => { st.groups = gateOnly ? new Set() : new Set(["gate candidate"]); st.cursor = 0; render(); api.changed(); } }));
   }
 
@@ -126,11 +127,11 @@ export function create(root, theme, api) {
     mini = null;
     const scale = effectScale(rows);
     fill(book,
-      h("div", { class: "ln-cap" }, h("span", { class: "ln-title" }, "Effects register"),
-        h("span", { class: "n" }, rows.length === sec.effects.length ? `${rows.length} slugs` : `${rows.length} of ${sec.effects.length} slugs`)),
+      h("div", { class: "ln-cap" }, h("span", { class: "ln-title" }, "Every mistake"),
+        h("span", { class: "n" }, rows.length === sec.effects.length ? `${rows.length} kinds` : `${rows.length} of ${sec.effects.length} kinds`)),
       tableHead(COLUMNS),
       h("div", { class: "ln-rows", role: "rowgroup" }, rows.map((e, i) => entry(e, i, scale))),
-      rows.length ? null : h("div", { class: "empty-line ln-empty" }, "No slug matches these filters."));
+      rows.length ? null : h("div", { class: "empty-line ln-empty" }, "No mistake matches these filters"));
   }
 
   function bar(n, scale, cls) {
@@ -144,12 +145,12 @@ export function create(root, theme, api) {
       class: ["ln-row", `mv-${tone}`, i === st.cursor && "cursor", open && "open"], role: "row", "aria-expanded": String(open), data: { i: String(i) },
       on: {
         click: () => { st.cursor = i; st.focus = open ? null : e.slug; render(); if (st.focus) reveal(e.slug); api.changed(); },
-        mouseenter: () => api.hover(`${e.slug}: ${e.total} atone events, ${e.last7} this week`),
+        mouseenter: () => api.hover(open ? "Close it" : "Open what the reader said about it"),
         mouseleave: () => api.hover(""),
       },
     }, tableCells(COLUMNS, {
       slug: [e.gate ? h("span", { class: "ln-gate", title: "Needs a hook", "aria-label": "Needs a hook" }, icon("gates", 12)) : null,
-        h("span", { class: "ln-slug" }, e.slug)],
+        h("span", { class: "ln-slug" }, mistakeName(e.slug))],
       weeks: [bar(e.prior7, scale, "prior"), h("span", { class: "ln-n prior" }, String(e.prior7)), bar(e.last7, scale, "last"), h("span", { class: "ln-n" }, String(e.last7))],
       move: h("span", { class: "ln-move" }, e.move),
       total: h("span", { class: "ln-n" }, String(e.total)),
@@ -167,9 +168,10 @@ export function create(root, theme, api) {
     }
     return h("div", { class: "ln-detail", data: { detail: e.slug } },
       h("p", { class: "ln-sum" }, e.summary),
-      e.gate ? h("p", { class: "ln-gate-line" }, "Past 20 events a slug needs a hook, not more text.") : null,
+      e.gate ? h("p", { class: "ln-gate-line" }, "Past 20 times, a mistake needs a hook, not more text") : null,
       e.named ? [h("p", { class: "ln-named" }, e.named), chainHost]
-        : h("p", { class: "ln-unnamed" }, "No named finding is about this slug yet, so nothing can be credited for its movement."),
+        : h("p", { class: "ln-unnamed" }, "The reader has not named it, so no fix can be credited"),
+      h("div", { class: "ln-foot" }, idChip(e.slug, { label: "id" })),
       openInClaude("slug", e.slug));
   }
 

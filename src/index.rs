@@ -296,6 +296,8 @@ fn reader(home: &Path, out: &mut Vec<Entry>) {
             }
         }
     }
+    let cut = rows.values().filter(|e| crate::reader::evidence::is_excerpt(&e.text)).map(|e| e.id.as_str()).collect();
+    let whole = crate::reader::evidence::whole_texts(&cut);
     for ev in rows.values() {
         let mut e = entry(
             "evidence",
@@ -311,6 +313,8 @@ fn reader(home: &Path, out: &mut Vec<Entry>) {
         );
         e.at = Some(ev.ts);
         e.related = ev.slug.iter().chain(ev.session.iter()).cloned().collect();
+        // The list shows the excerpt; the opened row shows all of it.
+        if let Some(t) = whole.get(&ev.id) { e.fields.insert("text", t.clone()); }
         e.fields.insert("domain", ev.domain.clone());
         e.fields.insert("by", ev.provenance.clone());
         e.fields.insert("source", source_of.get(&ev.id).cloned().unwrap_or_default());
@@ -377,12 +381,33 @@ fn seat_words(text: &str) -> String {
     parsed().unwrap_or_else(|| text.to_string())
 }
 
+/// A mistake's name in words: "ui-copy-cut" reads "UI copy cut". The menu app's
+/// `mistakeName` says the same.
+fn mistake_name(slug: &str) -> String {
+    const UPPER: [&str; 14] = ["ui", "css", "html", "pr", "rca", "ai", "tui", "url", "api", "id", "mcp", "json", "ux", "cli"];
+    let said = slug
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .map(|w| match w {
+            "ipc" => "IPC".into(),
+            "rcas" => "RCAs".into(),
+            "goahead" => "go-ahead".into(),
+            "claude" => "Claude".into(),
+            w if UPPER.contains(&w) => w.to_uppercase(),
+            w => w.to_string(),
+        })
+        .collect::<Vec<String>>()
+        .join(" ");
+    let mut c = said.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+}
+
 fn slugs(out: &mut Vec<Entry>) {
     for s in crate::reflect::slug_trends(Utc::now()) {
         let mut e = entry(
             "slug",
             &s.slug,
-            &s.slug,
+            mistake_name(&s.slug),
             format!(
                 "{} · {} recorded in all · {} in the last 7 days, {} the 7 before",
                 s.severity, s.total, s.last7, s.prior7
@@ -457,7 +482,7 @@ fn interventions(home: &Path, firings: &Firings, out: &mut Vec<Entry>) {
             _ => String::new(),
         };
         let state = if i.gate.is_some() { "gate" } else { i.state.as_str() };
-        let mut e = entry(kind, &i.id, &i.body, format!("{state} · about {}{}", i.slug, how));
+        let mut e = entry(kind, &i.id, &i.body, format!("{state} · about {}{}", mistake_name(&i.slug), how));
         e.at = i.promoted.or(Some(i.created));
         e.related = vec![i.slug.clone()];
         e.fields.insert("state", i.state.clone());
@@ -759,7 +784,7 @@ fn fill_from_evidence(firings: &Firings, transcripts: &BTreeMap<String, String>,
         }
     }
     for (slug, (ev, at, _)) in slugs {
-        let mut e = entry("slug", &slug, &slug, format!("named by {}; recorded fewer than twice, so it has no weekly trend", count(ev.len(), "evidence row")));
+        let mut e = entry("slug", &slug, mistake_name(&slug), format!("named by {}; recorded fewer than twice, so it has no weekly trend", count(ev.len(), "evidence row")));
         e.at = at;
         e.fields.insert("total", ev.len().to_string());
         e.related = ev;

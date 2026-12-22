@@ -27,15 +27,14 @@ export const chain = {
       const state = HOLE[l.state] ? l.state : "plain";
       return h("div", { class: "crow", data: { row: String(i), id: `chain:${row.id}` },
         on: { mouseenter: () => light(i), mouseleave: () => light(-1) } },
-        cell(i, "finding", h("button", { class: "cfind", title: f.text },
-          h("span", { class: "t" }, f.text), h("span", { class: "k" }, f.sub),
-          h("span", { class: "full", role: "presentation" }, f.text))),
+        cell(i, "finding", h("button", { class: "cfind" },
+          h("span", { class: "t" }, f.text), h("span", { class: "k" }, f.sub))),
         thread(false),
-        cell(i, "landing", h("button", { class: ["chole", `st-${state}`, `tone-${l.tone}`], title: l.sub },
+        cell(i, "landing", h("button", { class: ["chole", `st-${state}`, `tone-${l.tone}`] },
           h("b", {}, l.text), h("span", {}, l.sub))),
         thread(!e.dest),
         e.dest
-          ? cell(i, "effect", h("button", { class: ["ceff", `tone-${e.tone}`], title: e.sub }, h("b", {}, e.text), h("span", {}, e.sub)))
+          ? cell(i, "effect", h("button", { class: ["ceff", `tone-${e.tone}`] }, h("b", {}, e.text), h("span", {}, e.sub)))
           : cell(i, "effect", h("div", { class: "ceff none" }, h("span", {}, e.text), e.sub ? h("span", { class: "sub" }, e.sub) : null)),
       );
     }

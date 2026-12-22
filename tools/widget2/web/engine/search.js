@@ -17,7 +17,9 @@ import { searchResults, searchFlat, homeOf, resolveId, firstWithId } from "./sel
 import { detailCard } from "./detail-card.js";
 
 const clamp = (v, n) => Math.max(0, Math.min(v, Math.max(0, n - 1)));
-const PLACEHOLDER = "search everything: a pattern, slug, proposal, session, any word";
+const PLACEHOLDER = "search everything: a pattern, mistake, proposal, session, any word";
+/** A group's heading where the kind's own name is shorthand or takes no plain s. */
+const KIND_WORDS = { slug: "mistakes", evidence: "evidence" };
 const HELP = "Type any part of anything. ↑ ↓ move, return opens, esc clears then closes, ⌘G and ⇧⌘G step through results later.";
 
 export function create(root, api) {
@@ -192,7 +194,7 @@ export function create(root, api) {
     if (!idx0()) { fill(body, waitLine()); return; }
     fill(body,
       groups.map((g) => h("section", { class: "so-group", data: { kind: g.kind, total: String(g.total) } },
-        h("h3", { class: "so-glabel" }, `${g.kind}s · ${g.total}${g.total > g.shown.length ? `, first ${g.shown.length} shown` : ""}`),
+        h("h3", { class: "so-glabel" }, `${KIND_WORDS[g.kind] ?? `${g.kind}s`} · ${g.total}${g.total > g.shown.length ? `, first ${g.shown.length} shown` : ""}`),
         g.shown.map((e) => row(e, flat.indexOf(e))))),
       groups.length ? null : h("p", { class: "so-empty" }, st.query.trim() ? "nothing matches every word" : HELP));
   }

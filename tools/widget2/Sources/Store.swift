@@ -40,6 +40,8 @@ final class AppModel: ObservableObject {
     @Published var jobStarted: [String: Date] = [:]
     /// Job rows opened to show their command, by-hand command and log.
     @Published var openJobs: Set<String> = []
+    /// Runs whose command and log are showing, inside an opened run.
+    @Published var openLogs: Set<String> = []
     /// The review whose Run early is waiting for the owner's yes.
     @Published var confirmRun: String?
     /// What the last job action said, success or failure.
@@ -490,7 +492,7 @@ final class AppModel: ObservableObject {
             groups.insert(move)
             groups.insert(e.landing == nil ? "unattributed" : "credited")
             if e.gateCandidate { groups.insert("gate candidate") }
-            return (landing.groups.isEmpty || !landing.groups.isDisjoint(with: groups)) && (q.isEmpty || e.slug.contains(q))
+            return (landing.groups.isEmpty || !landing.groups.isDisjoint(with: groups)) && (q.isEmpty || e.slug.contains(q) || mistakeName(e.slug).lowercased().contains(q))
         }
         .sorted { abs($0.delta) != abs($1.delta) ? abs($0.delta) > abs($1.delta) : $0.total > $1.total }
     }

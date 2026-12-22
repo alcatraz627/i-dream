@@ -126,8 +126,8 @@ extension View {
     /// The rounded, translucent backdrop a menu bar panel sits on, with a hairline that
     /// keeps its edge on a desktop of a similar colour.
     func panelSurface(_ material: NSVisualEffectView.Material = .popover) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return background(VisualEffect(material: material, cornerRadius: 12).overlay(P.panelTint).clipShape(shape))
+        let shape = RoundedRectangle(cornerRadius: 12.sp, style: .continuous)
+        return background(VisualEffect(material: material, cornerRadius: 12.sp).overlay(P.panelTint).clipShape(shape))
             .overlay(shape.strokeBorder(P.panelLine).allowsHitTesting(false))
             .clipShape(shape)
     }
@@ -213,10 +213,10 @@ struct HoverCard: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10.sp) {
             if let r = model.record {
                 let h = model.headline(r)
-                HStack(spacing: 10) {
+                HStack(spacing: 10.sp) {
                     HeroTile(icon: h.icon, tint: h.tint)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(h.title).font(F.hero).foregroundStyle(P.fg)
@@ -225,9 +225,9 @@ struct HoverCard: View {
                 }
                 let rows = (r.you + r.system).prefix(3)
                 if !rows.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 5.sp) {
                         ForEach(Array(rows)) { row in
-                            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            HStack(alignment: .firstTextBaseline, spacing: 7.sp) {
                                 Dot(color: P.sev(row.sev), size: 6)
                                 Text(row.title).font(F.body).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
                             }
@@ -235,7 +235,7 @@ struct HoverCard: View {
                     }
                 }
                 Rectangle().fill(P.hair).frame(height: 0.5)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 3.sp) {
                     if let j = r.jobs.filter({ ($0.held ?? $0.next) != nil }).min(by: { ($0.held ?? $0.next)! < ($1.held ?? $1.next)! }) {
                         line("Next", "\(j.title), \(whenText((j.held ?? j.next)!, r.now).components(separatedBy: " (")[0])")
                     }
@@ -246,13 +246,13 @@ struct HoverCard: View {
                 Text("No reading yet").font(F.body).foregroundStyle(P.fg2)
             }
         }
-        .padding(12)
-        .frame(width: 290, alignment: .leading)
+        .padding(12.sp)
+        .frame(width: 290.sp, alignment: .leading)
     }
 
     private func line(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label).font(F.meta).foregroundStyle(P.fg2).frame(width: 72, alignment: .leading)
+        HStack(alignment: .firstTextBaseline, spacing: 8.sp) {
+            Text(label).font(F.meta).foregroundStyle(P.fg2).frame(width: 72.sp, alignment: .leading)
             Text(value).font(F.meta).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
         }
     }

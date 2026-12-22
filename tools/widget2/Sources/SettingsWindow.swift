@@ -26,8 +26,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.titlebarAppearsTransparent = true
             DockPresence.decorate(w)
-            w.setContentSize(NSSize(width: 800, height: 640))
-            w.contentMinSize = NSSize(width: 720, height: 480)
+            w.setContentSize(NSSize(width: 800.sp, height: 640.sp))
+            w.contentMinSize = NSSize(width: 720.sp, height: 480.sp)
             w.isReleasedWhenClosed = false
             w.delegate = self
             // On the screen under the pointer; the main one may be asleep.
@@ -132,9 +132,10 @@ struct SettingsView: View {
     var only: SettingsPage?
 
     @AppStorage("ui.settingsPage") private var kept = SettingsPage.runs.rawValue
-    @AppStorage("ui.scale") private var scale = "S"
+    @AppStorage("ui.scale") private var scale = UIScale.standard.rawValue
     @AppStorage("ui.appearance") private var appearance = "system"
     @AppStorage(Looks.themeKey) private var look = Looks.defaultTheme
+    @AppStorage(Looks.shuffleKey) private var shuffle = false
     @AppStorage(DockPresence.switcherKey) private var dock = DockPresence.switcherDefault
     /// The page a search result is on, until the search is cleared or the result is opened.
     @State private var peek: SettingsPage?
@@ -167,16 +168,16 @@ struct SettingsView: View {
             sidebar(found)
             Rectangle().fill(P.hair).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
-                Text(page.title).font(.system(size: 18 * F.k, weight: .semibold)).foregroundStyle(P.fg)
-                    .padding(.horizontal, 24).padding(.top, 40).padding(.bottom, 10)
-                preview(groups).padding(.horizontal, 24).padding(.bottom, 12)
+                Text(page.title).font(F.page).foregroundStyle(P.fg)
+                    .padding(.horizontal, 24.sp).padding(.top, 40.sp).padding(.bottom, 10.sp)
+                preview(groups).padding(.horizontal, 24.sp).padding(.bottom, 12.sp)
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 16.sp) {
                             if !page.groups.isEmpty { state(groups) }
                             content(groups, all, hit?.id)
                         }
-                        .padding(.horizontal, 24).padding(.bottom, 24)
+                        .padding(.horizontal, 24.sp).padding(.bottom, 24.sp)
                     }
                     .onChange(of: hit?.id) { _, id in if let id { withAnimation(Motion.slow) { proxy.scrollTo(id, anchor: .center) } } }
                 }
@@ -193,9 +194,9 @@ struct SettingsView: View {
     // MARK: the sidebar
 
     private func sidebar(_ found: [SettingFound]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            DreamHeader(record: model.record).padding(.bottom, 8)
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 2.sp) {
+            DreamHeader(record: model.record).padding(.bottom, 8.sp)
+            HStack(spacing: 6.sp) {
                 Image(systemName: "magnifyingglass").font(F.meta).foregroundStyle(P.fg2)
                 TextField("Search  ⌘F", text: $query).textFieldStyle(.plain).font(F.body).focused($searching)
                     // The first esc clears the search, the second leaves it.
@@ -210,15 +211,15 @@ struct SettingsView: View {
                         .buttonStyle(.plain).help("Clear the search").accessibilityLabel("Clear the search")
                 }
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(P.card2))
-            .padding(.bottom, 6)
+            .padding(.horizontal, 8.sp).padding(.vertical, 6.sp)
+            .background(RoundedRectangle(cornerRadius: 7.sp, style: .continuous).fill(P.card2))
+            .padding(.bottom, 6.sp)
             if query.isEmpty {
                 ForEach(SettingsPage.allCases) { p in PageRow(page: p, on: p == page) { open(p) } }
             } else {
-                Text(found.isEmpty ? "Nothing matches" : "\(min(at, found.count - 1) + 1) of \(found.count)").font(F.meta).foregroundStyle(P.fg2).padding(.horizontal, 6)
+                Text(found.isEmpty ? "Nothing matches" : "\(min(at, found.count - 1) + 1) of \(found.count)").font(F.meta).foregroundStyle(P.fg2).padding(.horizontal, 6.sp)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2.sp) {
                         ForEach(Array(found.enumerated()), id: \.element.id) { i, f in
                             FoundRow(found: f, on: i == at) { at = i; open(f.page) }
                         }
@@ -226,15 +227,20 @@ struct SettingsView: View {
                 }
             }
             Spacer(minLength: 0)
-            HStack(spacing: 0) {
-                PickStrip(value: appearance, options: [("system", "circle.lefthalf.filled", "Follow the system"), ("light", "sun.max", "Light"), ("dark", "moon", "Dark")]) { change("ui.appearance", $0) }
-                Spacer(minLength: 6)
-                PickStrip(value: scale, options: [("S", "", "Small text"), ("M", "", "Medium text"), ("L", "", "Large text")], letters: true) { change("ui.scale", $0) }
+            // The same three rows, in the same order, as the foot of the dashboard's sidebar.
+            VStack(spacing: 6.sp) {
+                PickStrip(name: "Look", value: look, options: Looks.order.map { ($0, Looks.name($0)) }, height: 26) { id, over in LookArt(theme: id, dark: isDark, lift: over).padding(2.sp) } pick: { change(Looks.themeKey, $0) }
+                PickStrip(name: "Text size", value: scale, options: UIScale.allCases.map { ($0.rawValue, $0.name) }) { id, _ in
+                    Text("A").font(.system(size: UIScale(rawValue: id)!.letter, weight: id == scale ? .bold : .medium))
+                } pick: { change("ui.scale", $0) }
+                PickStrip(name: "Appearance", value: appearance, options: [("light", "Light"), ("dark", "Dark"), ("system", "Follow the system")]) { id, _ in
+                    Image(systemName: ["light": "sun.max", "dark": "moon"][id] ?? "display").font(.system(size: 11.ic, weight: .semibold))
+                } pick: { change("ui.appearance", $0) }
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, 12.sp)
         }
-        .padding(.horizontal, 10).padding(.top, 40)
-        .frame(width: 208)
+        .padding(.horizontal, 10.sp).padding(.top, 40.sp)
+        .frame(width: 208.sp)
         .frame(maxHeight: .infinity)
         .background(VisualEffect(material: .sidebar).ignoresSafeArea())
     }
@@ -255,18 +261,25 @@ struct SettingsView: View {
             }
         case .look:
             SettingCard(title: "Dashboard look") {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12.sp), GridItem(.flexible())], spacing: 12.sp) {
                     ForEach(Looks.order, id: \.self) { t in
                         LookTile(theme: t, dark: isDark, on: look == t) { change(Looks.themeKey, t) }
                     }
                 }
-                .padding(12)
+                .padding(12.sp)
             }
             .id("look")
             SettingCard {
+                LineRow("New look each time", "Picks one at random when the dashboard opens", hit: hit == "shuffle") {
+                    HStack(spacing: 12.sp) {
+                        Button { change(Looks.themeKey, Looks.another(than: look)) } label: { Label("Roll now", systemImage: "dice") }
+                        Toggle("New look each time", isOn: Binding(get: { shuffle }, set: { change(Looks.shuffleKey, $0 ? "true" : "false") })).toggleStyle(.switch).labelsHidden()
+                    }
+                }.id("shuffle")
+                CardRule()
                 LineRow("Appearance", hit: hit == "appearance") { appearancePicker }.id("appearance")
                 CardRule()
-                LineRow("Text size", "The menu, this window and the dashboard", hit: hit == "size") { sizePicker }.id("size")
+                LineRow("Text size", hit: hit == "size") { sizePicker }.id("size")
             }
         case .general:
             SettingCard {
@@ -285,7 +298,7 @@ struct SettingsView: View {
                     ForEach(Array(group.rows.enumerated()), id: \.offset) { i, k in
                         if i > 0 { CardRule() }
                         LineRow(k.does, hit: hit == "key-\(group.title)-\(i)") {
-                            HStack(spacing: 4) { ForEach(k.keys, id: \.self) { KeyCap(text: $0) } }
+                            HStack(spacing: 4.sp) { ForEach(k.keys, id: \.self) { KeyCap(text: $0) } }
                         }.id("key-\(group.title)-\(i)")
                     }
                 }
@@ -353,12 +366,12 @@ struct SettingsView: View {
     }
     private var appearancePicker: some View {
         Picker("Appearance", selection: Binding(get: { appearance }, set: { change("ui.appearance", $0) })) {
-            Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
+            Text("Light").tag("light"); Text("Dark").tag("dark"); Text("System").tag("system")
         }.pickerStyle(.segmented).labelsHidden().fixedSize()
     }
     private var sizePicker: some View {
         Picker("Text size", selection: Binding(get: { scale }, set: { change("ui.scale", $0) })) {
-            Text("Small").tag("S"); Text("Medium").tag("M"); Text("Large").tag("L")
+            ForEach(UIScale.allCases) { Text($0.name).tag($0.rawValue) }
         }.pickerStyle(.segmented).labelsHidden().fixedSize()
     }
 
@@ -377,6 +390,7 @@ struct SettingsView: View {
         for p in SettingsPage.allCases { for g in groups where p.groups.contains(g.id) { items += g.rows.map { SettingFound(id: $0.id, title: $0.title, page: p, words: ($0.detail ?? "") + " " + g.title) } } }
         items += [
             .init(id: "look", title: "Dashboard look", page: .look, words: "theme librarium star atlas survey culture palette colour"),
+            .init(id: "shuffle", title: "New look each time", page: .look, words: "random dice roll shuffle surprise theme"),
             .init(id: "appearance", title: "Appearance", page: .look, words: "theme dark light system night"),
             .init(id: "size", title: "Text size", page: .look, words: "scale bigger smaller zoom large small"),
             .init(id: "dock", title: "Show in Dock and app switcher", page: .general, words: "cmd tab icon"),
@@ -419,7 +433,7 @@ struct SettingsView: View {
             Button("") { size(1) }.keyboardShortcut("+")
             Button("") { size(1) }.keyboardShortcut("=")
             Button("") { size(-1) }.keyboardShortcut("-")
-            Button("") { change("ui.scale", "S") }.keyboardShortcut("0")
+            Button("") { change("ui.scale", UIScale.standard.rawValue) }.keyboardShortcut("0")
             ForEach(Array(SettingsPage.allCases.enumerated()), id: \.element) { i, p in
                 Button("") { query = ""; open(p) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
@@ -428,8 +442,7 @@ struct SettingsView: View {
     }
 
     private func size(_ d: Int) {
-        let all = ["S", "M", "L"], i = all.firstIndex(of: scale) ?? 0
-        change("ui.scale", all[min(max(i + d, 0), 2)])
+        change("ui.scale", (UIScale(rawValue: scale) ?? .standard).moved(d).rawValue)
     }
 }
 
@@ -440,7 +453,7 @@ enum KeyList {
         Group(title: "Menu", rows: [(["↑", "↓"], "Move, also j and k"), (["return"], "Open"), (["esc"], "Close"), (["⌘K"], "Search everything"), (["⌘1", "to", "⌘5"], "Open a dashboard page")]),
         Group(title: "Dashboard", rows: [
             (["↑", "↓"], "Move in a list, also j and k"), (["return"], "Open"), (["esc"], "Back out"), (["⌘K"], "Search everything"), (["⌘F"], "Search this page"),
-            (["⌘G", "⇧⌘G"], "Next and previous result"), (["⌘1", "to", "⌘5"], "Change page"), (["⌘[", "⌘]"], "Back and forward"), (["⌘+", "⌘−", "⌘0"], "Text size, or the map's zoom on Patterns"),
+            (["⌘G", "⇧⌘G"], "Next and previous result"), (["⌘1", "to", "⌘5"], "Change page"), (["⌥↑", "⌥↓"], "Previous and next page"), (["⌘[", "⌘]"], "Back and forward"), (["⌘+", "⌘−", "⌘0"], "Text size, or the map's zoom on Patterns"),
             (["⌘R"], "Refresh"), (["⌘/"], "Every key on this page"),
         ]),
         Group(title: "Settings", rows: [(["⌘,"], "Open Settings"), (["⌘F"], "Search"), (["⌘1", "to", "⌘8"], "Change page"), (["⌘[", "⌘]"], "Previous and next page"), (["⌘+", "⌘−", "⌘0"], "Text size"), (["⌘W"], "Close")]),
@@ -455,9 +468,9 @@ struct SettingCard<C: View>: View {
     @ViewBuilder var content: C
     init(title: String? = nil, note: String? = nil, @ViewBuilder _ content: () -> C) { self.title = title; self.note = note; self.content = content() }
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 7.sp) {
             if let title {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8.sp) {
                     Text(title).font(F.title).foregroundStyle(P.fg)
                     if let note { Text(note).font(F.meta).foregroundStyle(P.fg2) }
                 }
@@ -466,19 +479,19 @@ struct SettingCard<C: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(P.card)
                 // A highlighted first or last row keeps the card's round corners.
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5))
+                .clipShape(RoundedRectangle(cornerRadius: 10.sp, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10.sp, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5))
         }
     }
 }
 
 /// A whole point tall: half a point falls between the pixels of an ordinary display.
-struct CardRule: View { var body: some View { Rectangle().fill(P.hair).frame(height: 1).padding(.leading, 14) } }
+struct CardRule: View { var body: some View { Rectangle().fill(P.hair).frame(height: 1).padding(.leading, 14.sp) } }
 
 struct CardText: View {
     var text: String
     init(_ t: String) { text = t }
-    var body: some View { Text(text).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true).padding(14) }
+    var body: some View { Text(text).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true).padding(14.sp) }
 }
 
 /// A name, what it means, and its control at the right.
@@ -489,18 +502,18 @@ struct LineRow<C: View>: View {
         self.title = title; self.detail = detail; self.tag = tag; self.hit = hit; self.control = control()
     }
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
+        HStack(alignment: .center, spacing: 16.sp) {
+            VStack(alignment: .leading, spacing: 2.sp) {
+                HStack(alignment: .firstTextBaseline, spacing: 7.sp) {
                     Text(title).font(F.body).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
-                    if let tag { Text(tag).font(F.label).foregroundStyle(P.amber).padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(P.amber.opacity(0.14))) }
+                    if let tag { Text(tag).font(F.label).foregroundStyle(P.amber).padding(.horizontal, 6.sp).padding(.vertical, 1).background(Capsule().fill(P.amber.opacity(0.14))) }
                 }
                 if let detail { Text(detail).font(F.meta).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 0)
             control
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 14.sp).padding(.vertical, 10.sp)
         .background(hit ? P.sel : .clear)
     }
 }
@@ -532,8 +545,8 @@ private struct ControlRow: View {
                     Picker(row.title, selection: Binding(get: { row.value }, set: send)) { ForEach(row.choices, id: \.value) { Text($0.label).tag($0.value) } }
                         .labelsHidden().fixedSize()
                 case "number":
-                    HStack(spacing: 6) {
-                        TextField(row.title, text: $typed).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 90).labelsHidden()
+                    HStack(spacing: 6.sp) {
+                        TextField(row.title, text: $typed).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 90.sp).labelsHidden()
                             .focused($typing).onSubmit(save)
                             .onChange(of: typing) { _, on in if !on { save() } }
                         Text(row.unit ?? "").font(F.meta).foregroundStyle(P.fg2)
@@ -558,15 +571,15 @@ private struct PageRow: View {
     @State private var over = false
     var body: some View {
         Button(action: act) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.sp) {
                 Image(systemName: page.symbol).font(.system(size: 11 * F.k, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 22 * F.k, height: 22 * F.k)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(page.tint.gradient))
+                    .background(RoundedRectangle(cornerRadius: 6.sp, style: .continuous).fill(page.tint.gradient))
                 Text(page.title).font(F.body).foregroundStyle(on ? .white : P.fg)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Color.accentColor : over ? P.card2 : .clear))
+            .padding(.horizontal, 7.sp).padding(.vertical, 4.sp)
+            .background(RoundedRectangle(cornerRadius: 7.sp, style: .continuous).fill(on ? Color.accentColor : over ? P.card2 : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { over = $0 }.animation(Motion.fast, value: over)
@@ -578,47 +591,82 @@ private struct FoundRow: View {
     var found: SettingFound, on: Bool, act: () -> Void
     var body: some View {
         Button(action: act) {
-            HStack(spacing: 8) {
-                Image(systemName: found.page.symbol).font(F.meta).foregroundStyle(found.page.tint).frame(width: 18)
+            HStack(spacing: 8.sp) {
+                Image(systemName: found.page.symbol).font(F.meta).foregroundStyle(found.page.tint).frame(width: 18.sp)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(found.title).font(F.body).foregroundStyle(P.fg).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Text(found.page.title).font(F.meta).foregroundStyle(P.fg2)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 6).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? P.sel : .clear))
+            .padding(.horizontal, 6.sp).padding(.vertical, 4.sp)
+            .background(RoundedRectangle(cornerRadius: 6.sp, style: .continuous).fill(on ? P.sel : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 }
 
-/// Three choices as icons, or as letters each as large as the size it sets.
-private struct PickStrip: View {
-    var value: String
-    var options: [(String, String, String)]
-    var letters = false
+/// A row of choices with one mark behind the picked one. The mark travels from the old
+/// choice to the new, so a pick reads as one thing replacing another.
+private struct PickStrip<Face: View>: View {
+    var name: String, value: String
+    var options: [(id: String, label: String)]
+    var height: CGFloat = 22
+    /// A choice's face, and whether the pointer is on it.
+    @ViewBuilder var face: (String, Bool) -> Face
     var pick: (String) -> Void
+    @State private var over: String?
+    @Namespace private var marks
     var body: some View {
         HStack(alignment: .center, spacing: 1) {
-            ForEach(Array(options.enumerated()), id: \.element.0) { i, o in
-                let on = o.0 == value
-                Button { pick(o.0) } label: {
-                    Group {
-                        if letters { Text("A").font(.system(size: [10, 13, 16][i], weight: on ? .bold : .medium)) }
-                        else { Image(systemName: o.1).font(.system(size: 11, weight: .semibold)) }
-                    }
-                    .foregroundStyle(on ? Color.accentColor : P.fg2)
-                    .frame(width: 25, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.accentColor.opacity(on ? 0.18 : 0)))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help(o.2).accessibilityLabel(o.2).accessibilityAddTraits(on ? .isSelected : [])
+            ForEach(options, id: \.id) { o in
+                choice(o.id, o.label)
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(P.card2.opacity(0.7)))
+        .padding(2.sp)
+        .background(RoundedRectangle(cornerRadius: 7.sp, style: .continuous).fill(P.card2.opacity(0.7)))
+        .animation(Motion.slow, value: value).animation(Motion.fast, value: over)
+    }
+
+    private func choice(_ id: String, _ label: String) -> some View {
+        let on = id == value, lit = over == id
+        let ink: Color = on ? Color.accentColor : lit ? P.fg : P.fg2
+        return Button { pick(id) } label: {
+            face(id, lit).foregroundStyle(ink)
+                .frame(maxWidth: .infinity).frame(height: height * UIScale.current.space)
+                .background { if on { mark } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("\(name): \(label)").accessibilityLabel("\(name) \(label)").accessibilityAddTraits(on ? .isSelected : [])
+        .onHover { inside in if inside { over = id } else if over == id { over = nil } }
+    }
+
+    private var mark: some View {
+        let shape = RoundedRectangle(cornerRadius: 5.sp, style: .continuous)
+        return shape.fill(Color.accentColor.opacity(0.18)).overlay(shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1))
+            .matchedGeometryEffect(id: "mark", in: marks)
+    }
+}
+
+/// A look's small scene, the same drawing the dashboard shows. Still at rest; it rises a little under the pointer.
+private struct LookArt: View {
+    var theme: String, dark: Bool, lift = false
+    private static var read: [String: NSImage] = [:]
+    private var image: NSImage? {
+        let file = "web/themes/\(theme)/thumb-\(dark ? "dark" : "light").svg"
+        if let i = Self.read[file] { return i }
+        let i = Bundle.main.resourceURL.flatMap { NSImage(contentsOf: $0.appendingPathComponent(file)) }
+        Self.read[file] = i
+        return i
+    }
+    var body: some View {
+        Group { if let image { Image(nsImage: image).resizable().interpolation(.high) } else { P.card2 } }
+            .scaledToFit()
+            .clipShape(RoundedRectangle(cornerRadius: 4.sp, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4.sp, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5))
+            .scaleEffect(lift && !Motion.reduced ? 1.05 : 1)
+            .accessibilityHidden(true)
     }
 }
 
@@ -627,9 +675,9 @@ struct KeyCap: View {
     var body: some View {
         if text == "to" { Text(text).font(F.meta).foregroundStyle(P.fg2) }
         else {
-            Text(text).font(.system(size: 11 * F.k, weight: .medium)).foregroundStyle(P.fg).padding(.horizontal, 6).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(P.card2))
-                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5))
+            Text(text).font(.system(size: 11 * F.k, weight: .medium)).foregroundStyle(P.fg).padding(.horizontal, 6.sp).padding(.vertical, 2.sp)
+                .background(RoundedRectangle(cornerRadius: 5.sp, style: .continuous).fill(P.card2))
+                .overlay(RoundedRectangle(cornerRadius: 5.sp, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5))
         }
     }
 }
@@ -651,26 +699,26 @@ private struct DayLine: View {
             GeometryReader { g in
                 ZStack(alignment: .topLeading) {
                     Capsule().fill(LinearGradient(colors: [P.violet.opacity(0.35), P.blue.opacity(0.25), P.amber.opacity(0.35), P.blue.opacity(0.25), P.violet.opacity(0.35)], startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 6).offset(y: 27)
+                        .frame(height: 6.sp).offset(y: 27.sp)
                     ForEach([0, 6, 12, 18, 24], id: \.self) { h in
                         Text(String(format: "%02d", h % 24)).font(F.label).foregroundStyle(P.fg2).monospacedDigit().fixedSize()
-                            .frame(width: 24).position(x: min(max(g.size.width * Double(h) / 24, 10), g.size.width - 10), y: 50)
+                            .frame(width: 24.sp).position(x: min(max(g.size.width * Double(h) / 24, 10), g.size.width - 10), y: 50)
                     }
                     ForEach(marks, id: \.1) { at, name, tint in
                         let x = g.size.width * minutes(at) / 1440
-                        VStack(spacing: 3) {
+                        VStack(spacing: 3.sp) {
                             Text("\(name) \(at)").font(F.meta).foregroundStyle(P.fg).monospacedDigit().fixedSize()
-                            Circle().fill(tint).frame(width: 13, height: 13).overlay(Circle().strokeBorder(P.win, lineWidth: 2))
+                            Circle().fill(tint).frame(width: 13.sp, height: 13.sp).overlay(Circle().strokeBorder(P.win, lineWidth: 2))
                         }
                         .position(x: min(max(x, 48), g.size.width - 48), y: 19)
                     }
-                    Rectangle().fill(P.red).frame(width: 1.5, height: 20).offset(x: g.size.width * share, y: 20)
+                    Rectangle().fill(P.red).frame(width: 1.5, height: 20.sp).offset(x: g.size.width * share, y: 20)
                 }
             }
-            .frame(height: 60)
+            .frame(height: 60.sp)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(P.card2.opacity(0.5)))
+        .padding(.horizontal, 14.sp).padding(.vertical, 10.sp)
+        .background(RoundedRectangle(cornerRadius: 10.sp, style: .continuous).fill(P.card2.opacity(0.5)))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(marks.map { "\($0.1) at \($0.0)" }.joined(separator: ", "))
     }
@@ -685,16 +733,16 @@ private struct DayLine: View {
 private struct WeekLine: View {
     var record: Record
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 16.sp) {
             WeekOfDreams(cycles: record.cycles, now: record.now)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.sp) {
                 Text(plural(record.weekCycles.filter(\.produced).count, "useful cycle")).font(F.head).foregroundStyle(P.fg)
                 Text("In the last 7 days").font(F.meta).foregroundStyle(P.fg2)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(P.card2.opacity(0.5)))
+        .padding(.horizontal, 14.sp).padding(.vertical, 10.sp)
+        .background(RoundedRectangle(cornerRadius: 10.sp, style: .continuous).fill(P.card2.opacity(0.5)))
     }
 }
 
@@ -705,29 +753,25 @@ private struct LookTile: View {
     var body: some View {
         let c = LookColors.of(theme, dark: dark)
         Button(action: act) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6.sp) {
                 HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        RoundedRectangle(cornerRadius: 2).fill(c.surface).frame(height: 10)
-                        ForEach(0..<4, id: \.self) { i in Capsule().fill(i == 0 ? c.accent : c.faint.opacity(0.6)).frame(width: [34, 26, 30, 22][i], height: 3) }
+                    VStack(alignment: .leading, spacing: 5.sp) {
+                        RoundedRectangle(cornerRadius: 2.sp).fill(c.surface).frame(height: 10.sp)
+                        ForEach(0..<4, id: \.self) { i in Capsule().fill(i == 0 ? c.accent : c.faint.opacity(0.6)).frame(width: [34, 26, 30, 22][i], height: 3.sp) }
                         Spacer(minLength: 0)
                     }
-                    .padding(7).frame(width: 54).background(c.side)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Capsule().fill(c.text).frame(width: 46, height: 5)
-                        RoundedRectangle(cornerRadius: 3).fill(c.surface).frame(height: 24)
-                            .overlay(HStack(spacing: 12) { ForEach(0..<5, id: \.self) { i in Circle().fill(i < 3 ? c.accent : c.faint).frame(width: 5, height: 5) } })
-                        ForEach(0..<2, id: \.self) { i in
-                            HStack(spacing: 6) { Capsule().fill(c.faint).frame(width: i == 0 ? 70 : 52, height: 3); Spacer(minLength: 0); Capsule().fill(c.accent.opacity(0.7)).frame(width: 18, height: 3) }
-                        }
+                    .padding(7.sp).frame(width: 54.sp).background(c.side)
+                    VStack(alignment: .leading, spacing: 6.sp) {
+                        Capsule().fill(c.text).frame(width: 46.sp, height: 5.sp)
+                        LookArt(theme: theme, dark: dark, lift: over).frame(maxWidth: .infinity)
                         Spacer(minLength: 0)
                     }
-                    .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(c.bg)
+                    .padding(8.sp).frame(maxWidth: .infinity, alignment: .leading).background(c.bg)
                 }
-                .frame(height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(on ? Color.accentColor : P.hair, lineWidth: on ? 2.5 : 1))
-                HStack(spacing: 5) {
+                .frame(height: 84.sp)
+                .clipShape(RoundedRectangle(cornerRadius: 7.sp, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7.sp, style: .continuous).strokeBorder(on ? Color.accentColor : P.hair, lineWidth: on ? 2.5 : 1))
+                HStack(spacing: 5.sp) {
                     Text(Looks.name(theme)).font(F.body.weight(on ? .semibold : .regular)).foregroundStyle(P.fg)
                     if on { Image(systemName: "checkmark.circle.fill").font(F.meta).foregroundStyle(Color.accentColor) }
                 }
@@ -898,7 +942,7 @@ final class NightSkyView: NSView {
 private struct DreamHeader: View {
     var record: Record?
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.sp) {
             LiveMoon(record: record, side: 38)
             VStack(alignment: .leading, spacing: 1) {
                 Text("i-dream").font(F.title).foregroundStyle(.white)
@@ -906,9 +950,9 @@ private struct DreamHeader: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
+        .padding(10.sp)
         .background(NightSky())
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10.sp, style: .continuous))
     }
 }
 
@@ -981,24 +1025,24 @@ private struct AboutPage: View {
     @State private var open: Set<String> = ["This build"]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 18) {
+        VStack(alignment: .leading, spacing: 16.sp) {
+            HStack(spacing: 18.sp) {
                 LiveMoon(record: model.record, side: 84).shadow(color: .black.opacity(0.35), radius: 8, y: 3)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 4.sp) {
                     Text("i-dream").font(.system(size: 24 * F.k, weight: .bold)).foregroundStyle(.white)
                     Text("Learns how you work while you are away").font(F.body).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
-                    Text("Version \(AppFacts.version(model.record))").font(F.meta).foregroundStyle(.white.opacity(0.75)).padding(.top, 3)
+                    Text("Version \(AppFacts.version(model.record))").font(F.meta).foregroundStyle(.white.opacity(0.75)).padding(.top, 3.sp)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(18).background(NightSky()).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(18.sp).background(NightSky()).clipShape(RoundedRectangle(cornerRadius: 12.sp, style: .continuous))
 
-            HStack(spacing: 10) {
+            HStack(spacing: 10.sp) {
                 figure(String(format: "%.2f%%", AppFacts.cpu * 100), "of one core", "cpu", P.blue)
                 figure("\(AppFacts.memoryMB) MB", "of memory", "memorychip", P.violet)
                 figure(ageText(AppFacts.upFor), "running", "clock", P.teal)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 10.sp) {
                 link("Source", "chevron.left.forwardslash.chevron.right", "")
                 link("Guide", "book", "/blob/master/docs/36-reading-the-widget.md")
                 link("Report a problem", "exclamationmark.bubble", "/issues/new")
@@ -1015,8 +1059,8 @@ private struct AboutPage: View {
             SettingCard(title: "On this Mac") {
                 ForEach(Array(AppFacts.places(model.settings.doc).enumerated()), id: \.element.name) { i, p in
                     if i > 0 { CardRule() }
-                    HStack(spacing: 10) {
-                        Image(systemName: p.symbol).font(F.meta).foregroundStyle(P.fg2).frame(width: 18)
+                    HStack(spacing: 10.sp) {
+                        Image(systemName: p.symbol).font(F.meta).foregroundStyle(P.fg2).frame(width: 18.sp)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(p.name).font(F.body).foregroundStyle(P.fg)
                             Text((p.path as NSString).abbreviatingWithTildeInPath).font(F.mono).foregroundStyle(P.fg2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -1026,7 +1070,7 @@ private struct AboutPage: View {
                         Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p.path)]) } label: { Label("show", systemImage: "folder").font(F.meta).foregroundStyle(P.blue) }
                             .buttonStyle(.plain).help("Show in Finder")
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 14.sp).padding(.vertical, 8.sp)
                 }
             }.id("places")
         }
@@ -1034,7 +1078,7 @@ private struct AboutPage: View {
 
     private func release(_ r: ReleaseNotes) -> some View {
         let shown = open.contains(r.version)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10.sp) {
             Button { withAnimation(Motion.slow) { if shown { open.remove(r.version) } else { open.insert(r.version) } } } label: {
                 HStack { Text(r.version).font(F.title).foregroundStyle(P.fg); Spacer(); Text(r.date).font(F.meta).foregroundStyle(P.fg2); Chevron(open: shown) }.contentShape(Rectangle())
             }
@@ -1042,10 +1086,10 @@ private struct AboutPage: View {
             if shown {
                 ForEach(Array(r.parts.filter { !$0.items.isEmpty }.enumerated()), id: \.offset) { _, part in
                     let tint = part.title == "Added" ? P.green : part.title == "Fixed" ? P.amber : P.blue
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 5.sp) {
                         Text(part.title).font(F.meta.weight(.semibold)).foregroundStyle(tint)
                         ForEach(Array(part.items.enumerated()), id: \.offset) { _, item in
-                            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            HStack(alignment: .firstTextBaseline, spacing: 7.sp) {
                                 Dot(color: tint.opacity(0.7), size: 4).offset(y: -3)
                                 Text(LocalizedStringKey(item)).font(F.meta).foregroundStyle(P.fg).fixedSize(horizontal: false, vertical: true)
                             }
@@ -1054,28 +1098,28 @@ private struct AboutPage: View {
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 14.sp).padding(.vertical, 10.sp)
     }
 
     private func figure(_ value: String, _ what: String, _ symbol: String, _ tint: Color) -> some View {
         SettingCard {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 3.sp) {
                 Image(systemName: symbol).font(F.title).foregroundStyle(tint)
                 Text(value).font(F.big).foregroundStyle(P.fg)
                 Text(what).font(F.meta).foregroundStyle(P.fg2)
-            }.padding(12)
+            }.padding(12.sp)
         }
     }
 
     private func link(_ title: String, _ symbol: String, _ end: String) -> some View {
         Link(destination: URL(string: AppFacts.repo + end)!) {
-            VStack(spacing: 6) {
-                Image(systemName: symbol).font(F.head).foregroundStyle(P.blue).frame(height: 20)
+            VStack(spacing: 6.sp) {
+                Image(systemName: symbol).font(F.head).foregroundStyle(P.blue).frame(height: 20.sp)
                 Text(title).font(F.meta).foregroundStyle(P.fg).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 58)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(P.card))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5))
+            .frame(maxWidth: .infinity, minHeight: 58.sp)
+            .background(RoundedRectangle(cornerRadius: 10.sp, style: .continuous).fill(P.card))
+            .overlay(RoundedRectangle(cornerRadius: 10.sp, style: .continuous).strokeBorder(P.hair, lineWidth: 0.5))
         }
         .buttonStyle(LitButton(pad: 0, radius: 10))
         .help(AppFacts.repo + end)

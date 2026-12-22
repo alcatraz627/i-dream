@@ -43,7 +43,7 @@ enum WebProbe {
         // The probe's own defaults, so a run never moves the installed app's last look or settings.
         // A run with its own look has its own suite, so probes of different looks can run side by side.
         let suite = UserDefaults(suiteName: "dev.i-dream.bar.probe" + (look.map { ".\($0)" } ?? ""))!
-        for k in [AppModel.lookKey, AppModel.historyKey, "ui.scale", "ui.appearance", "ui.settingsTab", Looks.themeKey, DockPresence.switcherKey]
+        for k in [AppModel.lookKey, AppModel.historyKey, "ui.scale", "ui.appearance", "ui.settingsTab", Looks.themeKey, Looks.shuffleKey, DockPresence.switcherKey]
             + Looks.paletteValues.keys { suite.removeObject(forKey: k) }
 
         if let look { suite.set(look, forKey: Looks.themeKey) }
@@ -587,7 +587,7 @@ enum WebProbe {
                 check(badURL?["error"] as? String == "refused" && opened.isEmpty, "bridge refuses a link the record does not name")
                 let badRange = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'setFlowRange', args: {from: 0, to: 1000}})") as? [String: Any]
                 check(badRange?["error"] as? String == "refused", "bridge refuses a range outside the journal window")
-                let badUI = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'ui.set', args: {key: 'ui.scale', value: 'XL'}})") as? [String: Any]
+                let badUI = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'ui.set', args: {key: 'ui.scale', value: 'XXL'}})") as? [String: Any]
                 check(badUI?["error"] as? String == "refused", "bridge refuses a setting value outside its set")
                 let badNative = WebProbe.js(dash.web, "return await window.webkit.messageHandlers.idream.postMessage({action: 'nav.native', args: {pane: 'flow'}})") as? [String: Any]
                 check(badNative?["error"] as? String == "refused", "bridge refuses nav.native: the window has no native pane left")
@@ -799,6 +799,7 @@ enum WebProbe {
 
             // 7d. Search on the page: the index's cost, two identical reads, cards, unknown ids, and Back.
             autoreleasepool { searchAndBack(dash, m) }
+            autoreleasepool { tallFlow(dash, m) }
 
             // 7e. The lists in WebKit: promote with a burst of clicks through the real bridge, into the CLI recorder.
             autoreleasepool { listsFlip(dash, m) }
@@ -1591,6 +1592,27 @@ enum WebProbe {
             check(flat, "20 look changes leave one set of panes: nodes, canvases, panes and resize watches stop growing", "\(shapes)")
             // Memory is read, not capped, here (§4.2 caps only the 60 s Patterns state); growth from change 5 to 20 must stay small.
             if let a = grown.first, let z = grown.last { check(z - a <= 60, "WebContent grew at most 60 MB from the 4th to the 20th look change (same look each time)", "\(a) -> \(z) MB, final \(f ?? -1) MB") }
+            dash.window?.setContentSize(NSSize(width: 1240, height: 820))
+        }
+
+        /// A tall window is full of findings at every text size, in the Mac's own engine: its rounding differs from Chrome's.
+        mutating func tallFlow(_ dash: WebDashboard, _ m: AppModel) {
+            let was = m.defaults.string(forKey: "ui.scale")
+            m.open(Dive(pane: .flow))
+            dash.window?.setContentSize(NSSize(width: 1811, height: 1379))
+            var said: [String] = [], full = true
+            for size in UIScale.allCases {
+                _ = dash.setUI("ui.scale", size.rawValue)
+                _ = WebProbe.waitUntil(0.5) { false }
+                // A window off screen draws no frames, so the resize watcher waits; a fresh record fits the rows at once.
+                _ = WebProbe.js(dash.web, "app.store.apply('flow', app.store.seqOf('flow') + 1, { ...app.store.get('flow') }); return true")
+                _ = WebProbe.waitUntil(0.3) { false }
+                // How much of the pane's height is left empty under its last card.
+                let left = WebProbe.js(dash.web, "const s = document.querySelector('.pane:not([hidden]) .pane-scroll'), b = s.getBoundingClientRect(); return (b.bottom - Math.max(...[...s.querySelectorAll('*')].map((e) => e.getBoundingClientRect().bottom))) / b.height") as? Double ?? 1
+                said.append(String(format: "%@ %.0f%%", size.rawValue, left * 100) + " \(WebProbe.js(dash.web, "return document.querySelectorAll('.pane-flow [data-id^=\"chain:\"]').length") as? Int ?? -1) rows"); full = full && left < 0.12
+            }
+            check(full, "Flow fills a tall window at every text size", said.joined(separator: ", "))
+            _ = dash.setUI("ui.scale", was ?? UIScale.standard.rawValue)
             dash.window?.setContentSize(NSSize(width: 1240, height: 820))
         }
 

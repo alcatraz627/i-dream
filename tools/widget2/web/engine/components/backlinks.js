@@ -8,7 +8,7 @@ import * as nav from "../nav.js";
 import { resolveId } from "../select.js";
 
 function link(id, item) {
-  const text = item ? `${item.kind}: ${item.title}` : id;
+  const text = item ? `${item.kind === "slug" ? "mistake" : item.kind}: ${item.title}` : id;
   return h("button", { class: "bl-link", title: item ? `Open ${item.title}` : `Open ${id}`, data: { act: "open-link", ref: id },
     on: { click: () => nav.openId(id) } }, text);
 }

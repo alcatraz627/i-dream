@@ -16,6 +16,14 @@ export function ageText(seconds) {
   return `${Math.floor(seconds / 86400)}d`;
 }
 
+const PROPER = { ui: "UI", css: "CSS", html: "HTML", pr: "PR", rca: "RCA", rcas: "RCAs", ai: "AI", tui: "TUI", url: "URL", api: "API", id: "ID", gcc: "gcc", mcp: "MCP", json: "JSON",
+  goahead: "go-ahead", ux: "UX", cli: "CLI", ipc: "IPC", claude: "Claude" };
+/** A mistake's name in words: "ui-copy-cut" reads "UI copy cut". `mid` keeps it lower case, for inside a sentence. Swift's `mistakeName`. */
+export function mistakeName(id, mid = false) {
+  const said = String(id ?? "").split("-").filter(Boolean).map((w) => PROPER[w] ?? w).join(" ");
+  return mid ? said : said.charAt(0).toUpperCase() + said.slice(1);
+}
+
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -83,6 +91,9 @@ const ICONS = {
   code: '<path d="M5 7l5 5-5 5M12 18h7"/>',
   rows: '<path d="M4 7h16M4 12h16M4 17h10"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  back: '<path d="M14.5 5.5L8 12l6.500 6.500"/>',
+  forward: '<path d="M9.500 5.500L16 12l-6.500 6.500"/>',
+  dice: '<rect x="4" y="4" width="16" height="16" rx="3.500"/><g fill="currentColor" stroke="none"><circle cx="8.700" cy="8.700" r="1.500"/><circle cx="15.300" cy="8.700" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="8.700" cy="15.300" r="1.500"/><circle cx="15.300" cy="15.300" r="1.500"/></g>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   size: '<path d="M4 18l5-12 5 12M6 14h6M15 18l3-7 3 7M16 16h4"/>',
   contrast: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
@@ -109,6 +120,6 @@ const ICONS = {
 /** A line icon by name, drawn in the current text colour. */
 export function icon(name, size = 15) {
   const frag = document.createElement("template");
-  frag.innerHTML = `<svg width="${+size}" height="${+size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+  frag.innerHTML = `<svg class="ic" style="--s:${+size}px" width="${+size}" height="${+size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
   return frag.content.firstChild;
 }

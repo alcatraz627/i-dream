@@ -4,7 +4,7 @@
 // its keys; a focused control group owns its arrows and Return; the pane
 // owns the rest, and j k always move the pane cursor.
 
-const EVERYWHERE = [["⌘K", "search everything"], ["⌘G ⇧⌘G", "next and previous result"], ["⌘1-5", "change pane"], ["⌘[ ⌘]", "back and forward"],
+const EVERYWHERE = [["⌘K", "search everything"], ["⌘G ⇧⌘G", "next and previous result"], ["⌘1-5", "change pane"], ["⌥↑ ⌥↓", "page above and below"], ["⌘[ ⌘]", "back and forward"],
   ["⌘+ ⌘− ⌘0", "text size"], ["⌘R", "refresh"], ["⌘,", "settings"], ["⌘/", "these keys"]];
 const ROWS = [["↑ ↓", "move, also j k"], ["return", "open"], ["esc", "back out"], ["⌘F", "search this pane, also /"], ["f", "first filter"]];
 const KEYS = {
@@ -20,11 +20,14 @@ const KEYS = {
 export const keysFor = (paneId) => {
   const own = KEYS[paneId] ?? ROWS;
   // A pane that gives a shared key its own job names it once.
-  return [...own, ...EVERYWHERE.filter(([k]) => !own.some(([o]) => o === k))];
+  return [...own, ...EVERYWHERE.filter(([k]) => !own.some(([o]) => o === k || (o[0] === "⌥" && k[0] === "⌥")))];
 };
 
 let paneKeys = null;
 let overlay = null;
+let onStepPage = () => {};
+/** Who moves to the page above or below in the sidebar, for ⌥↑ and ⌥↓. */
+export function onStep(fn) { onStepPage = fn; }
 const groups = new Map();
 
 /** The pane's own keys: { j: fn, k: fn, Enter: fn, Escape: fn, "/": fn, f: fn }. */
@@ -72,6 +75,8 @@ export function handle(e) {
     if (step && paneKeys?.[step]) { paneKeys[step](e); e.preventDefault(); return true; }
     return false;
   }
+  // The map pans with ⌥ and the arrows, so there the pane takes them.
+  if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !paneKeys?.pans) { onStepPage(e.key === "ArrowUp" ? -1 : 1); e.preventDefault(); return true; }
   const group = t?.closest?.("[data-group]");
   if (group && e.key !== "j" && e.key !== "k") {
     const g = groups.get(group);

@@ -147,7 +147,8 @@ export function create(root, theme, api) {
     const bottom = scroll.scrollTop + (under.top >= box.bottom ? under.bottom : box.bottom);
     const room = scroll.getBoundingClientRect().bottom - parseFloat(getComputedStyle(scroll).paddingBottom) - bottom;
     set(Math.max(CHAIN_MIN, Math.min(most, chainShown + Math.floor(room / rowHeight))));
-    while (chainShown > CHAIN_MIN && spill() > 0) set(chainShown - 1);
+    // The two heights are rounded apart by a pixel when the page is zoomed, so one pixel over is a fit.
+    while (chainShown > CHAIN_MIN && spill() > 2) set(chainShown - 1);
   }
 
   function renderEmpty() {

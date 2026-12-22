@@ -9,7 +9,6 @@ function waypoint(row, i, key) {
       key === "effect" && (c.dest ? "ceff" : "ceff none"), `trail-${key}`, `tone-${c.tone ?? "none"}`, shape && `mark-${shape}`,
       key === "effect" && c.delta != null && (c.delta > 0 ? "up" : c.delta < 0 ? "down" : "flat")],
     data: { row: i, cell: key },
-    title: key === "finding" ? c.text : c.sub,
   }, h("i", { "aria-hidden": "true" }), h("span", {},
     h("b", {}, c.text), c.sub ? h("small", {}, c.sub) : null));
 }

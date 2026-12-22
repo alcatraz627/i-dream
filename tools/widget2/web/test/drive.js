@@ -300,13 +300,42 @@ window.__drive = async function (name, expected, opts = {}) {
     A.command("find");
     ok(document.activeElement?.id === "ln-q" && !Q.state().open, "⌘F puts the keyboard in the pane's search", document.activeElement?.id);
     document.activeElement.blur();
+
+    // The sidebar's foot: the same five sizes, a look by its picture, dark or light.
+    const foot = (k, v) => document.querySelector(`.side-foot [data-pref="${k}"]${v ? `[data-value="${v}"]` : ""}`);
+    const count = (k) => document.querySelectorAll(`.side-foot [data-pref="${k}"]`).length;
+    await wait(200);
+    ok(count("ui.theme") === 4 && document.querySelectorAll(".side-foot .look-art svg").length === 4 && count("ui.scale") === 5 && count("ui.appearance") === 3,
+      "the foot has a picture for each look, five sizes, and light, dark or system");
+    // Text size keeps the row being read where it was on the screen.
+    const lscroll = document.querySelector(".pane-landing .pane-scroll"), was = A.store.get("prefs")?.scale ?? "M";
+    const rowsNow = [...lscroll.querySelectorAll("[data-id]")], reading = rowsNow[rowsNow.length >> 1];
+    reading.scrollIntoView({ block: "start" });
+    const place = () => { const b = lscroll.getBoundingClientRect(), r = lscroll.querySelector(`[data-id="${CSS.escape(reading.dataset.id)}"]`)?.getBoundingClientRect(); return r ? (r.top - b.top) / b.height : NaN; };
+    const seenAt = place(), other = was === "XL" ? "S" : "XL";
+    foot("ui.scale", other).click(); await wait(300);
+    ok(lscroll.scrollTop > 0 && Math.abs(place() - seenAt) < 0.1, "a new text size keeps the row being read on screen", `${seenAt.toFixed(2)} -> ${place().toFixed(2)}`);
+    foot("ui.scale", was).click(); await wait(200);
+    // The dice never lands on the look already worn.
+    const theme0 = document.querySelector('.side-foot [data-pref="ui.theme"].on')?.dataset.value;
+    const rolled = mark(); document.querySelector('[data-act="roll-look"]').click(); await wait(400);
+    const to = since(rolled).find((a) => a.args?.key === "ui.theme")?.args.value;
+    ok(to && to !== theme0, "the dice picks another look", `${theme0} -> ${to}`);
+    foot("ui.theme", theme0).click(); await wait(400);
+    // ⌥↓ and ⌥↑ walk every page in the sidebar's order.
+    A.command("pane:flow"); document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true })); await wait(60);
+    const next = document.querySelector(".nav-item.on")?.dataset.pane;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true })); await wait(60);
+    ok(next === "ledger" && document.querySelector(".nav-item.on")?.dataset.pane === "flow", "⌥↓ and ⌥↑ change page", next);
+
     A.command("pane:changes"); A.command("find");
     ok(Q.state().open, "⌘F opens search everything where the pane has no search of its own");
     S.close();
-    const size = A.store.get("prefs")?.scale ?? "S";
+    const size = A.store.get("prefs")?.scale ?? "M";
     let z = mark(); A.command("zoomIn");
     const asked = since(z).find((a) => a.action === "ui.set" && a.args.key === "ui.scale")?.args.value;
-    ok(asked === { S: "M", M: "L", L: undefined }[size], "⌘+ makes the text one size bigger", `${size} -> ${asked}`);
+    ok(asked === { XS: "S", S: "M", M: "L", L: "XL", XL: undefined }[size], "⌘+ makes the text one size bigger", `${size} -> ${asked}`);
+    foot("ui.scale", size).click(); await wait(100);
     A.command("pane:flow");
 
     // A slow answer for an older version never replaces a newer one that landed first (browser lane: the fixture bridge holds each answer).
@@ -622,10 +651,10 @@ window.__drive = async function (name, expected, opts = {}) {
     n = mark();
     click('.st-seg-opt[data-pref="ui.scale"][data-value="L"]');
     await settle();
-    ok(same(sets(n), ["ui.scale=L"]) && token("--k") === "1.26" && window.__noReload === 1, "Size L applies live: --k 1.26, no reload", `${sets(n)} --k ${token("--k")}`);
+    ok(same(sets(n), ["ui.scale=L"]) && token("--k") === "1.1518" && token("--t") === "1.0988" && window.__noReload === 1, "Size L applies live: text grows a whole step and spacing less, no reload", `${sets(n)} --k ${token("--k")}`);
     click('.st-seg-opt[data-pref="ui.scale"][data-value="S"]');
     await settle();
-    ok(token("--k") === "1", "Size S puts it back", token("--k"));
+    ok(token("--k") === "1.0000", "Size S puts it back", token("--k"));
 
     // Appearance, applied live: scheme, palette and tokens change together, from whichever scheme the lane starts in.
     const look0 = A.looks.theme();
@@ -829,7 +858,7 @@ window.__drive = async function (name, expected, opts = {}) {
 
     // Put the window back as it was.
     click(`.st-seg-opt[data-pref="ui.appearance"][data-value="${prefs0.appearance ?? "system"}"]`);
-    click(`.st-seg-opt[data-pref="ui.scale"][data-value="${prefs0.scale ?? "S"}"]`);
+    click(`.st-seg-opt[data-pref="ui.scale"][data-value="${prefs0.scale ?? "M"}"]`);
     await settle();
     A.command("pane:flow");
   }
@@ -1039,8 +1068,8 @@ window.__drive = async function (name, expected, opts = {}) {
 
     // Column tooltips, today's words; the gate lock and last-event tooltips.
     const tips = Object.fromEntries([...document.querySelectorAll(".ln-book .tbl-h")].map((c) => [c.dataset.col, c.title]));
-    ok(tips.weeks === "Atone events, the week before and this week" && tips.move === "Change from the week before to this week"
-      && tips.total === "All atone events for the slug" && tips.last === "Time since the last event" && tips.credit === "The fix that explains the move",
+    ok(tips.weeks === "Times recorded, the week before and this week" && tips.move === "Change from the week before to this week"
+      && tips.total === "Times recorded in all" && tips.last === "Time since the last one" && tips.credit === "The fix that explains the move",
       "column tooltips match today's", JSON.stringify(tips));
     const lock = document.querySelector(".ln-gate");
     if (sec.effects.some((e) => e.gate)) ok(lock?.title === "Gate candidate: needs a hook", "the gate lock carries its tooltip", lock?.title);

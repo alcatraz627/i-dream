@@ -20,14 +20,14 @@ export const chain = {
       const { finding, landing, effect } = entry;
       return h("div", { class: "atlas-log-row crow", data: { row: String(i), id: `chain:${entry.id}` },
         on: { mouseenter: () => { hover = i; highlight(); }, mouseleave: () => { hover = -1; highlight(); } } },
-        h(finding.dest ? "button" : "span", { class: "atlas-finding", data: { row: i, cell: "finding" }, title: finding.text },
+        h(finding.dest ? "button" : "span", { class: "atlas-finding", data: { row: i, cell: "finding" } },
           h("span", { class: "atlas-finding-text" }, finding.text), h("small", {}, finding.sub)),
         h("span", { class: "atlas-track-star", "aria-hidden": "true" }, "✦"),
         h("span", { class: "atlas-log-rule", "aria-hidden": "true" }),
-        h(landing.dest ? "button" : "span", { class: ["chole", `st-${landing.state}`, `tone-${landing.tone}`], data: { row: i, cell: "landing" }, title: landing.sub },
+        h(landing.dest ? "button" : "span", { class: ["chole", `st-${landing.state}`, `tone-${landing.tone}`], data: { row: i, cell: "landing" } },
           h("b", {}, landing.text), h("small", {}, landing.sub)),
         h("span", { class: ["atlas-log-rule", !effect.dest && "unmeasured"], "aria-hidden": "true" }),
-        h(effect.dest ? "button" : "span", { class: ["ceff", `tone-${effect.tone}`, !effect.dest && "none"], data: { row: i, cell: "effect" }, title: effect.sub },
+        h(effect.dest ? "button" : "span", { class: ["ceff", `tone-${effect.tone}`, !effect.dest && "none"], data: { row: i, cell: "effect" } },
           h("b", {}, effect.text), h("small", {}, effect.sub)));
     }
 

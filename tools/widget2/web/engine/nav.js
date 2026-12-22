@@ -22,6 +22,8 @@ export const register = (id, pane) => { panes[id] = pane; };
 export const pane = () => current;
 export const ported = (id) => (store.get("meta")?.ported ?? Object.keys(panes)).includes(id) && !!panes[id];
 export const backStack = () => back.slice();
+export const canGoBack = () => back.length > 0;
+export const canGoForward = () => ahead.length > 0;
 export function setBackStack(b) { back = Array.isArray(b) ? b.slice(-BACK_KEPT) : []; }
 function remember() {
   ahead = [];
@@ -130,8 +132,9 @@ export function goForward() {
 
 function land(p) {
   // Swift hears where the step landed, as with any other, so the View menu's zoom follows the pane.
-  if (current !== p.pane) { leave(p.pane); current = p.pane; arrive(p.pane); bridge.post("nav.pane", { pane: p.pane }); onChange(p.pane); }
+  if (current !== p.pane) { leave(p.pane); current = p.pane; arrive(p.pane); bridge.post("nav.pane", { pane: p.pane }); }
   panes[p.pane].restore(p.state);
+  onChange(p.pane);
 }
 
 export const paneApi = (id) => panes[id];

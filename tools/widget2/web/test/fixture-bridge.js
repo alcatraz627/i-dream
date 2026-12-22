@@ -87,6 +87,7 @@ export async function create(H) {
     const p = sec.prefs;
     if (!p) return { error: "refused" };
     if (key === "ui.scale") p.scale = value;
+    else if (key === "ui.theme.shuffle") p.shuffle = value === "true";
     else if (key === "ui.appearance") { p.appearance = value; p.scheme = value === "system" ? (H.get("sys") || H.get("t") || "dark") : value; }
     else if (key === "ui.theme") { if (!THEMES.some((t) => t.id === value && t.built)) return { error: "refused" }; p.theme = value; p.palettes = { ...(picks[value] || {}) }; }
     else if (key === "ui.settingsTab") p.settingsTab = value;

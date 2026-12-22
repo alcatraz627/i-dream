@@ -460,6 +460,7 @@ export function create(root, theme, api) {
   const whenLaid = new Promise((res) => { ready.resolve = res; });
 
   const paneKeys = {
+    pans: true,
     j: () => moveCursor(1),
     k: () => moveCursor(-1),
     Enter: () => { const r = rows[Math.max(0, st.cursor)]; if (r) select(r.i, { fly: true }); },

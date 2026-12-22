@@ -44,12 +44,16 @@ def icon():
 def at_icon(): q = icon(); return f"c:{q[0]},{q[1]}"
 
 class Lost(Exception): pass
+PUT = [None]
+def spot(): q = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None)); return round(q.x), round(q.y)
 def turn():
+    # Someone else moving the pointer or taking the keyboard explains a failure that is not i-dream's.
+    if PUT[0] and max(abs(a - b) for a, b in zip(PUT[0], spot())) > 3: print("NOTE the pointer moved by itself", PUT[0], "->", spot(), "in front:", front(), flush=True); PUT[0] = spot()
     r = sh("s4s", "holds")
     if r.returncode: raise Lost((r.stdout + r.stderr).strip())
     if "nudge" in (r.stdout + r.stderr).lower(): time.sleep(1)
 def mouse(*a, wait=0.5):
-    turn(); sh("cliclick", *a, "w:120"); time.sleep(wait)
+    turn(); sh("cliclick", *a, "w:120"); PUT[0] = spot(); time.sleep(wait)
 def key(*a, need=None, wait=0.35):
     """`need` says what must be in front of the keyboard; without it, the key is not sent."""
     turn()
@@ -75,6 +79,10 @@ def shot(name, w=None):
 print("front", front(), "icon", icon(), "windows", windows(), flush=True)
 if "--look" in sys.argv: sys.exit(0)
 
+# A key another script left down makes every click on the menu bar do nothing, and looks like a dead icon.
+held = [n for n, f in (("shift", 0x20000), ("control", 0x40000), ("option", 0x80000), ("command", 0x100000)) if Quartz.CGEventSourceFlagsState(0) & f]
+print("held before the start:", held or "none", flush=True)
+turn(); let_go()
 was, size, theme = front(), sh("defaults", "read", "dev.i-dream.bar", "ui.scale").stdout.strip(), None
 awake = subprocess.Popen(["caffeinate", "-d", "-t", "600"])
 try:
@@ -134,7 +142,7 @@ try:
     shot("12-landing-arrows", dash())
     cmd("+", wait=0.9); shot("13-bigger", dash())
     now = sh("defaults", "read", "dev.i-dream.bar", "ui.scale").stdout.strip()
-    ok(now == {"S": "M", "M": "L"}.get(size, size), "⌘+ makes the text bigger", (size, now))
+    ok(now == {"XS": "S", "S": "M", "": "L", "M": "L", "L": "XL"}.get(size, size), "⌘+ makes the text bigger", (size, now))
     cmd("-", wait=0.9); now = sh("defaults", "read", "dev.i-dream.bar", "ui.scale").stdout.strip()
     ok(now == size, "⌘− puts it back", now)
     # The icon still answers after ⌘H.

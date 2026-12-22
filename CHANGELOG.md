@@ -15,12 +15,20 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - A Settings window (⌘,), like the Mac's own: the schedule on a line of the day, the usage guard, the modules, the four looks as pictures, every key, every other value read-only, and an About page with these notes. It searches everything on it.
 - Resting on the menu bar icon shows a small card: the headline, what needs you and the next run.
 - The shared keys work: ↑ ↓ in the menu and in every list, ⌘K to search everything, ⌘F to search this page, ⌘[ and ⌘] for back and forward, ⌘+ ⌘− ⌘0 for text size, ⌘/ for every key.
+- A desktop widget: the menu's headline, the next run, and the week's dreaming as a night sky.
+- The foot of the sidebar, in the dashboard and in Settings, holds the four looks as small drawings, five text sizes and light, dark or system. A drawing moves once when you point at it.
+- A dice picks a look at random. Settings, Look can also roll one each time the dashboard opens.
+- Back and forward buttons beside the search, and ⌥↑ ⌥↓ for the page above or below.
 - i-dream can be paused from Switchboard: for good, until a time, or while a condition holds. The menu says so, and a pause does not read as broken.
 
 ### Changed
 - The menu opens with one headline, such as "All is well" or "6 items for you", beside the week's dreaming. What needs you comes next, then three figures and what runs next. It hangs flush under the icon and closes on esc.
+- Text size has five steps. Text grows by a whole step; headings, icons and spacing grow by less, so a larger size stays in proportion. It keeps the row you were reading in place.
+- Evidence is shown in full. The daily files keep short excerpts, so the Reader and the opened Evidence row read the rest back from its own log.
+- Mistakes are named in words, and an opened run in the menu says what it does and how it went, with its command and log behind one more click.
 - Search puts an exact name first, marks what matched and wraps its text.
 - The first search in the dashboard is ready in about half the time.
+- Flow fills a tall window at every text size. It had stopped at six findings at the medium size.
 - Flow lists as many findings as the window has room for, and the menu is only as tall as its rows.
 - `verify` answers in under a second (it took 8). Hovering the menu and switching panes are 2 to 6 times faster.
 - Dreaming makes one rule per topic and renews the one that already says it. A rule you voted down is not renewed.

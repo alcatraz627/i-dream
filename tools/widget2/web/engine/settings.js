@@ -10,6 +10,8 @@ import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
 import * as header from "./pane-header.js";
 import { THEMES, paletteFor } from "./looks.js";
+import { SIZES, DEFAULT as DEFAULT_SIZE } from "./sizes.js";
+import { art } from "./look-art.js";
 import { setShown, countDraw } from "./scheduler.js";
 
 /** When a change takes effect, where that is not at once: most controls work straight away, so only the others are tagged. */
@@ -183,15 +185,18 @@ export function create(root, theme, api) {
     const appearance = prefs?.appearance ?? "system";
     const dock = prefs?.dock ?? w.dock ?? false;
     const seg = (name, key, value, options) => h("div", { class: "st-seg", role: "group", "aria-label": name },
-      options.map(([v, label]) => h("button", { class: ["st-seg-opt", value === v && "on"], "aria-pressed": String(value === v), data: { pref: key, value: v },
+      options.map(([v, label, name]) => h("button", { class: ["st-seg-opt", value === v && "on"], title: name ?? null, "aria-label": name ?? null, "aria-pressed": String(value === v), data: { pref: key, value: v },
         on: { click: () => { if (value !== v) post("ui.set", { key, value: v }); } } }, label)));
     const line = (title, ctl, detail) => h("div", { class: "st-row st-row-window" },
       h("div", { class: "st-words" }, h("div", { class: "st-title" }, h("span", {}, title)), detail ? h("p", { class: "st-detail" }, detail) : null),
       h("span", { class: "st-control" }, ctl));
     return card("window", "window", "Window", [
-      line("Size", seg("Size", "ui.scale", prefs?.scale ?? "S", [["S", "S"], ["M", "M"], ["L", "L"]])),
-      line("Appearance", seg("Appearance", "ui.appearance", appearance, [["system", "System"], ["dark", "Dark"], ["light", "Light"]])),
       lookPicker(),
+      line("New look each time", h("span", { class: "st-dock" },
+        h("button", { class: "btn st-dice", data: { act: "roll" }, title: "Pick a look at random now", on: { click: (e) => { e.currentTarget.classList.add("play"); rollLook(); } } }, icon("dice", 14), "Roll now"),
+        toggle("New look each time", !!prefs?.shuffle, false, () => post("ui.set", { key: "ui.theme.shuffle", value: prefs?.shuffle ? "false" : "true" }), "ui.theme.shuffle")), "Picked at random when the dashboard opens"),
+      line("Text size", seg("Text size", "ui.scale", prefs?.scale ?? DEFAULT_SIZE, SIZES.map((s) => [s.id, h("span", { style: { fontSize: `${s.letter}px`, lineHeight: 1 } }, "A"), s.name]))),
+      line("Appearance", seg("Appearance", "ui.appearance", appearance, [["light", "Light"], ["dark", "Dark"], ["system", "System"]])),
       palettePicker(appearance),
       line("Dock", h("span", { class: "st-dock", title: "Dock icon and app switcher entry while open" },
         toggle("Show in Dock and app switcher", dock, false, () => post("ui.set", { key: "appSwitcher", value: dock ? "false" : "true" }), "appSwitcher"),
@@ -205,18 +210,25 @@ export function create(root, theme, api) {
     ]);
   }
 
+  function rollLook() {
+    const others = THEMES.filter((t) => t.built && t.id !== (prefs?.theme ?? look.id));
+    post("ui.set", { key: "ui.theme", value: others[Math.floor(Math.random() * others.length)].id });
+  }
+
   /** Every look, built or coming: only a built one can be picked; the rest say they are not yet available. */
   function lookPicker() {
     const current = prefs?.theme ?? look.id;
     return h("div", { class: "st-row st-row-window st-row-pick" },
       h("div", { class: "st-words" }, h("div", { class: "st-title" }, h("span", {}, "Look")),
-        h("p", { class: "st-detail" }, "How the whole dashboard is drawn. More looks are on the way.")),
+        h("p", { class: "st-detail" }, "How the whole dashboard is drawn")),
       h("div", { class: "st-picks", role: "radiogroup", "aria-label": "Look" }, THEMES.map((t) => {
         const on = t.built && t.id === current;
-        return h("button", { class: ["st-pick", on && "on", !t.built && "soon"], role: "radio", "aria-checked": String(on),
+        const scene = h("span", { class: "look-art" });
+        if (t.built) art(t.id, prefs?.scheme ?? "dark").then((svg) => svg && scene.replaceChildren(svg));
+        return h("button", { class: ["st-pick", "st-look", on && "on", !t.built && "soon"], role: "radio", "aria-checked": String(on),
           disabled: !t.built, title: t.built ? t.name : `${t.name}: not yet available`, data: { theme: t.id },
           on: { click: () => { if (t.built && !on) post("ui.set", { key: "ui.theme", value: t.id }); } } },
-          h("b", {}, t.name), h("small", {}, t.built ? (on ? "in use" : "built") : "not yet available"));
+          scene, h("b", {}, t.name), on || !t.built ? h("small", {}, on ? "in use" : "not yet available") : null);
       })));
   }
 
