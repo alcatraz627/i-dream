@@ -278,8 +278,7 @@ impl Daemon {
             unix_signal(SignalKind::terminate()).context("Failed to install SIGTERM handler")?;
 
         // Retention runs once a day on its own clock, so a daemon that never
-        // finds the machine idle (or is over its usage gate) still bounds its
-        // stores. The first tick fires at startup.
+        // finds the machine idle still bounds its stores. The first tick fires at startup.
         let mut timers = LoopTimers::new(check_interval);
         let mut last_extractor_retry = None;
         raise_file_limit();
