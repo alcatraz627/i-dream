@@ -285,7 +285,7 @@ enum SettingsExport {
         var whenRows: [[String: Any]] = [[
             "kind": "choice", "key": "idle.threshold_hours", "title": "Idle time before a cycle",
             "detail": "A cycle starts after you have been away this long. "
-                + (d.idle.override_hours == nil ? "Using the config file's \(hoursText(d.idle.configured_hours))." : "Overrides the config file's \(hoursText(d.idle.configured_hours))."),
+                + (d.idle.override_hours == nil || d.idle.override_hours == d.idle.configured_hours ? "This is the config file's value." : "The config file says \(hoursText(d.idle.configured_hours))."),
             "applies": applies("idle.threshold_hours"), "value": String(idle),
             "choices": (idleChoices + (idleChoices.contains(idle) ? [] : [idle])).map { ["value": String($0), "label": hours($0)] },
             "enabled": !busy, "reason": busy ? busyWhy as Any : NSNull(),

@@ -90,7 +90,8 @@ export function create(root, theme, api) {
     const only = (w) => st.states.size === 1 && st.states.has(w);
     const tone = { dead: "bad", stale: "warn" };
     fill(high,
-      ["dead", "stale", "idle"].map((w) => highlightChip({
+      // A state no source is in is said once, by its filter below.
+      ["dead", "stale", "idle"].filter((w) => sec.counts[w] || only(w)).map((w) => highlightChip({
         act: `only-${w}`, text: w, count: sec.counts[w], on: only(w), tone: sec.counts[w] ? tone[w] : null,
         title: only(w) ? "Show every source" : `Show only ${w} sources`,
         onClick: () => { st.states = only(w) ? new Set() : new Set([w]); st.cursor = 0; render(); api.changed(); },
@@ -111,7 +112,7 @@ export function create(root, theme, api) {
       h("span", { class: "fgroup", role: "group", "aria-label": "Kind" }, ["lane", "domain"].map((k) => filterChip({
         group: "kind", value: k, label: k, count: n.kinds[k], on: st.kinds.has(k),
         title: k === "lane" ? "Streams the daemon measures" : "Streams the reader reads", onClick: () => toggleSet(st.kinds, k),
-      })), any ? h("button", { class: "linkish clear", data: { act: "clear" }, on: { click: clearFilters } }, "clear") : null));
+      })), any ? h("button", { class: "linkish clear", data: { act: "clear" }, on: { click: clearFilters } }, icon("close", 11), "clear") : null));
   }
 
   function emptyLine() {
@@ -122,7 +123,7 @@ export function create(root, theme, api) {
   function renderBook() {
     const total = sec.sources.length + (st.states.has("retired") ? sec.retired.length : 0);
     fill(book,
-      h("div", { class: "ldg-cap" }, h("span", { class: "ldg-title" }, "Register of sources"),
+      h("div", { class: "ldg-cap" },
         h("span", { class: "n" }, rows.length === total ? `${total} sources` : `${rows.length} of ${total} sources`)),
       tableHead(COLUMNS),
       h("div", { class: "ldg-rows", role: "rowgroup" }, rows.map(entry)),
@@ -176,7 +177,7 @@ export function create(root, theme, api) {
     if (rd?.state === "failed") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-failed", data: { st: "failed" } }, h("b", {}, rd.why),
-        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, "Try again")));
+        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, icon("cycle", 13), "Try again")));
     } else if (rd?.state === "unavailable") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-absent", data: { st: "unavailable" } }, h("b", {}, rd.why), h("span", {}, "Install i-dream, then reopen this window")));

@@ -14,6 +14,9 @@ import { filterChip, highlightChip } from "./components/chip.js";
 import { idChip } from "./components/id-chip.js";
 import { openInClaude } from "./components/open-in-claude.js";
 
+/** A finding's kind as a card and its filter say it: Swift's words, by the kind the reader wrote. */
+let kindWords = {};
+const kindText = (k) => kindWords[k] ?? k.replace(/-/g, " ");
 const cardId = (cluster) => `cluster:${cluster}`;
 
 export function create(root, theme, api) {
@@ -98,13 +101,13 @@ export function create(root, theme, api) {
     const r = run();
     if (!r) { clear(high); return; }
     fill(high,
-      stat(r.forwarded, "clusters forwarded to naming"),
-      stat(r.named, "named findings"),
+      stat(r.forwarded, "clusters read"),
+      stat(r.named, r.named === 1 ? "finding" : "findings"),
       r.awaiting > 0 && r.pageURL
-        ? highlightChip({ act: "awaiting-page", text: "awaiting you, open the page", count: r.awaiting, tone: "warn", title: "Open the decision page",
+        ? highlightChip({ act: "awaiting-page", text: "waiting on you, open the page", count: r.awaiting, tone: "warn", title: "Open the decision page",
           onClick: () => bridge.post("openURL", { url: r.pageURL }) })
-        : stat(r.awaiting, "awaiting you"),
-      stat(r.noise.length, "named as noise"));
+        : stat(r.awaiting, "waiting on you"),
+      stat(r.noise.length, "set aside as noise"));
   }
 
   function renderTools() {
@@ -114,12 +117,12 @@ export function create(root, theme, api) {
     // Only the chips re-render; the field stays, so typing keeps its focus and caret.
     fill(chipsEl,
       h("span", { class: "fgroup", role: "group", "aria-label": "Kind" }, v.kinds.map((k) => filterChip({
-        group: "kind", value: k, label: k, count: n.kinds[k], on: st.kinds.has(k), mark: h("i", { class: ["rd-mark", `k-${k}`] }),
+        group: "kind", value: k, label: kindText(k), count: n.kinds[k], on: st.kinds.has(k), mark: h("i", { class: ["rd-mark", `k-${k}`] }),
         onClick: () => toggleSet(st.kinds, k),
       }))),
       h("span", { class: "fgroup", role: "group", "aria-label": "Domain" }, v.domains.map((d) => filterChip({
         group: "domain", value: d, label: d, count: n.domains[d], on: st.domains.has(d), onClick: () => toggleSet(st.domains, d),
-      })), any ? h("button", { class: "linkish clear", data: { act: "clear" }, on: { click: clearFilters } }, "clear") : null));
+      })), any ? h("button", { class: "linkish clear", data: { act: "clear" }, on: { click: clearFilters } }, icon("close", 11), "clear") : null));
   }
 
   function renderCards() {
@@ -140,22 +143,22 @@ export function create(root, theme, api) {
       class: "rd-face", "aria-expanded": String(open), data: { i: String(i) },
       on: {
         click: () => { st.cursor = i; toggle(c.cluster); },
-        mouseenter: () => api.hover(`${c.kind}: ${c.title}`),
+        mouseenter: () => api.hover(`${kindText(c.kind)}: ${c.title}`),
         mouseleave: () => api.hover(""),
       },
     },
-    h("span", { class: "rd-top" }, h("i", { class: ["rd-mark", `k-${c.kind}`] }), h("span", { class: "rd-kind" }, c.kind), stampFor(c)),
+    h("span", { class: "rd-top" }, h("i", { class: ["rd-mark", `k-${c.kind}`] }), h("span", { class: "rd-kind" }, kindText(c.kind)), stampFor(c)),
     h("span", { class: "rd-title" }, c.title),
     h("span", { class: "rd-why" }, c.why),
-    h("span", { class: "rd-evn" }, `${c.evidence.length} evidence ${c.evidence.length === 1 ? "row" : "rows"}${c.key ? ` · joined on ${c.keyText ?? c.key}` : ""}`));
+    h("span", { class: "rd-evn" }, `${c.evidence.length} evidence ${c.evidence.length === 1 ? "row" : "rows"}${c.key ? ` · about ${c.keyText ?? c.key}` : ""}`));
     return h("article", { class: ["rd-card", i === st.cursor && "cursor", open && "open", `k-${c.kind}`], role: "listitem", data: { id: cardId(c.cluster) } },
       face, open ? detail(c) : null,
       h("div", { class: "rd-foot" },
         c.awaiting && c.pageURL ? h("button", { class: "linkish rd-rule", data: { act: "rule-on-it" }, title: "Open the decision page",
-          on: { click: () => bridge.post("openURL", { url: c.pageURL }) } }, "Rule on it") : null,
+          on: { click: () => bridge.post("openURL", { url: c.pageURL }) } }, icon("external", 12), "Rule on it") : null,
         c.effect ? h("button", { class: "linkish", data: { act: "its-effect" }, title: "Open this slug in Landing",
-          on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "slug", value: c.key } } }) } }, "Its effect") : null,
-        idChip(c.cluster)));
+          on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "slug", value: c.key } } }) } }, icon("landing", 12), "Its effect") : null,
+        open ? idChip(c.cluster, { label: "id" }) : null));
   }
 
   function detail(c) {
@@ -174,12 +177,12 @@ export function create(root, theme, api) {
     const r = run();
     const rest = unnamedClusters(sec, filter());
     fill(after,
-      r?.note ? h("div", { class: "card rd-note" }, h("h3", { class: "rd-h" }, "the weekly agent's note on its own process"), h("p", {}, r.note)) : null,
+      r?.note ? h("div", { class: "card rd-note" }, h("h3", { class: "rd-h" }, "how the review went"), h("p", {}, r.note)) : null,
       r?.noise.length ? h("details", { class: "rd-fold", data: { fold: "noise" } },
-        h("summary", {}, `${r.noise.length} ${r.noise.length === 1 ? "cluster" : "clusters"} named as noise and dropped`),
+        h("summary", {}, `${r.noise.length} ${r.noise.length === 1 ? "cluster" : "clusters"} set aside as noise`),
         r.noise.map((n) => h("div", { class: "rd-fold-row" }, h("b", {}, n.title), h("span", {}, n.why)))) : null,
       rest.length ? h("details", { class: "rd-fold", data: { fold: "unnamed" } },
-        h("summary", {}, `${rest.length} recon ${rest.length === 1 ? "cluster" : "clusters"} found but not named this week`),
+        h("summary", {}, `${rest.length} more ${rest.length === 1 ? "cluster" : "clusters"} from the daily recon`),
         rest.map((c) => h("div", { class: "rd-fold-row" }, h("b", {}, c.summary), h("span", {}, c.meta)))) : null);
   }
 
@@ -191,7 +194,7 @@ export function create(root, theme, api) {
     if (rd?.state === "failed") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-failed", data: { st: "failed" } }, h("b", {}, rd.why),
-        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, "Try again")));
+        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, icon("cycle", 13), "Try again")));
     } else if (rd?.state === "unavailable") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-absent", data: { st: "unavailable" } }, h("b", {}, rd.why), h("span", {}, "Install i-dream, then reopen this window")));
@@ -267,7 +270,7 @@ export function create(root, theme, api) {
     setData(next) {
       if ("copy" in next) copy = next.copy;
       if ("meta" in next) meta = next.meta;
-      if ("reader" in next) sec = next.reader;
+      if ("reader" in next) { sec = next.reader; kindWords = sec?.kindWords ?? {}; }
       render();
     },
     show() { el.hidden = false; setShown("reader", true); keys.setPaneKeys(paneKeys); if (stale) render(); },

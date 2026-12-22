@@ -11,7 +11,6 @@ import * as snapshot from "./snapshot.js";
 import * as statusline from "./statusline.js";
 import * as sidebar from "./sidebar.js";
 import { setBroken } from "./pane-header.js";
-import { HINTS } from "./keys.js";
 import { stats, animate, reducedMotion, forceReduced } from "./scheduler.js";
 import { watchCount, observeResize } from "./observe.js";
 import * as flowPane from "./flow.js";
@@ -275,7 +274,7 @@ async function boot() {
   nav.onOpenIdReply((r) => search.idReply(r));
   window.app.search = search.api;
   window.app.searchOverlay = search;
-  nav.onNavigate((id) => { side.update({ pane: id }); statusline.setHint(HINTS[id] ?? (lists[id] ? HINTS.list : HINTS.work)); snapshot.changed(); });
+  nav.onNavigate((id) => { side.update({ pane: id }); snapshot.changed(); });
 
   const onPrefs = (p) => {
     // A different built look: the remount applies the preferences itself, under the new look.

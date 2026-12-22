@@ -6,6 +6,7 @@
 }
 
 :root[data-theme="star-atlas"] {
+  --gutter: 16px;
   --serif: "EB Garamond", "Iowan Old Style", Georgia, serif;
 }
 
@@ -301,7 +302,7 @@
   background: var(--surface);
   border: 1px solid var(--hair-2);
 }
-.ldg-book, .dcard, .rd-detail, .ln-book, .ls-book, .ch-book, .st-card {
+.ldg-book, .dcard, .ln-book, .ls-book, .ch-book, .st-card {
   background: var(--surface);
   border: 1px solid var(--hair-2);
   border-radius: 10px;

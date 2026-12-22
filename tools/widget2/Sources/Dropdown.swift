@@ -68,7 +68,8 @@ struct DropdownView: View {
             if let r = model.record {
                 strip(r)
                 nextLine(r)
-                sinceLine(r)
+                // The first open has nothing to compare against, so it says nothing.
+                if !r.since.first || !r.since.changes.isEmpty { sinceLine(r) }
                 if height != nil {
                     ScrollView { groups(r) }.frame(maxHeight: .infinity)
                 } else {
@@ -295,7 +296,7 @@ struct DropdownView: View {
             VStack(alignment: .trailing, spacing: 3) {
                 Button { withAnimation(Motion.slow) { model.requestRun(j) } } label: {
                     // Optional, so it reads as a link, not a call to action.
-                    Text("Run early").font(F.meta).foregroundStyle(P.fg2)
+                    Label("Run early", systemImage: "play").font(F.meta).foregroundStyle(P.fg2)
                 }
                 .buttonStyle(LitButton()).disabled(started != nil || model.confirmRun == j.name || busyNow)
                 .opacity(started != nil || model.confirmRun == j.name || busyNow ? 0.5 : 1)
@@ -401,15 +402,15 @@ struct DropdownView: View {
         if s.newLanded > 0 { parts.append("\(s.newLanded) landed") }
         if s.newAwaiting > 0 { parts.append("\(plural(s.newAwaiting, "more item")) waiting on you") }
         if s.movedEffects > 0 { parts.append(plural(s.movedEffects, "effect") + " moved") }
-        let lead = s.first ? "FIRST LOOK" : "SINCE YOU LAST LOOKED, \(ageText(s.ago).uppercased()) AGO"
-        let body = s.first ? "nothing to compare yet" : (parts.isEmpty ? "nothing moved" : parts.joined(separator: " · "))
+        let lead = s.first ? "NEW" : "SINCE YOU LAST LOOKED, \(ageText(s.ago).uppercased()) AGO"
+        let body = parts.isEmpty ? "nothing moved" : parts.joined(separator: " · ")
         let shown = s.changes.prefix(4)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(lead).font(F.label).tracking(0.6).foregroundStyle(P.fg3)
                 if s.changes.isEmpty {
                     Text(body).font(F.meta).foregroundStyle(s.anything ? P.fg : P.fg2).fixedSize(horizontal: false, vertical: true)
-                        .hint(s.first ? "The next open compares against this one" : "Changes since you last looked", help)
+                        .hint("Changes since you last looked", help)
                 }
             }
             ForEach(Array(shown)) { c in
@@ -681,7 +682,7 @@ private struct MenuFooter: View {
             Spacer(minLength: 6)
             // One line at a small size, cut to fit, so a hover never changes the
             // footer's height or pushes the panel wider than the window.
-            Text(help.text.isEmpty ? (model.record == nil ? "" : "Click a row to open it") : help.text)
+            Text(help.text)
                 .font(.system(size: 10)).italic().foregroundStyle(P.fg3)
                 .lineLimit(1).truncationMode(.tail).frame(minWidth: 0, alignment: .trailing)
         }

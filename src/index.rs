@@ -159,13 +159,13 @@ fn patterns(home: &Path, firings: &Firings, wake: &BTreeMap<String, String>, out
             &p.id,
             &p.text,
             format!(
-                "{} · {} · strength {:.2}, rank {} of {} · seen {} times, {} in the last 7 days",
-                p.category,
+                "{} · {} · strength {:.2}, rank {} of {} · seen {}, {} in the last 7 days",
+                p.category.replace('-', " "),
                 p.valence,
                 p.strength,
                 rank + 1,
                 rows.len(),
-                p.occurrences,
+                count(p.occurrences as usize, "time"),
                 p.last7
             ),
         );
@@ -259,7 +259,7 @@ fn reader(home: &Path, out: &mut Vec<Entry>) {
                 &n.title,
                 format!(
                     "{} · weekly review {}{} · {}",
-                    n.kind,
+                    kind_words(&n.kind),
                     run.week,
                     if on_page { "" } else { " · not put on the page" },
                     if n.why_repeats.is_empty() { &n.why } else { &n.why_repeats }
@@ -300,7 +300,7 @@ fn reader(home: &Path, out: &mut Vec<Entry>) {
         let mut e = entry(
             "evidence",
             &ev.id,
-            &ev.text,
+            if ev.domain == "seats" { seat_words(&ev.text) } else { ev.text.clone() },
             format!(
                 "{} · by {}{}{}",
                 ev.domain,
@@ -337,6 +337,44 @@ fn reader(home: &Path, out: &mut Vec<Entry>) {
         if !s("session_id").is_empty() { e.fields.insert("session", s("session_id")); }
         out.push(e);
     }
+}
+
+/// "1 evidence row", "3 evidence rows".
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What kind of finding it is, in the words the dashboard uses.
+fn kind_words(kind: &str) -> String {
+    match kind {
+        "structural-need" => "needs a mechanism".into(),
+        "repeat" => "came back".into(),
+        "drift" => "getting worse".into(),
+        k => k.replace('-', " "),
+    }
+}
+
+/// A sub-agent event for a person: "land worker seat (sonnet, persona none) ok"
+/// reads "Sub-agent finished: worker on sonnet, ok". A text in any other shape
+/// stays as it is.
+fn seat_words(text: &str) -> String {
+    let parsed = || {
+        let (head, rest) = text.split_once(" seat (")?;
+        let (inside, note) = rest.split_once(')')?;
+        let (kind, role) = head.split_once(' ')?;
+        let (model, _) = inside.split_once(", persona ")?;
+        let what = match kind {
+            "dispatch" => "Sub-agent started",
+            "land" => "Sub-agent finished",
+            "feedback" => "Sub-agent reviewed",
+            _ => return None,
+        };
+        let role = if role.is_empty() { "unnamed" } else { role };
+        let on = if model.is_empty() { String::new() } else { format!(" on {model}") };
+        let note = note.trim();
+        Some(format!("{what}: {role}{on}{}{note}", if note.is_empty() { "" } else { ", " }))
+    };
+    parsed().unwrap_or_else(|| text.to_string())
 }
 
 fn slugs(out: &mut Vec<Entry>) {
@@ -532,7 +570,7 @@ fn runs(home: &Path, jobs: &[crate::status::JobStatus], out: &mut Vec<Entry>) {
         let mut e = entry(
             "cycle",
             id,
-            if produced { "consolidation, produced something" } else { "consolidation, produced nothing" },
+            if produced { "Dream cycle found something new" } else { "Dream cycle found nothing new" },
             format!(
                 "{} sessions read · {} patterns · {} associations · {} insights · {} tokens",
                 n("sessions_analyzed"),
@@ -676,7 +714,7 @@ fn sessions_at(home: &Path, firings: &Firings, transcripts: &BTreeMap<String, St
             "session",
             &sid,
             session_title(&sid, transcripts.get(&sid), &mut projects),
-            format!("shown {} live item(s) between {} and {} UTC", items.len(), when(first), when(last)),
+            format!("shown {} between {} and {} UTC", count(items.len(), "live item"), when(first), when(last)),
         );
         e.at = DateTime::from_timestamp(last, 0);
         e.fields.insert("shown", items.len().to_string());
@@ -721,7 +759,7 @@ fn fill_from_evidence(firings: &Firings, transcripts: &BTreeMap<String, String>,
         }
     }
     for (slug, (ev, at, _)) in slugs {
-        let mut e = entry("slug", &slug, &slug, format!("named by {} evidence row(s); recorded fewer than twice, so it has no weekly trend", ev.len()));
+        let mut e = entry("slug", &slug, &slug, format!("named by {}; recorded fewer than twice, so it has no weekly trend", count(ev.len(), "evidence row")));
         e.at = at;
         e.fields.insert("total", ev.len().to_string());
         e.related = ev;
@@ -733,7 +771,7 @@ fn fill_from_evidence(firings: &Firings, transcripts: &BTreeMap<String, String>,
             "session",
             &sid,
             session_title(&sid, transcripts.get(&sid), &mut names),
-            format!("named by {} evidence row(s){}; i-dream showed it nothing live", ev.len(),
+            format!("named by {}{}; i-dream showed it nothing live", count(ev.len(), "evidence row"),
                 if projects.is_empty() { String::new() } else { format!(" in {}", projects.into_iter().collect::<Vec<_>>().join(", ")) }),
         );
         e.at = at;
@@ -849,6 +887,15 @@ fn add_feedback(home: &Path, firings: &Firings, transcripts: &BTreeMap<String, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sub_agent_event_reads_in_words() {
+        assert_eq!(seat_words("land worker seat (sonnet, persona none) ok"), "Sub-agent finished: worker on sonnet, ok");
+        assert_eq!(seat_words("dispatch reviewer seat (opus, persona skeptic) "), "Sub-agent started: reviewer on opus");
+        assert_eq!(seat_words("feedback worker seat (sonnet, persona none) fixed (twice)"), "Sub-agent reviewed: worker on sonnet, fixed (twice)");
+        assert_eq!(seat_words("land  seat (, persona none) "), "Sub-agent finished: unnamed");
+        assert_eq!(seat_words("a note about a seat (any)"), "a note about a seat (any)");
+    }
 
     #[test]
     fn sessions_and_intentions_carry_what_was_said_back() {

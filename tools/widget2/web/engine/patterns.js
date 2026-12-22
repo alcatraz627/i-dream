@@ -67,7 +67,7 @@ export function create(root, theme, api) {
   root.append(el);
 
   const hdr = header.mount(head, "patterns", { changed: api.changed });
-  const cam = createCamera(() => drawMain(), (fn, ms) => api.animate(fn, ms));
+  const cam = createCamera(() => drawMain(), (fn, ms) => api.animate(fn, ms), T.spread);
   const ptr = bindPointer(over, cam, g, { hover: (i) => setHover(i), click: (i) => (i >= 0 ? select(i, { fly: true }) : select(-1)) });
   const unResize = api.observeResize(stage, () => resize());
   const ctl = T.controls?.(stage, {
@@ -120,9 +120,10 @@ export function create(root, theme, api) {
         on: { click: () => openId(hl.strongest.id) } }, icon("insights", 12), hl.strongest.text) : null,
       hl.reinforced ? h("button", { class: "chip chip-btn", title: "Open the most reinforced pattern", data: { act: "reinforced" },
         on: { click: () => openId(hl.reinforced.id) } }, "↗ ", hl.reinforced.text) : null,
-      h("button", { class: ["chip", "chip-btn", on && "on"], "aria-pressed": String(on), title: "Show only worsening patterns", data: { act: "worsening" },
+      // Nothing worsening is said once, by the filter below.
+      hl.worsening || on ? h("button", { class: ["chip", "chip-btn", on && "on"], "aria-pressed": String(on), title: "Show only worsening patterns", data: { act: "worsening" },
         on: { click: () => { st.trends = on ? new Set() : new Set(["worsening"]); refilter(); api.changed(); } } },
-        "worsening", h("b", {}, String(hl.worsening))),
+        "worsening", h("b", {}, String(hl.worsening))) : null,
       h("span", { class: "stat" }, h("b", {}, String(hl.unlinked)), "drawn patterns with no link"));
   }
 
@@ -142,7 +143,7 @@ export function create(root, theme, api) {
       h("div", { class: "fgroup", role: "group", "aria-label": "Category" }, sec.categories.map((c) =>
         chip("cat", c, T.wingName(c), n.cats[c], st.cats.has(c), `var(--c-${c})`))),
       h("div", { class: "fgroup", role: "group", "aria-label": "Trend" }, sec.trends.map((t) => chip("trend", t, t, n.trends[t], st.trends.has(t))),
-        any ? h("button", { class: "linkish clear", data: { act: "clear" }, on: { click: () => clearFilters() } }, "clear") : null));
+        any ? h("button", { class: "linkish clear", data: { act: "clear" }, on: { click: () => clearFilters() } }, icon("close", 11), "clear") : null));
   }
 
   function clearFilters() {
@@ -206,10 +207,10 @@ export function create(root, theme, api) {
       h("h3", { class: "desk-h" }, "Neighbours", h("span", { class: "n" }, String(nlist.length))),
       nlist.length
         ? h("div", { class: "nlist", data: { group: "neighbours" } }, (st.nAll ? nlist : nlist.slice(0, NEIGHBOURS_SHOWN)).map((j) => row(node(j), `×${g.nbr[st.sel].get(j).assoc.size} · rank ${node(j).rank}`)))
-        : h("div", { class: "empty-line" }, "No threads yet. A loose card waits for a second sighting."),
+        : h("div", { class: "empty-line" }, "No linked patterns yet"),
       nlist.length > NEIGHBOURS_SHOWN ? h("button", { class: "linkish more", data: { act: "neighbours-more" },
         on: { click: () => { st.nAll = !st.nAll; renderCard(); } } }, st.nAll ? "fewer" : `${nlist.length - NEIGHBOURS_SHOWN} more`) : null,
-      h("h3", { class: "desk-h" }, "Cross-references", h("span", { class: "n" }, String(as.length))),
+      as.length ? h("h3", { class: "desk-h" }, "Cross-references", h("span", { class: "n" }, String(as.length))) : null,
       shownX.map((a) => xref(a, n)),
       as.length > XREF_SHOWN ? h("button", { class: "linkish more", data: { act: "xref-more" },
         on: { click: () => { st.xrefAll = !st.xrefAll; renderCard(); } } }, st.xrefAll ? "fewer" : `${as.length - XREF_SHOWN} more`) : null);
@@ -230,8 +231,8 @@ export function create(root, theme, api) {
       a.rule ? h("span", { class: "rule" }, h("b", {}, "Suggested rule: "), a.rule) : null,
       h("div", { class: "members" }, others.map((j) => h("button", { class: "mem", data: { id: node(j).id, i: String(j) }, title: node(j).text,
         style: { "--c": `var(--c-${node(j).category})` }, on: { click: () => select(j, { fly: true }) } }, h("i"), shortText(node(j).text, 44)))),
-      h("div", { class: "meta" }, h("span", {}, `${a.confidence.toFixed(2)} confidence`), h("span", {}, `${a.size} cards`),
-        a.promoted ? h("span", { class: "pro" }, "PROMOTED") : null));
+      h("div", { class: "meta" }, h("span", {}, `${a.confidence.toFixed(2)} confidence`), h("span", {}, `${a.size} patterns`),
+        a.promoted ? h("span", { class: "pro" }, "promoted") : null));
   }
 
   // ---- selection, cursor, hover ----

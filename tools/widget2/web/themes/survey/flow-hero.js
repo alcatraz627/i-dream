@@ -16,7 +16,7 @@ function ridge(points) {
 export const flowHero = {
   mount(el) {
     el.classList.add("survey-profile");
-    const heading = h("div", { class: "survey-section" }, "Section A to A′");
+    const heading = h("div", { class: "survey-section" }, "From signals to effect");
     const profile = s("svg", { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, preserveAspectRatio: "none", "aria-hidden": "true" });
     const stakes = h("div", { class: "survey-stakes" });
     el.append(profile, heading, stakes);
@@ -59,13 +59,13 @@ export const flowHero = {
           b.classList.toggle("edge-r", i >= stages.length - 2);
           b.classList.toggle("dry", st.key === "landed" && st.n === 0);
           // The mock's chips under a stage name: nothing armed yet, and whether the fixes beat no fix.
-          const state = st.key === "landed" && st.n === 0 ? "dry" : st.key === "effect" ? (st.state ?? "") : "";
+          const state = st.key === "landed" && st.n === 0 ? "none yet" : st.key === "effect" ? (st.state ?? "") : "";
           fill(b,
             h("span", { class: "survey-reading" },
               h("span", { class: "lab" }, st.noun),
               h("span", { class: "num", data: { role: "headline" } }, st.n)),
             h("span", { class: "cap" }, st.key === "associations" ? "Links" : st.name),
-            state ? h("span", { class: ["stake-state", st.key === "effect" ? "unmeasured" : state] }, state) : null,
+            state ? h("span", { class: ["stake-state", st.key === "effect" ? "unmeasured" : "dry"] }, state) : null,
             h("span", { class: "pop", role: "presentation" },
               h("b", {}, `${st.name} · ${st.n} ${st.noun}`),
               st.lines.map((line) => h("span", { class: "pop-line" }, line)),

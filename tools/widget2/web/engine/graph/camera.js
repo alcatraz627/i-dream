@@ -2,7 +2,8 @@
 // about a point. Moves tween through the engine's frame scheduler, so a
 // hidden pane or reduced motion jumps straight to the end.
 
-export function createCamera(onChange, animate) {
+/** `spread` is how far a look draws around a mark, in map units, so a fit keeps that ground in view. */
+export function createCamera(onChange, animate, spread = 0) {
   const cam = { x: 0, y: 0, k: 1, W: 0, H: 0 };
   let tween = null;
 
@@ -31,7 +32,7 @@ export function createCamera(onChange, animate) {
   function fitTarget(pts) {
     if (!pts.length || !cam.W) return null;
     const b = bounds(pts);
-    const k = Math.max(0.2, Math.min(3, (cam.W - 60) / (b.x1 - b.x0 + 40), (cam.H - 70) / (b.y1 - b.y0 + 60)));
+    const k = Math.max(0.2, Math.min(3, (cam.W - 60) / (b.x1 - b.x0 + 40 + 2 * spread), (cam.H - 70) / (b.y1 - b.y0 + 60 + 2 * spread)));
     return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 - 8, k };
   }
   /** The zoom `fit` uses, so a look can offer steps of it (0 when there is nothing to fit). */

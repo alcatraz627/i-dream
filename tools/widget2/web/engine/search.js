@@ -212,8 +212,7 @@ export function create(root, api) {
     } else if (failed || s?.state === "failed") {
       note.classList.add("warn");
       note.title = s?.error ?? String(failed?.message ?? "");
-      note.append(h("span", {}, "index unavailable ·"),
-        h("button", { class: "linkish", data: { act: "index-retry" }, on: { click: () => index.retry() } }, "Try again"));
+      note.append(        h("button", { class: "linkish", data: { act: "index-retry" }, on: { click: () => index.retry() } }, icon("cycle", 12), "Try again"));
     } else {
       note.title = "";
     }
@@ -224,8 +223,8 @@ export function create(root, api) {
     const s = indexState();
     const failed = index.failure();
     if (failed || s?.state === "failed") {
-      return h("p", { class: "so-empty warn", data: { st: "index-failed" } },
-        `The index could not be read, so there is nothing to search: ${String(s?.error ?? failed?.message ?? "").slice(0, 200)}`);
+      return h("p", { class: "so-empty warn", data: { st: "index-failed" }, title: String(s?.error ?? failed?.message ?? "").slice(0, 200) },
+        "Search did not load");
     }
     waitSince ??= performance.now();
     const left = 1000 - (performance.now() - waitSince);

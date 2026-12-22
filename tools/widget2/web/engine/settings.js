@@ -70,7 +70,7 @@ export function create(root, theme, api) {
     if (!sec) return;
     if (sec.error) {
       status.append(h("div", { class: "st-error", data: { st: "failed" }, role: "alert" }, h("b", {}, sec.error),
-        !sec.loaded ? h("button", { class: "btn", data: { act: "settings-retry" }, on: { click: () => post("settings.load") } }, "Try again") : null));
+        !sec.loaded ? h("button", { class: "btn", data: { act: "settings-retry" }, on: { click: () => post("settings.load") } }, icon("cycle", 13), "Try again") : null));
     } else if (sec.busy) {
       status.append(h("div", { class: "busy", data: { st: "busy" } }, h("i", { class: "busy-dot" }), sec.busy));
     } else if (sec.notice) {
@@ -87,7 +87,7 @@ export function create(root, theme, api) {
       const busy = !!sec.busy;
       status.append(h("div", { class: "st-pending", data: { st: "pending" } }, icon("cycle", 14), h("span", {}, sec.pending.text),
         h("button", { class: "btn", data: { act: "restart" }, disabled: busy, title: busy ? "Wait for the current change to finish" : "Restart so the change takes effect",
-          on: { click: () => post("settings.restartDaemon") } }, "Restart daemon")));
+          on: { click: () => post("settings.restartDaemon") } }, icon("cycle", 13), "Restart daemon")));
     }
   }
 
@@ -198,7 +198,7 @@ export function create(root, theme, api) {
         w.cli ? h("p", { class: "st-path" }, w.cli) : null,
         w.openLog ? h("p", { class: "st-path" }, w.openLog) : null),
       h("button", { class: "btn st-forget", data: { act: "forget" }, title: "Reset what counts as new since you last looked",
-        on: { click: () => post("lastLook.forget") } }, "Forget my last look"),
+        on: { click: () => post("lastLook.forget") } }, icon("clock", 13), "Forget my last look"),
     ]);
   }
 

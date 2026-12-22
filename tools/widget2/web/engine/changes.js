@@ -3,7 +3,7 @@
 // last looked" strip, kept as history. Swift keeps the history and says which
 // rows are still unseen; the page lists them and follows each row's dive.
 
-import { h, clear, fill } from "./dom.js";
+import { h, clear, fill, icon } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
 import * as header from "./pane-header.js";
@@ -60,7 +60,7 @@ export function create(root, theme, api) {
     if (rd?.state === "failed") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-failed", data: { st: "failed" } }, h("b", {}, rd.why),
-        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, "Try again")));
+        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, icon("cycle", 13), "Try again")));
     } else if (rd?.state === "unavailable") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-absent", data: { st: "unavailable" } }, h("b", {}, rd.why), h("span", {}, "Install i-dream, then reopen this window")));

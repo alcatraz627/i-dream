@@ -6,7 +6,8 @@ function waypoint(row, i, key) {
   return h(c.dest ? "button" : "div", {
     class: ["trail-point",
       key === "landing" && ["chole", `st-${c.state}`].join(" "),
-      key === "effect" && (c.dest ? "ceff" : "ceff none"), `trail-${key}`, `tone-${c.tone ?? "none"}`, shape && `mark-${shape}`],
+      key === "effect" && (c.dest ? "ceff" : "ceff none"), `trail-${key}`, `tone-${c.tone ?? "none"}`, shape && `mark-${shape}`,
+      key === "effect" && c.delta != null && (c.delta > 0 ? "up" : c.delta < 0 ? "down" : "flat")],
     data: { row: i, cell: key },
     title: key === "finding" ? c.text : c.sub,
   }, h("i", { "aria-hidden": "true" }), h("span", {},

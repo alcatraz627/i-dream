@@ -3,12 +3,12 @@
 // own index and routes the dive, here or to a native pane; an item with no
 // pane opens in the search's card.
 
-import { h } from "../dom.js";
+import { h, icon } from "../dom.js";
 import * as bridge from "../bridge.js";
 import * as nav from "../nav.js";
 
 export function idChip(id, { label } = {}) {
-  const copy = h("button", { class: "idchip-copy", title: "Copy the id", "aria-label": `Copy ${id}`, data: { act: "copy-id" } }, "copy");
+  const copy = h("button", { class: "idchip-copy", title: "Copy the id", "aria-label": `Copy ${id}`, data: { act: "copy-id" } }, icon("copy", 12));
   copy.addEventListener("click", () => {
     bridge.post("copy", { text: id });
     copy.textContent = "copied";

@@ -1,17 +1,22 @@
-// The keyboard, in one table per pane. The same table writes the status
-// line's hint, so a key the line names is a key that works. Precedence
+// The keyboard, in one table per pane. The same table writes the Keys rows
+// in each pane's help, so a key the help names is a key that works. Precedence
 // (SPEC.md §2.5.1): ⌘ keys belong to the native menus; a text field keeps
 // its keys; a focused control group owns its arrows and Return; the pane
 // owns the rest, and j k always move the pane cursor.
 
-export const HINTS = {
-  flow: "j k cycles · return loads · tab stages and chain · esc clears · ⌘F search · ⌘1-5 panes",
-  patterns: "/ search · j k list · arrows walk links · return opens · ⌥ arrows pan · ⌘= ⌘- ⌘0 zoom · f first category · esc clears",
-  work: "j k move · return opens · esc backs out · / search · f first filter · ⌘F · ⌘1-5",
-  list: "j k move · return opens · esc backs out · / search · f first chip · ⌘[ back · ⌘F",
-  changes: "click opens where it happened · ⌘F",
-  settings: "tab moves between controls · return saves a number · esc leaves a field · ⌘F · ⌘1-5",
+const EVERYWHERE = [["⌘F", "search everything"], ["⌘1-5", "change pane"], ["⌘[", "back"]];
+const ROWS = [["j k", "move"], ["return", "open"], ["esc", "back out"], ["/", "search this pane"], ["f", "first filter"]];
+const KEYS = {
+  flow: [["j k", "step through cycles"], ["return", "open the cycle"], ["tab", "stages, then findings"], ["esc", "clear"]],
+  patterns: [["j k", "move in the list"], ["arrows", "follow links"], ["return", "open"], ["⌥ arrows", "pan"], ["⌘= ⌘- ⌘0", "zoom"],
+    ["/", "search this pane"], ["f", "first category"], ["esc", "clear"]],
+  ledger: ROWS, reader: ROWS, landing: ROWS,
+  changes: [],
+  settings: [["tab", "next control"], ["return", "save a number"], ["esc", "leave a field"]],
 };
+
+/** The keys that work on a pane, as [key, what it does]; the lists share one set. */
+export const keysFor = (paneId) => [...(KEYS[paneId] ?? ROWS), ...EVERYWHERE];
 
 let paneKeys = null;
 let overlay = null;

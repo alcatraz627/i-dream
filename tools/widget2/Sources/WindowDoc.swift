@@ -265,19 +265,19 @@ final class WindowDoc {
     }
 
     static func kindWord(_ c: CycleMark) -> String {
-        c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle consolidation" : (c.produced ? "cycle" : "idle cycle")
+        c.kind == "reader" ? "reader run" : (c.produced ? "cycle" : "idle cycle")
     }
 
     static func cycle(_ c: CycleMark) -> [String: Any] {
         let f = DateFormatter(); f.dateFormat = "EEE d MMM HH:mm"
         let h = DateFormatter(); h.dateFormat = "EEE HH:mm"
         let s = DateFormatter(); s.dateFormat = "HH:mm"
-        let what = c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle consolidation" : (c.produced ? "cycle, produced" : "cycle, idle")
+        let what = c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle cycle" : (c.produced ? "cycle, produced" : "cycle, idle")
         let lines: [[String]] = c.lines.map { l in
             guard let cut = l.range(of: "  ") else { return ["", l] }
             return [String(l[..<cut.lowerBound]), String(l[cut.upperBound...]).trimmingCharacters(in: .whitespaces)]
         }
-        let title = c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle consolidation" : "dream cycle"
+        let title = c.kind == "reader" ? "reader run" : c.kind == "consolidation" ? "idle cycle" : "dream cycle"
         return ["id": c.id, "t": ms(c.at), "kind": c.kind, "produced": c.produced, "depth": c.depth,
                 "stamp": s.string(from: c.at), "title": "\(title) · \(f.string(from: c.at))",
                 "hover": "\(h.string(from: c.at)) · \(what) · \(c.lines.first ?? "")",
@@ -325,9 +325,9 @@ final class WindowDoc {
                   age(parseDate(r.runs.first?.at).map { r.now.timeIntervalSince($0) }, "latest weekly run"),
                   ["items the weekly run put on a page for you", "\(r.filed.count) filed as proposals from your answers" + (r.filed.isEmpty ? "" : ": " + r.filedStatusLine), "\(r.awaitingItems) still waiting on you"],
                   Dive(pane: .reader)),
-            stage("landed", "Landed", landedIn.count, "armed", true,
-                  age(r.armed.compactMap { parseDate($0.ts) }.max().map { r.now.timeIntervalSince($0) }, "latest gate armed"),
-                  ["gates armed from your answers", "\(r.interventions.live) live nudges overall"],
+            stage("landed", "Landed", landedIn.count, "hooks on", true,
+                  age(r.armed.compactMap { parseDate($0.ts) }.max().map { r.now.timeIntervalSince($0) }, "latest hook switched on"),
+                  ["hooks your answers switched on", "\(r.interventions.live) live nudges overall"],
                   Dive(pane: .landing)),
             stage("effect", "Effect", r.fixes.dropped, "of \(r.fixes.judged) fixes", false,
                   // One number alone reads as success; the verdict beside it says whether it is.
@@ -415,7 +415,7 @@ final class WindowDoc {
             "retired": r.retired.map(source),
             "healths": Health.allCases.map(\.rawValue),
             "counts": ["dead": r.dead.count, "stale": r.count(.stale), "idle": r.count(.idle), "retired": r.retired.count],
-            "busiest": busiest.map { ["id": $0.id, "text": "busiest: \($0.id), \($0.events ?? 0) events"] } ?? NSNull(),
+            "busiest": busiest.map { ["id": $0.id, "text": "busiest: \($0.id), \(($0.events ?? 0).formatted()) events"] } ?? NSNull(),
             "oldest": oldest.map { ["id": $0.id, "text": "oldest write: \($0.id), \(ageText($0.writtenAge))"] } ?? NSNull(),
             "retiredNote": r.retired.isEmpty ? NSNull() : "\(plural(r.retired.count, "retired source")) collapsed: \(r.retired.map(\.id).joined(separator: ", "))",
         ]
@@ -455,12 +455,12 @@ final class WindowDoc {
                         "meta": "\(ev?.provenance ?? "?") · \(ageText(age)) ago\(ev?.project.map { " · \($0)" } ?? "")"]
             }
             var landing: Any = NSNull()
-            if fd.awaiting { landing = ["word": "awaiting you", "tone": "wait"] }
+            if fd.awaiting { landing = ["word": "waiting on you", "tone": "wait"] }
             else if let o = fd.outcome { landing = ["word": landingWord(o, status: fd.proposalStatus), "tone": sevWord(landingSev(o, status: fd.proposalStatus))] }
             return [
                 "id": fd.id, "cluster": fd.cluster, "week": fd.week, "kind": fd.kind, "title": fd.title, "why": fd.why,
                 "key": fd.key ?? NSNull(), "keyText": fd.key.map(keyText) ?? NSNull(), "domains": fd.joinedDomains, "evidence": evidence,
-                "joinLine": fd.key.map { "joined on: \(keyText($0)) across \(fd.joinedDomains.joined(separator: ", "))" } ?? NSNull(),
+                "joinLine": fd.key.map { "linked by \(keyText($0)) across \(fd.joinedDomains.joined(separator: ", "))" } ?? NSNull(),
                 "change": (fd.target != nil && fd.change != nil) ? "\(fd.target!): \(fd.change!)" : NSNull(),
                 "awaiting": fd.awaiting, "pageURL": fd.awaiting ? (fd.pageURL?.absoluteString ?? NSNull()) : NSNull(),
                 "landing": landing, "effect": fd.key.map { slugs.contains($0) } ?? false,
@@ -474,6 +474,7 @@ final class WindowDoc {
             "latest": r.runs.first?.week ?? NSNull(),
             "recon": recon,
             "findings": findings,
+            "kindWords": Dictionary(r.findings.map { ($0.kind, findingKind($0.kind)) }, uniquingKeysWith: { a, _ in a }),
             "clusters": r.reconClusters.map { c in
                 ["id": c.id, "kind": c.kind, "summary": c.summary,
                  "meta": "\(c.kind) · \(plural(c.evidence.count, "evidence row")) · \(c.domains.joined(separator: ", ")) · score \(String(format: "%.1f", c.score))"]
@@ -498,7 +499,7 @@ final class WindowDoc {
                 "slug": e.slug, "total": e.total, "last7": e.last7, "prior7": e.prior7, "delta": e.delta,
                 "move": "\(e.delta > 0 ? "+" : "")\(e.delta)",
                 "last": age.map { ageText($0) } ?? NSNull(), "lastTip": age.map { "Last event \(absoluteTime(age: $0, now: r.now))" } ?? NSNull(),
-                "credit": e.landing ?? e.recentLanding ?? "unattributed", "credited": e.landing != nil,
+                "credit": e.landing ?? e.recentLanding ?? "no fix behind it", "credited": e.landing != nil,
                 "gate": e.gateCandidate, "groups": groups,
                 "summary": "\(e.slug): \(e.total) atone events in all; \(e.prior7) the week before, \(e.last7) this week.",
                 "named": f.map { "The reader named it: \($0.title) (\($0.week))." } ?? NSNull(),
@@ -509,7 +510,7 @@ final class WindowDoc {
             "effect": ["word": r.fixVerdict.word, "sev": sevWord(r.fixVerdict.sev),
                        "fixed": [r.fixes.dropped, r.fixes.judged], "unfixed": [r.unfixed.dropped, r.unfixed.judged]] as [String: Any],
             "weeks": r.atoneWeeks.map { ["week": $0.week, "count": $0.count] as [String: Any] },
-            "interventions": "\(i.live) live nudges · \(i.candidate) candidates · \(i.shadow) in shadow · \(i.fired_7d) matched in the last 7 days",
+            "interventions": "\(i.live) live nudges · \(i.candidate) waiting for approval · \(i.shadow) only counted · \(i.fired_7d) matched in the last 7 days",
             "armed": r.armed.count,
             "filed": r.filed.count,
             "filedLine": r.filed.isEmpty ? NSNull() : "Filed proposals now: \(r.filedStatusLine)",
@@ -543,7 +544,7 @@ final class WindowDoc {
     /// One row of the landing chain: the finding, where it landed, what moved.
     /// Each cell carries its state and where it leads, as `ChainRow` decides today.
     static func chainRow(_ r: Record, _ f: Finding) -> [String: Any] {
-        let finding: [String: Any] = ["text": f.title, "sub": "\(f.kind) · \(f.week)", "kind": f.kind,
+        let finding: [String: Any] = ["text": f.title, "sub": "\(findingKind(f.kind)) · \(f.week)", "kind": f.kind,
                                       "dest": ["dive": diveDict(Dive(pane: .reader, scope: .cluster(f.cluster)))]]
         var landing: [String: Any]
         if let o = f.outcome {
@@ -551,7 +552,7 @@ final class WindowDoc {
                        "sub": answeredText(r, f), "tone": sevWord(landingSev(o, status: f.proposalStatus)),
                        "dest": ["dive": diveDict(Dive(pane: .landing))]]
         } else if f.awaiting, let url = f.pageURL {
-            landing = ["state": "awaiting", "text": "awaiting you", "sub": "opens the page",
+            landing = ["state": "awaiting", "text": "waiting on you", "sub": "opens the page",
                        "tone": "wait", "dest": ["url": url.absoluteString]]
         } else {
             landing = ["state": f.pageSlug == nil ? "never-paged" : "page-closed", "text": "not landed",
@@ -560,13 +561,13 @@ final class WindowDoc {
         }
         var effect: [String: Any]
         if let e = r.effects.first(where: { $0.slug == f.key }) {
-            let credit = e.landing != nil ? "credited" : e.recentLanding != nil ? "too soon to credit" : "unattributed"
+            let credit = e.landing != nil ? "after a fix" : e.recentLanding != nil ? "fix is new" : "no fix yet"
             effect = ["state": "measured", "delta": e.delta, "text": "\(e.delta > 0 ? "+" : "")\(e.delta) this week",
-                      "sub": "\(e.last7) vs \(e.prior7), \(credit)",
+                      "sub": "\(e.prior7) then \(e.last7), \(credit)",
                       "tone": e.landing == nil ? "none" : (e.delta < 0 ? "ok" : "warn"),
                       "dest": ["dive": diveDict(Dive(pane: .landing, scope: .slug(e.slug)))]]
         } else {
-            effect = ["state": "none", "text": "no slug to measure", "sub": f.key.map { "joined on \(keyText($0))" } ?? "",
+            effect = ["state": "none", "text": "nothing to count", "sub": f.key.map { "about \(keyText($0))" } ?? "",
                       "tone": "none", "dest": NSNull()]
         }
         return ["id": f.id, "finding": finding, "landing": landing, "effect": effect]
@@ -681,7 +682,7 @@ extension Record {
     /// "Since you last looked 3h ago: a new reader run, 2 effects moved."
     var sinceSentence: String {
         let s = since
-        if s.first { return "First look: nothing to compare yet." }
+        if s.first { return "" }
         var parts: [String] = []
         if s.newRun { parts.append("a new reader run") }
         if s.newClusters > 0 { parts.append(plural(s.newClusters, "new cluster")) }
@@ -696,11 +697,11 @@ extension Record {
     /// Full cycles in the seven days before now: what the caption and the Flow stamp count.
     var weekCycles: [CycleMark] { cycles.filter { $0.kind == "cycle" && $0.at >= now.addingTimeInterval(-7 * 86400) } }
 
-    /// The line under the cycle track. It names no marks: each look's legend does.
+    /// The line under the cycle track. The marks are each look's legend's to name.
     var flowCaption: String {
         let week = weekCycles
         let prod = week.filter(\.produced).count
         let idle = idleNow ? " · the latest cycle, \(ageText(lastCycle.map { now.timeIntervalSince($0) })) ago, was idle" : ""
-        return "\(plural(week.count, "full cycle")) in 7 days, \(prod) productive\(idle) · reader runs and idle cycles are marked in the legend"
+        return "\(plural(week.count, "full cycle")) in 7 days, \(prod) productive\(idle)"
     }
 }

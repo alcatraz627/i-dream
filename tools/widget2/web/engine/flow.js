@@ -4,7 +4,7 @@
 // this file owns the state (range, picked cycle, cursor), the keys, and
 // what every click and Return leads to.
 
-import { h, clear, fill } from "./dom.js";
+import { h, clear, fill, icon } from "./dom.js";
 import * as bridge from "./bridge.js";
 import * as keys from "./keys.js";
 import * as header from "./pane-header.js";
@@ -126,7 +126,7 @@ export function create(root, theme, api) {
     const rows = chainRows(flow).slice(0, chainShown), total = flow.chainTotal;
     fill(chainHead, "Landing", h("span", { class: "n" }, total > rows.length ? `the first ${rows.length} of ${total} findings` : `${total} ${total === 1 ? "finding" : "findings"}`),
       total > rows.length ? h("button", { class: "linkish all", data: { act: "all-landing" },
-        on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "none" } } }) } }, `All ${flow.chainTotal} in Landing`) : null);
+        on: { click: () => api.follow({ dive: { pane: "landing", scope: { kind: "none" } } }) } }, icon("landing", 12), `All ${flow.chainTotal} in Landing`) : null);
     // The look's own rows come back before it draws: it may not know they were taken out for the "no findings" line.
     if (rows.length && chainKept) { chainEl.replaceChildren(...chainKept); chainKept = null; }
     ch.update(rows);
@@ -158,7 +158,7 @@ export function create(root, theme, api) {
     if (rd?.state === "failed") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-failed", data: { st: "failed" } }, h("b", {}, rd.why),
-        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, "Try again")));
+        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, icon("cycle", 13), "Try again")));
     } else if (rd?.state === "unavailable") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-absent", data: { st: "unavailable" } }, h("b", {}, rd.why), h("span", {}, "Install i-dream, then reopen this window")));

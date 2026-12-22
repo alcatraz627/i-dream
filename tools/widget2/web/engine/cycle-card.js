@@ -15,7 +15,7 @@ export function mount(el, api) {
         h("div", { class: "cc-head" }, icon(c.kind === "reader" ? "reader" : "moon", 13), h("b", {}, c.title),
           h("span", { class: ["cc-verdict", c.produced ? "yes" : "no"] }, h("i", { class: "d" }), c.produced ? "produced" : "idle")),
         h("dl", { class: "cc-lines" }, c.lines.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
-        c.dive ? h("button", { class: "linkish cc-open", data: { act: "open-run" }, on: { click: () => api.follow({ dive: c.dive }) } }, "Open this run in Reader") : null,
+        c.dive ? h("button", { class: "linkish cc-open", data: { act: "open-run" }, on: { click: () => api.follow({ dive: c.dive }) } }, icon("reader", 12), "Open this run in Reader") : null,
       );
     },
     destroy() { box.remove(); },

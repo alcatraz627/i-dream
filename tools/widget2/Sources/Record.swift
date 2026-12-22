@@ -211,14 +211,34 @@ struct Finding: Identifiable {
 /// What a landed answer is called on a row. A filed proposal says where it
 /// stands, because "filed" alone reads as unbuilt long after it is done.
 func landingWord(_ outcome: String, status: String?) -> String {
-    guard let status, ["filed", "already-filed"].contains(outcome) else { return outcome }
+    guard let status, ["filed", "already-filed"].contains(outcome) else { return outcomeWord(outcome) }
     return "proposal \(status)"
 }
 
-/// Green once the fix is built, amber while the proposal is still open, grey
-/// when it was turned down or replaced.
+/// An outcome as the reader wrote it, in a person's words.
+func outcomeWord(_ outcome: String) -> String {
+    switch outcome {
+    case "recheck-closed": "closed on recheck"
+    case "triage-kept": "kept in triage"
+    case "already-filed": "already filed"
+    default: outcome.replacingOccurrences(of: "-", with: " ")
+    }
+}
+
+/// What kind of finding it is, in a person's words.
+func findingKind(_ kind: String) -> String {
+    switch kind {
+    case "structural-need": "needs a mechanism"
+    case "repeat": "came back"
+    case "drift": "getting worse"
+    default: kind.replacingOccurrences(of: "-", with: " ")
+    }
+}
+
+/// Green once a fix is in place, amber while the proposal is still open, grey
+/// when nothing was built: declined, only noted, turned down or replaced.
 func landingSev(_ outcome: String, status: String?) -> Sev {
-    guard ["filed", "already-filed"].contains(outcome) else { return .ok }
+    guard ["filed", "already-filed"].contains(outcome) else { return outcome == "armed" ? .ok : .none }
     switch status {
     case "done": return .ok
     case "open": return .wait
@@ -656,7 +676,7 @@ enum RecordBuilder {
                     // Only a mistake that came up less can be a credit to its fix.
                     if sl.delta7 < 0 { landing = fix } else { recent = fix + (sl.delta7 > 0 ? ", up since" : ", no change") }
                 }
-                else { recent = "\(o) \(ageText(at.map { now.timeIntervalSince($0) })) ago, too soon to credit" }
+                else { recent = "\(outcomeWord(o)) \(ageText(at.map { now.timeIntervalSince($0) })) ago, too soon to tell" }
             }
             return Effect(slug: sl.slug, total: sl.total, last7: sl.last7, prior7: sl.prior7, delta: sl.delta7,
                           last: parseDate(sl.last), landing: landing, recentLanding: recent, finding: f?.id,
@@ -682,8 +702,8 @@ enum RecordBuilder {
         let lastCycle = parseDate(s.state?.last_consolidation)
         if let lc = lastCycle, !marks.contains(where: { abs($0.at.timeIntervalSince(lc)) < 120 }) {
             marks.append(CycleMark(id: "consolidation", at: lc, depth: 0.4, produced: false, kind: "consolidation",
-                                   lines: ["consolidation  the latest idle cycle (no model call)",
-                                           "verdict        idle: decay and housekeeping only; the journal records no output for it"],
+                                   lines: ["result         nothing new to learn from",
+                                           "work           housekeeping only, no model call"],
                                    dive: nil))
         }
         for run in r.runs {
@@ -798,7 +818,7 @@ enum RecordBuilder {
             guard let at = j.lastRun, at > ll.at else { continue }
             if j.failedOutside {
                 let names = (s.daily_run?.failed ?? []).joined(separator: ", ")
-                add("job:\(j.name):\(Int(at.timeIntervalSince1970))", "job", "\(names) failed in the \(j.title)", "one of its jobs, outside i-dream, did not finish; the next run retries it", .runs)
+                add("job:\(j.name):\(Int(at.timeIntervalSince1970))", "job", "\(names.isEmpty ? "a job" : names) failed in the \(j.title)", "one of its jobs, outside i-dream, did not finish; the next run retries it", .runs)
                 continue
             }
             // The error line says why; the last line is often an unrelated INFO.
@@ -812,7 +832,7 @@ enum RecordBuilder {
             add("job:\(j.name):\(Int(at.timeIntervalSince1970))", "job", "\(j.title) failed \(ageText(r.now.timeIntervalSince(at))) ago", cause, .flow)
         }
         if let run = r.runs.first, ll.week != run.week {
-            add("run:\(run.week)", "run", "the weekly review for \(run.week) named \(plural(run.items.count, "finding"))", "the weekly review ran", .reader, "run", run.week)
+            add("run:\(run.week)", "run", "the weekly review for \(run.week) named \(plural(run.items.count, "finding"))", "it runs every Tuesday", .reader, "run", run.week)
         }
         let newIds = Set(r.reconClusters.map(\.id)).subtracting(ll.clusterIds)
         if !newIds.isEmpty, let at = r.reconAt {
@@ -821,8 +841,8 @@ enum RecordBuilder {
         // One answered page lands several findings at the same moment: one row per answer.
         let fresh = r.landed.filter { l in parseDate(l.ts).map { $0 > ll.at } ?? false }
         for (ts, group) in Dictionary(grouping: fresh, by: \.ts).sorted(by: { $0.key > $1.key }) {
-            let outcomes = Dictionary(grouping: group, by: \.outcome).sorted { $0.key < $1.key }.map { "\($0.value.count) \($0.key)" }
-            let text = group.count == 1 ? "\(group[0].outcome): \(group[0].title)" : "\(plural(group.count, "finding")) landed: " + outcomes.joined(separator: ", ")
+            let outcomes = Dictionary(grouping: group, by: \.outcome).sorted { $0.key < $1.key }.map { "\($0.value.count) \(outcomeWord($0.key))" }
+            let text = group.count == 1 ? "\(outcomeWord(group[0].outcome)): \(group[0].title)" : "\(plural(group.count, "finding")) landed: " + outcomes.joined(separator: ", ")
             add("landed:\(ts)", "landed", text, "your answers on the weekly decision page were applied", .landing)
         }
         if r.awaitingItems > ll.awaitingItems {
@@ -946,7 +966,9 @@ enum RecordBuilder {
         // "2026-12-22T00:20:05.162575Z ERROR Socket accept failed: ..."
         let parts = (log.last_error ?? "").split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true).map(String.init)
         let at = parts.first.flatMap(parseDate)
-        let text = parts.count == 3 && at != nil ? parts[2] : (log.last_error ?? log.file)
+        let text = (parts.count == 3 && at != nil ? parts[2] : (log.last_error ?? log.file))
+            .replacingOccurrences(of: "Socket accept failed", with: "Sessions could not connect")
+            .replacingOccurrences(of: #" ?\(os error \d+\)"#, with: "", options: .regularExpression)
         let age = at.map { now.timeIntervalSince($0) }
         let recent = (age ?? 0) < 3600
         return Row(id: "log", icon: "xmark.octagon", title: recent ? "Daemon errors" : "Daemon errors, stopped",

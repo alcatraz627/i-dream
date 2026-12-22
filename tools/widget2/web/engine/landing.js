@@ -23,9 +23,11 @@ const COLUMNS = [
   { key: "move", label: "Move", title: "Change from the week before to this week" },
   { key: "total", label: "Total", title: "All atone events for the slug" },
   { key: "last", label: "Last", title: "Time since the last event" },
-  { key: "credit", label: "Credited to", title: "The landing that gets the credit for the move" },
+  { key: "credit", label: "Credited to", title: "The fix that explains the move" },
 ];
 const NONE = "–";
+/** A group's chip where the group's own name is shorthand; the rest read as they are. */
+const GROUP_TEXT = { credited: "after a fix", unattributed: "no fix behind it", "gate candidate": "needs a hook" };
 const rowId = (slug) => `slug:${slug}`;
 
 export function create(root, theme, api) {
@@ -99,13 +101,13 @@ export function create(root, theme, api) {
   function renderHighlights() {
     const gateOnly = st.groups.size === 1 && st.groups.has("gate candidate");
     fill(high,
-      stat(sec.armed, "gates armed from your answers"),
+      stat(sec.armed, "hooks on from your answers"),
       stat(sec.filed, "proposals filed from your answers"),
       sec.awaitingURL
-        ? highlightChip({ act: "awaiting-page", text: "awaiting you, open the page", count: sec.awaiting, tone: "warn", title: "Open the decision page",
+        ? highlightChip({ act: "awaiting-page", text: "waiting on you, open the page", count: sec.awaiting, tone: "warn", title: "Open the decision page",
           onClick: () => bridge.post("openURL", { url: sec.awaitingURL }) })
-        : stat(sec.awaiting, "awaiting you"),
-      highlightChip({ act: "gate-candidates", text: "gate candidates", count: sec.gates, on: gateOnly, tone: sec.gates ? "warn" : null,
+        : stat(sec.awaiting, "waiting on you"),
+      highlightChip({ act: "gate-candidates", text: "need a hook", count: sec.gates, on: gateOnly, tone: sec.gates ? "warn" : null,
         title: "Filter to slugs that need a hook",
         onClick: () => { st.groups = gateOnly ? new Set() : new Set(["gate candidate"]); st.cursor = 0; render(); api.changed(); } }));
   }
@@ -115,8 +117,8 @@ export function create(root, theme, api) {
     const any = st.groups.size || st.search;
     fill(chipsEl,
       h("span", { class: "fgroup", role: "group", "aria-label": "Group" }, sec.groups.map((g) => filterChip({
-        group: "group", value: g.replace(/ /g, "-"), label: g, count: n[g], on: st.groups.has(g), onClick: () => toggleSet(st.groups, g),
-      })), any ? h("button", { class: "linkish clear", data: { act: "clear" }, on: { click: clearFilters } }, "clear") : null));
+        group: "group", value: g.replace(/ /g, "-"), label: GROUP_TEXT[g] ?? g, count: n[g], on: st.groups.has(g), onClick: () => toggleSet(st.groups, g),
+      })), any ? h("button", { class: "linkish clear", data: { act: "clear" }, on: { click: clearFilters } }, icon("close", 11), "clear") : null));
   }
 
   function renderBook() {
@@ -146,7 +148,7 @@ export function create(root, theme, api) {
         mouseleave: () => api.hover(""),
       },
     }, tableCells(COLUMNS, {
-      slug: [e.gate ? h("span", { class: "ln-gate", title: "Gate candidate: needs a hook", "aria-label": "Gate candidate" }, icon("gates", 12)) : null,
+      slug: [e.gate ? h("span", { class: "ln-gate", title: "Needs a hook", "aria-label": "Needs a hook" }, icon("gates", 12)) : null,
         h("span", { class: "ln-slug" }, e.slug)],
       weeks: [bar(e.prior7, scale, "prior"), h("span", { class: "ln-n prior" }, String(e.prior7)), bar(e.last7, scale, "last"), h("span", { class: "ln-n" }, String(e.last7))],
       move: h("span", { class: "ln-move" }, e.move),
@@ -165,7 +167,7 @@ export function create(root, theme, api) {
     }
     return h("div", { class: "ln-detail", data: { detail: e.slug } },
       h("p", { class: "ln-sum" }, e.summary),
-      e.gate ? h("p", { class: "ln-gate-line" }, "Past 20 events a slug needs a hook, not more text: this is a gate candidate.") : null,
+      e.gate ? h("p", { class: "ln-gate-line" }, "Past 20 events a slug needs a hook, not more text.") : null,
       e.named ? [h("p", { class: "ln-named" }, e.named), chainHost]
         : h("p", { class: "ln-unnamed" }, "No named finding is about this slug yet, so nothing can be credited for its movement."),
       openInClaude("slug", e.slug));
@@ -179,7 +181,7 @@ export function create(root, theme, api) {
     if (rd?.state === "failed") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-failed", data: { st: "failed" } }, h("b", {}, rd.why),
-        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, "Try again")));
+        h("button", { class: "btn", on: { click: () => bridge.post("refresh") } }, icon("cycle", 13), "Try again")));
     } else if (rd?.state === "unavailable") {
       empty.hidden = false;
       empty.append(h("div", { class: "empty-absent", data: { st: "unavailable" } }, h("b", {}, rd.why), h("span", {}, "Install i-dream, then reopen this window")));

@@ -1,9 +1,10 @@
 // Every pane's header: title, the "about this view" toggle, chips, and one
-// status line; open, the longer explanation and the pane's terms. The words
-// come from Swift's copy table, so the probe's one-sentence check keeps one
-// source.
+// status line; open, the longer explanation, the pane's terms and its keys.
+// The words come from Swift's copy table, so the probe's one-sentence check
+// keeps one source; the keys come from the table the key handler sits beside.
 
 import { h, clear, fill, icon } from "./dom.js";
+import { keysFor } from "./keys.js";
 
 /** What is broken, by the pane that explains it; every header shows its own pane's. */
 let broken = [];
@@ -36,7 +37,7 @@ export function mount(el, paneId, api) {
     const c = copy?.panes?.[paneId];
     fill(head, 
       h("h1", { class: "ptitle" }, c?.title ?? paneId),
-      h("button", { class: "about linkish", "aria-expanded": String(open), data: { act: "about" },
+      h("button", { class: "about linkish", "aria-expanded": String(open), title: open ? "Hide the explanation" : "What this view shows, its terms and its keys", data: { act: "about" },
         on: { click: () => { open = !open; render(); api.changed?.(); } } }, icon("help", 13), open ? "hide" : "about this view"),
       h("span", { class: "pchips" }, chips.map((ch) => h(ch.onClick ? "button" : "span", {
         class: ["chip", ch.onClick && "chip-btn", ch.tone && `chip-${ch.tone}`], title: ch.title ?? null, on: ch.onClick ? { click: ch.onClick } : {},
@@ -51,6 +52,8 @@ export function mount(el, paneId, api) {
     if (open && c) {
       if (c.more) body.append(h("p", { class: "pmore" }, c.more));
       body.append(h("dl", { class: "pglossary" }, (c.terms || []).map(([t, m]) => [h("dt", {}, t), h("dd", {}, m)])));
+      body.append(h("div", { class: "pkeys", role: "list", "aria-label": "Keys" },
+        keysFor(paneId).map(([k, what]) => h("span", { class: "pkey", role: "listitem" }, h("kbd", {}, k), what))));
     }
   }
   return {

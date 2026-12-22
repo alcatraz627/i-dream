@@ -12,7 +12,7 @@ import * as keys from "./keys.js";
 import * as store from "./store.js";
 import * as header from "./pane-header.js";
 import * as index from "./index-store.js";
-import { listRows, visibleListRows, listChips, listTotal, backlinks as backlinksOf, restates } from "./select.js";
+import { listRows, visibleListRows, listChips, listTotal, backlinks as backlinksOf, firstWithId, restates } from "./select.js";
 import { setShown, countDraw } from "./scheduler.js";
 import { filterChip } from "./components/chip.js";
 import { idChip } from "./components/id-chip.js";
@@ -35,11 +35,19 @@ const width = (c) => WIDTH[c] ?? 70;
  */
 const MIN = { sessions: 48, shown: 48, exit: 40, fires: 56, votes: 56, week: 64 };
 const minWidth = (c) => Math.min(MIN[c] ?? 76, width(c));
-/** A cell under a heading that already says the rest: "2 of 5" under Cited. The whole phrase stays on hover. */
+/**
+ * A cell in words short enough for its column: "2 of 5" under Cited, and for a value that is only
+ * an id, what it leads to. The whole value stays on hover, and the opened row links it.
+ */
 const BRIEF = {
+  finding: (v, idx) => (v ? firstWithId(idx, v)?.fields?.week ?? "linked" : ""),
+  intention: (v) => (v === "none made" ? "none" : v ? "made" : ""),
+  corrections: (v) => v.replace(/\b0 (?:corrected|praised)(?:, )?/g, "").replace(/, $/, "") || "none",
+  job: (v) => v.replace(/^i-?dream-(?:reader-)?/, ""),
   cited: (v) => v.replace(/^cited (?:in )?(\d+ of \d+) .*$/, "$1").replace("not checked yet", "not checked"),
   "shown to": (v) => v.replace(/ sessions?$/, ""),
 };
+const count = (n) => n.toLocaleString("en-US");
 /** Columns that say where an item stands. */
 const STATE_COLUMNS = new Set(["state", "status", "outcome"]);
 
@@ -108,8 +116,8 @@ export function create(root, theme, api, paneId) {
     if (failed || s?.state === "failed") {
       wait.hidden = false;
       wait.append(h("div", { class: "ls-failed", data: { st: "index-failed" } },
-        h("b", {}, `Could not read the index: ${String(s?.error ?? failed?.message ?? "").slice(0, 200)}`),
-        h("button", { class: "btn", data: { act: "index-retry" }, on: { click: () => index.retry() } }, "Try again")));
+        h("b", { title: String(s?.error ?? failed?.message ?? "").slice(0, 200) }, "This list did not load"),
+        h("button", { class: "btn", data: { act: "index-retry" }, on: { click: () => index.retry() } }, icon("cycle", 13), "Try again")));
       return;
     }
     waitSince ??= performance.now();
@@ -146,13 +154,12 @@ export function create(root, theme, api, paneId) {
     const n = rows.length;
     const more = n - cap();
     fill(book,
-      h("div", { class: "ls-cap" }, h("span", { class: "ls-title" }, sp.title),
-        idx ? h("span", { class: "n" }, n === total ? `${n} items` : `${n} of ${total} items`) : null),
+      h("div", { class: "ls-cap" }, idx ? h("span", { class: "n" }, n === total ? `${count(n)} ${n === 1 ? "item" : "items"}` : `${count(n)} of ${count(total)} items`) : null),
       tableHead(cols),
       h("div", { class: "ls-rows", role: "rowgroup" }, shown.map((e) => entry(e, sp, cols))),
-      more > 0 ? h("div", { class: "ls-more", data: { st: "more" } }, `${more} more; narrow the search to see them`) : null,
+      more > 0 ? h("div", { class: "ls-more", data: { st: "more" } }, `${count(more)} more; narrow the search to see them`) : null,
       idx && !n ? h("div", { class: "ls-empty", data: { st: "empty" } },
-        st.search || st.chip ? "nothing matches" : `none yet: the index holds no ${sp.title.toLowerCase()}`) : null);
+        st.search || st.chip ? "Nothing matches" : `No ${sp.title.toLowerCase()} yet`) : null);
     // Before the index is here the register has nothing to show; the wait line above says why.
     book.hidden = !idx;
   }
@@ -169,7 +176,7 @@ export function create(root, theme, api, paneId) {
       // A column that says where an item stands is inked as a stamp; the rest are plain text.
       cells[c.key] = STATE_COLUMNS.has(c.key)
         ? h("span", { class: ["ls-stamp", `v-${v.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`], title: v }, v)
-        : h("span", { class: "ls-cell", title: v }, BRIEF[c.key]?.(v) ?? v);
+        : h("span", { class: "ls-cell", title: v }, BRIEF[c.key]?.(v, index.get()) ?? v);
     }
     const i = rows.indexOf(e);
     const row = h("button", {

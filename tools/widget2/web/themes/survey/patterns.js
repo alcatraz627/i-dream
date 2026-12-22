@@ -203,6 +203,8 @@ export const patterns = {
       return Object.fromEntries(cats.map((cat, i) => [cat, ANCHORS[cat] ?? [220 * Math.cos(i), 220 * Math.sin(i)]]));
     },
   },
+  /** The hills reach about this far past their outermost marks. */
+  spread: 50,
   colors,
   controls,
   wingName,

@@ -8,7 +8,7 @@
 
 import { h, s, clear, fill } from "../../engine/dom.js";
 
-const HOLE = { answered: "answered", awaiting: "awaiting you", "page-closed": "page closed", "never-paged": "never paged" };
+const HOLE = { answered: "answered", awaiting: "waiting on you", "page-closed": "page closed", "never-paged": "never paged" };
 
 /** A thread across one gap: taut, or loose and trailing off when it leads nowhere. */
 const thread = (loose) => s("svg", { class: ["thread", loose && "loose"], viewBox: "0 0 30 40", preserveAspectRatio: "none", "aria-hidden": "true" },

@@ -16,7 +16,7 @@ enum Copy {
         case .reader: ("What the reader found: the daily recon and the findings each weekly run named.",
                        "The daily recon joins every stream and runs the paid extractors; the weekly run names the strongest clusters and puts them on a page for you. Click a run to load it, and a card to open its evidence.")
         case .landing: ("Where each finding went, and whether anything moved after.",
-                        "An effect is credited only to a fix that is in place: a hook you armed, or a filed proposal that is now done. A proposal still open has changed nothing yet; every other movement reads unattributed.")
+                        "An effect is credited only to a fix that is in place: a hook you armed, or a filed proposal that is now done. A proposal still open has changed nothing yet; every other movement reads no fix behind it.")
         case .changes: ("Everything i-dream did or noticed, newest first, each with its cause.",
                         "Amber rows arrived since you last looked; the menu bar number counts them. Click a row to open where it happened.")
         case .proposals: ("Every proposal in the backlog, with the finding you filed it from.",

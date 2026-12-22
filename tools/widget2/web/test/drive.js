@@ -534,7 +534,10 @@ window.__drive = async function (name, expected, opts = {}) {
     const sec = A.store.get("settings");
     ok(!!sec?.loaded && st().loaded, "Swift's settings report is on the page", `loaded ${sec?.loaded}`);
     if (!sec?.loaded) return;
-    ok(document.querySelector(".status")?.textContent.includes("return saves a number"), "the status line names Settings' keys");
+    A.settings.openTerms(true);
+    ok(document.querySelector(".pane-settings .pkeys")?.textContent.includes("save a number") && !document.querySelector(".status .st-left")?.textContent,
+      "Settings' help names its keys and the foot of the window is quiet");
+    A.settings.openTerms(false);
 
     // Every control Swift sends, with its value and whether it can be used.
     const want = sec.groups.flatMap((g) => g.rows);
@@ -894,7 +897,7 @@ window.__drive = async function (name, expected, opts = {}) {
     const stand = real || !url || !run0 ? sec : {
       ...sec, runs: sec.runs.map((r) => (r === run0 ? { ...r, awaiting: 1, pageURL: url } : r)),
       findings: sec.findings.map((x, i) => (i === sec.findings.findIndex((y) => y.week === sec.latest)
-        ? { ...x, awaiting: true, pageURL: url, landing: { word: "awaiting you", tone: "wait" } } : x)),
+        ? { ...x, awaiting: true, pageURL: url, landing: { word: "waiting on you", tone: "wait" } } : x)),
     };
     if (stand !== sec) A.store.apply("reader", seq + 1, stand);
     const aw = stand.findings.find((x) => x.awaiting && x.pageURL);
@@ -966,7 +969,7 @@ window.__drive = async function (name, expected, opts = {}) {
     // Column tooltips, today's words; the gate lock and last-event tooltips.
     const tips = Object.fromEntries([...document.querySelectorAll(".ln-book .tbl-h")].map((c) => [c.dataset.col, c.title]));
     ok(tips.weeks === "Atone events, the week before and this week" && tips.move === "Change from the week before to this week"
-      && tips.total === "All atone events for the slug" && tips.last === "Time since the last event" && tips.credit === "The landing that gets the credit for the move",
+      && tips.total === "All atone events for the slug" && tips.last === "Time since the last event" && tips.credit === "The fix that explains the move",
       "column tooltips match today's", JSON.stringify(tips));
     const lock = document.querySelector(".ln-gate");
     if (sec.effects.some((e) => e.gate)) ok(lock?.title === "Gate candidate: needs a hook", "the gate lock carries its tooltip", lock?.title);
@@ -1031,7 +1034,7 @@ window.__drive = async function (name, expected, opts = {}) {
       ok(L.state().focus === r.effect.dest.dive.scope.value, "return on a measured effect cell opens that slug's row", `${r.effect.dest.dive.scope.value} -> ${L.state().focus}`);
     }
     const loose = [...document.querySelectorAll(`${host} .ceff.none`)];
-    ok(loose.length > 0 && loose.every((c) => !c.hasAttribute("tabindex") && c.tagName !== "BUTTON"), "a no-slug-to-measure cell is not focusable", `${loose.length} such cells`);
+    ok(loose.length > 0 && loose.every((c) => !c.hasAttribute("tabindex") && c.tagName !== "BUTTON"), "a cell with nothing to count is not focusable", `${loose.length} such cells`);
     if (!hasDemo && demo.length) A.store.apply("landing", seq + 2, sec);
     L.clear();
 
@@ -1750,7 +1753,7 @@ window.__drive = async function (name, expected, opts = {}) {
     if (loose.length) {
       loose[0].focus?.();
       ok(loose.every((c) => !c.hasAttribute("tabindex") && c.tagName !== "BUTTON") && document.activeElement !== loose[0],
-        "a no-slug-to-measure cell is not focusable", `${loose.length} such cells`);
+        "a cell with nothing to count is not focusable", `${loose.length} such cells`);
     } else out.push("NOTE no row without a slug in this record");
 
     // Tooltips the native status line and sidebar carry.
@@ -1764,7 +1767,8 @@ window.__drive = async function (name, expected, opts = {}) {
     ok(since(n).some((x) => x.action === "verifyRetry"), "clicking it asks for the outcome checks again");
     A.store.apply("meta", seq + 2, meta);
     const dots = [...document.querySelectorAll(".side .dot")];
-    ok(dots.length > 0 && dots.every((d) => d.getAttribute("aria-label") && d.getAttribute("aria-label") === d.title),
+    if (!dots.length) out.push("NOTE nothing needs attention in this record: no dot to check");
+    else ok(dots.every((d) => d.getAttribute("aria-label") && d.getAttribute("aria-label") === d.title),
       "attention dots expose their phrase as aria-label", dots.map((d) => d.getAttribute("aria-label")).join(" | "));
   } catch (e) {
     out.push(`FAIL drive threw: ${e && e.stack || e}`);

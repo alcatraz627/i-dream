@@ -1,4 +1,4 @@
-:root { --survey-head: "Avenir Next Condensed", "Helvetica Neue", sans-serif; }
+:root { --survey-head: "Avenir Next Condensed", "Helvetica Neue", sans-serif; --gutter: 16px; }
 
 .side { background: var(--side); border-right: 1px solid var(--hair); }
 .idcard, .side-search { background: var(--side-2); border: 1px solid var(--hair); border-radius: 8px; }
@@ -20,6 +20,16 @@
 .card-title .n, .card-title .all { font: 11px -apple-system, sans-serif; text-transform: none; letter-spacing: normal; }
 .card-title .n { color: var(--text-3); }
 .card-title .all { margin-left: auto; }
+/* A tall window: the week runs the full width over the findings, so neither column ends in a blank. */
+@media (min-height: 1100px) {
+  @container (min-width: 860px) {
+    .flow-lower { grid-template-columns: minmax(0, 1fr); }
+    .card-cycles { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); column-gap: 28px; }
+    .card-cycles > .card-title, .card-cycles > .track, .card-cycles > .track-foot { grid-column: 1; }
+    .card-cycles > .cycle-card-host { grid-column: 2; grid-row: 1 / span 3; }
+    .card-cycles .cycle-card { border-top: 0; padding-top: 0; }
+  }
+}
 @container (max-width: 680px) {
   .flow-lower { grid-template-columns: 1fr; }
 }
@@ -62,7 +72,7 @@
 .survey-stakes .pop-go { color: var(--accent); }
 
 .survey-weather { position: relative; padding: 0 5px; }
-.weather-scale { position: relative; height: 16px; color: var(--text-3); font-size: 10px; }
+.weather-scale { position: relative; height: 16px; color: var(--text-3); font-size: 11px; }
 .weather-scale span { position: absolute; transform: translateX(-12%); }
 .weather-field { position: relative; height: 38px; border-bottom: 1px solid var(--hair-2); background: linear-gradient(0deg, var(--hair) 1px, transparent 1px) 0 0 / 100% 12px; }
 .weather-field .slip-row { position: absolute; inset-block: 0; border-left: 1px solid var(--hair); }
@@ -97,14 +107,15 @@
 .trail-point { display: flex; align-items: center; gap: 5px; min-width: 0; text-align: left; }
 .trail-point b, .trail-point small { display: block; line-height: 1.3; overflow-wrap: anywhere; }
 .trail-point b { color: var(--text); font-size: 11.5px; font-weight: 550; }
-.trail-point small { color: var(--text-3); font-size: 10px; }
+.trail-point small { color: var(--text-3); font-size: 11px; }
 .trail-point i { width: 7px; height: 7px; flex: none; color: var(--survey-profile); border: 1px solid currentColor; }
 .trail-finding i { border-radius: 50%; background: currentColor; }
-.trail-finding b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .trail-landing.mark-flag i { background: currentColor; clip-path: polygon(0 0, 100% 35%, 24% 65%, 24% 100%, 0 100%); }
 .trail-effect.mark-measured i { background: currentColor; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.trail-effect.up i { transform: rotate(180deg); }
+.trail-effect.flat i { height: 2px; clip-path: none; color: var(--text-3); }
 .trail-effect.tone-ok i { color: var(--ok); }
-.trail-effect.tone-warn i { color: var(--warn); transform: rotate(180deg); }
+.trail-effect.tone-warn i { color: var(--warn); }
 .trail-effect.mark-none i { color: var(--text-3); border-style: dotted; border-radius: 50%; }
 .trail-segment { border-top: 1px dashed var(--hair-2); }
 .trail-segment.loose { border-top-style: dotted; }
@@ -117,7 +128,8 @@
 .pt-zoom button:hover { background: var(--surface-hover); }
 .desk { background: var(--surface); border-left: 1px solid var(--hair); }
 .icard { border-top: 2px solid var(--c); }
-.prow i, .mem i { border-radius: 50%; }
+.prow i, .mem i { width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; }
+.mem i { margin-top: 0; }
 .lg-survey-contour i { border-top: 2px solid var(--survey-index); border-radius: 50%; }
 .lg-survey-summit i { background: var(--accent); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .lg-survey-trail i { border-top: 1px dashed var(--text-3); height: 4px; }
@@ -201,7 +213,7 @@
    Structure and spacing come from the engine; this is the surface, line and switch colour they lack. */
 .so-panel, .rd-search, .ln-search, .ls-search, .st-tabs, .st-seg { background: var(--surface); border: 1px solid var(--hair-2); }
 .so-scrim { background: rgba(4, 8, 14, .5); }
-.dcard, .rd-detail, .ln-book, .ls-book, .ch-book, .st-card { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 6px; box-shadow: var(--shadow, none); }
+.dcard, .ln-book, .ls-book, .ch-book, .st-card { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 6px; box-shadow: var(--shadow, none); }
 .ls-book, .ch-book, .ln-book { overflow: hidden; }
 .ln-chain { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 6px; }
 .so-row, .ch-row, .ls-row, .ln-row, .st-row { border-bottom: 1px solid var(--hair); }
@@ -218,4 +230,5 @@
 .st-card { padding: 10px 16px 12px; }
 .rd-card, .ln-detail, .ls-detail { border-radius: 4px; }
 .rd-stamp, .ls-stamp, .ch-kind { font-family: var(--survey-head); font-size: 10px; letter-spacing: .08em; border-radius: 2px; }
+.ls-stamp.v-open { color: var(--warn); border-color: currentColor; }
 .rd-kind, .rd-h, .dc-kind, .dc-h, .lb-label, .bl-h, .so-glabel, .st-colhead { font-family: var(--survey-head); letter-spacing: .09em; }

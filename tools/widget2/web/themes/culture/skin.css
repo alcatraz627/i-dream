@@ -1,3 +1,4 @@
+:root { --gutter: 16px; }
 .side { background: linear-gradient(145deg, var(--side-2), var(--side) 55%); border-right: 1px solid var(--hair); }
 .idcard, .side-search { background: var(--surface); border: 1px solid var(--hair); border-radius: 8px; }
 .nav-item.on { box-shadow: inset 0 0 0 1px var(--hair-2); }
@@ -125,9 +126,7 @@
 .immune-finding svg { color: var(--c-domain); }
 .immune-landing svg { color: var(--warn); }
 .immune-landing.tone-ok svg { color: var(--ok); }
-.immune-finding span {
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text);
-}
+.immune-finding span { color: var(--text); }
 .immune-effect { flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .healing-bar { flex: 0 0 24px; height: 5px; background: var(--hair); border-radius: 4px; overflow: hidden; }
 .healing-bar::after { content: ""; display: block; height: 100%; width: var(--growth); background: var(--text-3); }
@@ -136,6 +135,7 @@
 .immune-effect.none .healing-bar { border: 1px dashed var(--text-3); background: none; }
 
 .pt { grid-template-columns: minmax(0, 1fr) clamp(224px, 25vw, 300px); }
+.prow i { margin-top: 4px; }
 .pt-stage { background: var(--culture-field-core); border: 1px solid var(--hair-2); }
 .pt-search, .pt-zoom, .pt-tip, .pt-found { background: var(--surface); border: 1px solid var(--hair-2); }
 .pt-zoom { border-radius: 18px; }
@@ -144,7 +144,7 @@
 .desk { background: var(--surface); border-left: 1px solid var(--hair); }
 .desk-h { margin: 12px 0 6px; }
 .icard { border-top: 2px solid var(--c); }
-.prow i, .mem i { border-radius: 50%; background: color-mix(in srgb, var(--c) 32%, transparent); border: 1px solid var(--c); }
+.prow i, .mem i { width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, var(--c) 32%, transparent); border: 1px solid var(--c); }
 .icard .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
 .icard .stats > div { background: var(--surface-2); border: 1px solid var(--hair); padding: 4px 3px; border-radius: 6px; text-align: center; }
 .xref { background: var(--surface-2); border: 1px solid var(--hair); border-radius: 7px; }
@@ -223,7 +223,7 @@
    Structure and spacing come from the engine; this is the surface, line and switch colour they lack. */
 .so-panel, .rd-search, .ln-search, .ls-search, .st-tabs, .st-seg { background: var(--surface); border: 1px solid var(--hair-2); }
 .so-scrim { background: rgba(4, 8, 14, .5); }
-.dcard, .rd-detail, .ln-book, .ls-book, .ch-book, .st-card { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 12px; box-shadow: var(--shadow, none); }
+.dcard, .ln-book, .ls-book, .ch-book, .st-card { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 12px; box-shadow: var(--shadow, none); }
 .ls-book, .ch-book, .ln-book { overflow: hidden; }
 .ln-chain { background: var(--surface); border: 1px solid var(--hair-2); border-radius: 12px; }
 .so-row, .ch-row, .ls-row, .ln-row, .st-row { border-bottom: 1px solid var(--hair); }

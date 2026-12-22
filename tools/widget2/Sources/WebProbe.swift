@@ -369,7 +369,7 @@ enum WebProbe {
                 let rows = m.listRows(p)
                 out.append(["pane": p.rawValue, "name": name, "filter": ["search": st.search, "chip": st.chip.map { $0 as Any } ?? NSNull()],
                             "count": rows.count, "ids": rows.prefix(ListPane.cap).map(\.id),
-                            "more": rows.count > ListPane.cap ? "\(rows.count - ListPane.cap) more; narrow the search to see them" : NSNull(),
+                            "more": rows.count > ListPane.cap ? "\((rows.count - ListPane.cap).formatted(.number.locale(Locale(identifier: "en_US")))) more; narrow the search to see them" : NSNull(),
                             "chips": counts])
             }
             // An opened row past the first 200: drawn first, pinned.
