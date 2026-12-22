@@ -583,12 +583,14 @@ if not isinstance(prompt, str) or not prompt:
 if re.match(r"\s*(<(task-notification|teammate-message|cross-session-message|system-reminder|command-|local-command)"
             r"|You are |You enforce|\[seat |\[gcc-|This session is being continued|Base directory for this skill:|Stop hook feedback)", prompt):
     sys.exit(0)
-# What the owner typed, without what they pasted: a log or a doc is not what they are asking about.
-prompt = re.sub(r"<pasted_content\b.*?</pasted_content[^>]*>|```.*?```|^>.*?$", " ", prompt, flags=re.S | re.M)
+# A long paste is a log or a doc, not what is being asked. A short one is often the owner's own notes.
+PASTE = 2000
+prompt = re.sub(r"<pasted_content\b.*?</pasted_content[^>]*>|```.*?```",
+                lambda m: " " if len(m.group(0)) > PASTE else m.group(0), prompt, flags=re.S)
 # A prompt that says to stop, wait or ask is an instruction no hint may argue with.
 holds = re.sub(r"\b(don'?t|do not|never|without|no need to|instead of|rather than)\s+(\w+\s+){0,2}(halt|stop|wait|ask|paus)\w*", " ", prompt, flags=re.I)
 told_to_hold = bool(re.search(
-    r"\b(halt|stop|wait|pause|hold (on|off)|ask (me|first|before)|check with me|confirm with me)\b", holds, re.I))
+    r"\b(halt|stop|wait|pause|hold (on|off)|(ask|check with|confirm with) me)\b|(^|[.,;\n]|\bthen|\band)\s*ask (first|before)\b", holds, re.I))
 
 cwd = data.get("cwd", "") or ""
 proj = _p.basename(cwd.rstrip("/")) if cwd else ""
@@ -854,7 +856,8 @@ def _rex_abort(_s, _f):
     raise TimeoutError()
 _sig.signal(_sig.SIGALRM, _rex_abort)
 _sig.alarm(2)
-subject = target[:4000]
+# What a heredoc writes is file content, not the command.
+subject = re.sub(r"(<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n).*?\n\s*\2\b", r"\1", target, flags=re.S)[:4000]
 try:
     for it in items:
         if it.get("form") != "nudge":
@@ -878,9 +881,14 @@ try:
                 raise
             except Exception:
                 continue
-        done = trg.get("done_pattern")
+        if trg.get("on_existing") and not _p.exists(_p.expanduser(target)):
+            continue
+        done, need = trg.get("done_pattern"), trg.get("content_pattern")
+        said = (content or target)[:20000]
         try:
-            if done and re.search(done, content or subject, re.IGNORECASE):
+            if done and re.search(done, said, re.IGNORECASE):
+                continue
+            if need and not re.search(need, said, re.IGNORECASE | re.MULTILINE):
                 continue
         except TimeoutError:
             raise
@@ -1093,8 +1101,32 @@ mod tests {
         for (n, cmd) in loud.iter().enumerate() {
             assert!(nudged(20 + n, "Bash", "command", cmd), "changes something: {cmd}");
         }
+        let heredoc = "cat > merge.sh <<'EOF'\ngit add -A\nEOF";
+        let home = home_with_nudge(&dir.path().join("heredoc"), serde_json::json!({"tool": "Bash", "input_pattern": "git add -A"}), serde_json::json!({}));
+        let input = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": heredoc}, "cwd": "/x", "session_id": "s"});
+        assert_eq!(run_hook_script(&script, &home, &input.to_string()).trim(), "", "text written by a heredoc is not a command");
         assert!(!nudged(40, "Write", "file_path", "/private/tmp/claude-501/s/1/scratchpad/a.html"));
         assert!(nudged(41, "Write", "file_path", "/x/.claude/output/a.html"));
+    }
+
+    #[test]
+    fn a_nudge_can_look_at_the_file_instead_of_guessing_from_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pre_tool_use_hook(dir.path()).unwrap();
+        let script = dir.path().join("pre-tool-use.sh");
+        let nudged = |n: usize, trigger: serde_json::Value, path: &str, body: &str| {
+            let home = home_with_nudge(&dir.path().join(n.to_string()), trigger, serde_json::json!({}));
+            let input = serde_json::json!({"tool_name": "Edit", "tool_input": {"file_path": path, "new_string": body}, "cwd": "/x", "session_id": "s"});
+            run_hook_script(&script, &home, &input.to_string()).contains("[i-dream:")
+        };
+        // A temporary folder is a scratch path to the hook, so use a file of this repo.
+        let there = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let existing = serde_json::json!({"tool": "Edit", "on_existing": true});
+        assert!(nudged(1, existing.clone(), there.to_str().unwrap(), "x"));
+        assert!(!nudged(2, existing, "/x/new.md", "x"), "nothing there to overwrite");
+        let rendered = serde_json::json!({"tool": "Edit", "content_pattern": "(^ {2}\\S.*\n){3}"});
+        assert!(nudged(3, rendered.clone(), "/x/a.md", "  one\n  two\n  three\n"));
+        assert!(!nudged(4, rendered, "/x/a.md", "# Title\n\nplain\n"));
     }
 
     #[test]
@@ -1114,8 +1146,12 @@ mod tests {
         for (n, p) in ["deploy it", "deploy it all, don't stop until it is done", "deploy without asking"].iter().enumerate() {
             assert!(hinted(10 + n, p), "{p}");
         }
-        let pasted = "read this\n<pasted_content id=\"1\">\nplease deploy the daemon\n</pasted_content id=\"1\">";
-        assert!(!hinted(20, pasted), "what was pasted is not what was asked");
+        assert!(hinted(20, "if rules say ask first, note it, and deploy"));
+        let paste = |filler: usize| {
+            format!("read this\n<pasted_content id=\"1\">\n{}deploy the daemon\n</pasted_content id=\"1\">", "log line\n".repeat(filler))
+        };
+        assert!(hinted(21, &paste(1)), "a short paste is often the owner's own notes");
+        assert!(!hinted(22, &paste(300)), "a long one is a log");
     }
 
     #[test]

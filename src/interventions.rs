@@ -73,6 +73,12 @@ pub struct Trigger {
     /// Regex for content that already does what the nudge asks, so it stays quiet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_pattern: Option<String>,
+    /// Regex the content must match before the nudge has anything to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_pattern: Option<String>,
+    /// Only for a file that is already there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_existing: bool,
     /// The lesson is about a command that only reads. Other nudges skip those.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reads: bool,
@@ -302,13 +308,16 @@ fn validate(v: &serde_json::Value) -> Option<(String, Trigger, String)> {
             Some(_) => None,
         }
     };
+    let flag = |k: &str| t.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
     let trigger = Trigger {
         project: field("project")?,
         prompt_pattern: field("prompt_pattern")?,
         tool: field("tool")?,
         input_pattern: field("input_pattern")?,
         done_pattern: field("done_pattern")?,
-        reads: t.get("reads").and_then(|x| x.as_bool()).unwrap_or(false),
+        content_pattern: field("content_pattern")?,
+        on_existing: flag("on_existing"),
+        reads: flag("reads"),
     };
     // A nudge is tool-scoped by definition; its tool must be allowlisted.
     // A hint must carry a prompt_pattern (a hint with no trigger would fire
@@ -338,12 +347,16 @@ fn compile_prompt(batch: &[QualifiedSlug]) -> String {
          \"prompt_pattern\": null|\"python-regex\", \
          \"tool\": null|\"Bash|Write|Edit|Read|Glob|Grep|WebFetch\", \
          \"input_pattern\": null|\"python-regex\", \
-         \"done_pattern\": null|\"python-regex\", \"reads\": false}, \
+         \"content_pattern\": null|\"python-regex\", \
+         \"done_pattern\": null|\"python-regex\", \
+         \"on_existing\": false, \"reads\": false}, \
          \"body\": \"imperative, <=200 chars\"}\n\
          Rules: a nudge fires at tool time — set tool (+ input_pattern \
-         matching the command or file path); set done_pattern when the \
-         file's content can show the lesson is already followed; set reads \
-         only for a lesson about a command that changes nothing; a hint fires on the user's \
+         matching the command or file path); a path alone rarely \
+         shows the mistake, so set content_pattern when the content must hold \
+         something for the lesson to apply, done_pattern when it can show the \
+         lesson is already followed, and on_existing when only an existing \
+         file matters; set reads only for a lesson about a command that changes nothing; a hint fires on the user's \
          prompt — set prompt_pattern. Patterns are case-insensitive python \
          regex; be CONSERVATIVE (a false fire costs trust; when in doubt, \
          narrower). body distills the precheck into one actionable line. \
