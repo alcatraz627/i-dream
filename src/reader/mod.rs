@@ -525,7 +525,7 @@ pub fn count_open_proposals(body: &str) -> usize {
 
 /// Give each filed or already-filed landing the current status of the
 /// proposal it names, so a surface can tell a built fix from a filed one.
-pub fn attach_proposal_status(landed: &mut [land::Landed], proposals_body: &str) {
+pub fn attach_proposal_status(run: &mut WeeklyRun, proposals_body: &str) {
     let status: std::collections::HashMap<String, String> = proposals_body
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -535,8 +535,12 @@ pub fn attach_proposal_status(landed: &mut [land::Landed], proposals_body: &str)
             Some((id, s))
         })
         .collect();
-    for l in landed.iter_mut().filter(|l| l.outcome == "filed" || l.outcome == "already-filed") {
+    let bodies = effect::proposal_bodies(proposals_body);
+    for l in run.landed.iter_mut().filter(|l| l.outcome == "filed" || l.outcome == "already-filed") {
         l.proposal_status = l.detail.as_ref().and_then(|d| status.get(d)).cloned();
+        if l.proposal_status.as_deref() == Some("done") && !effect::holds_accepted(l, &run.items, &bodies) {
+            l.proposal_status = Some("done for another change".into());
+        }
     }
 }
 
@@ -547,6 +551,19 @@ fn backlog_text() -> Option<String> {
 
 fn backlog_open() -> Option<usize> {
     Some(count_open_proposals(&backlog_text()?))
+}
+
+/// How far back a weekly page looks for new evidence: to the last run that
+/// made a page, never under a week.
+fn forward_window(runs: &[WeeklyRun], week: &str, now: DateTime<Utc>) -> chrono::Duration {
+    // Four weeks is as far as a run reads by default. This week's own page is
+    // skipped so a forced rerun covers what the first one did.
+    let (floor, ceiling) = (chrono::Duration::days(7), chrono::Duration::days(28));
+    runs.iter()
+        .filter(|r| r.page_slug.is_some() && r.week != week)
+        .filter_map(|r| r.at)
+        .max()
+        .map_or(floor, |last| (now - last).clamp(floor, ceiling))
 }
 
 /// The weekly deep run: recon, one bounded naming call, the decision page.
@@ -612,7 +629,7 @@ async fn run_weekly_inner(
 
     let (recon, rows) = recon_at(store, now, since);
     persist_recon(&recon, &rows)?;
-    run.forwarded = join::forward(&recon.clusters, now, 20);
+    run.forwarded = join::forward(&recon.clusters, now, forward_window(&all_runs(), &week, now), 20);
     // New evidence lands every hour, so a fresh read rarely reproduces the
     // clusters a failed run already paid to have named. A rerun after a
     // failure this week takes that run's clusters, and its saved answer applies.
@@ -793,6 +810,7 @@ fn land_gates(
             outcome: if agreed { "gate-accepted" } else { "declined" }.into(),
             detail: Some(id),
             ts: now,
+            accepted: None,
             proposal_status: None,
         });
     }
@@ -956,7 +974,7 @@ pub fn view() -> ReaderView {
     let mut runs = all_runs();
     if let Some(body) = dirs::home_dir().and_then(|h| std::fs::read_to_string(h.join(".claude/proposals.jsonl")).ok()) {
         for run in &mut runs {
-            attach_proposal_status(&mut run.landed, &body);
+            attach_proposal_status(run, &body);
         }
     }
     ReaderView {
@@ -1175,6 +1193,41 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
+    #[test]
+    fn a_page_covers_everything_since_the_last_run_that_made_one() {
+        let now = at(0);
+        let ago = |d: i64| now - chrono::Duration::days(d);
+        let run = |week: &str, days: i64, page: bool| WeeklyRun {
+            week: week.into(),
+            at: Some(ago(days)),
+            page_slug: page.then(|| format!("idream-reader-{week}")),
+            ..Default::default()
+        };
+        let quiet_for = |days: i64| Cluster {
+            id: "c-1".into(),
+            kind: join::ClusterKind::Repeat,
+            key: "k".into(),
+            summary: "s".into(),
+            evidence: vec![],
+            domains: vec![],
+            provenances: vec![],
+            first_ts: ago(days),
+            last_ts: ago(days),
+            score: 1.0,
+            weekly: vec![],
+        };
+        let goes = |runs: &[WeeklyRun], days: i64| {
+            !join::forward(&[quiet_for(days)], now, forward_window(runs, "2026w46", now), 20).is_empty()
+        };
+        assert!(goes(&[run("2026w44", 12, true)], 10), "12 days since the last page: 10-day-old evidence is new");
+        assert!(!goes(&[run("2026w45", 3, true)], 10), "3 days since: that page had it");
+        assert!(goes(&[run("2026w45", 3, true)], 6), "never under a week");
+        assert!(goes(&[run("2026w45", 3, false), run("2026w44", 12, true)], 10), "a run with no page covered nothing");
+        assert!(goes(&[run("2026w46", 0, true), run("2026w44", 12, true)], 10), "a forced rerun ignores its own page");
+        assert!(!goes(&[run("2026w40", 60, true)], 30), "never past the four weeks a run reads");
+        assert!(!goes(&[], 10), "with no page yet, one week");
+    }
+
     /// A run.json written before the page fields existed still loads.
     #[test]
     fn old_runs_still_load() {
@@ -1200,11 +1253,14 @@ mod tests {
             outcome: outcome.into(),
             detail: detail.map(str::to_string),
             ts: Utc::now(),
+            accepted: None,
             proposal_status: None,
         };
-        let mut rows = vec![mk("filed", Some("prop-1")), mk("filed", Some("prop-2")), mk("armed", Some("hook-x"))];
+        let rows = vec![mk("filed", Some("prop-1")), mk("filed", Some("prop-2")), mk("armed", Some("hook-x"))];
         let body = "{\"id\":\"prop-1\",\"status\":\"done\"}\n{\"id\":\"prop-2\"}\n";
-        attach_proposal_status(&mut rows, body);
+        let mut run = WeeklyRun { landed: rows, ..Default::default() };
+        attach_proposal_status(&mut run, body);
+        let rows = run.landed;
         assert_eq!(rows[0].proposal_status.as_deref(), Some("done"));
         assert_eq!(rows[1].proposal_status.as_deref(), Some("open"));
         assert_eq!(rows[2].proposal_status, None, "an armed hook is not a proposal");

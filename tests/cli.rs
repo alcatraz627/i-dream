@@ -384,7 +384,7 @@ fn config_without_file_prints_defaults() {
     let parsed: toml::Value =
         toml::from_str(&rendered).expect("`i-dream config` output must be valid TOML");
     // Check a couple of sentinel keys from the default config.
-    assert!(parsed.get("daemon").is_some(), "missing [daemon] section");
+    assert!(parsed.get("idle").is_some(), "missing [idle] section");
     assert!(parsed.get("budget").is_some(), "missing [budget] section");
     assert!(parsed.get("modules").is_some(), "missing [modules] section");
 }
@@ -396,9 +396,8 @@ fn config_respects_explicit_config_arg() {
     // values, not the defaults.
     //
     // The config has to be a full Config struct (all required fields)
-    // because Config::load parses strictly. We tweak one sentinel
-    // value (log_level = "debug") so we can verify the file was
-    // actually read.
+    // because Config::load parses strictly. A changed token cap shows the
+    // file was read; the removed keys it still holds must not stop that.
     let (dir, _) = sandbox();
     let config_path = dir.path().join("custom.toml");
 
@@ -463,7 +462,6 @@ stop = false
         .arg("config")
         .assert()
         .success()
-        .stdout(predicate::str::contains("log_level = \"debug\""))
         .stdout(predicate::str::contains("max_tokens_per_cycle = 99999"));
 }
 

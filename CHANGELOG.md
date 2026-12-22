@@ -20,6 +20,9 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - Dreaming makes one rule per topic and renews the one that already says it. A rule you voted down is not renewed.
 - A config file may hold only the lines you changed.
 
+### Removed
+- Four settings that did nothing: `[daemon] socket_path` and `log_level`, `journal_max_entries` and the introspection `sample_rate`. A config file that still holds them loads as before.
+
 ### Fixed
 - New insights are kept until they are judged. Since 17 December a full store had dropped every one first.
 - `verify` turns red when a part stops. Six parts, each broken on purpose, used to leave it green.
@@ -29,6 +32,10 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The nightly reads take the newest sessions first. They went by folder name, so the same old ones filled the window.
 - Metacog sends your corrections first and no longer marks a session read while one of them is unsent.
 - Metacog saves each sample once. A session waiting its turn was saved again every night.
+- Every overflow archive now has a size limit, and so do the fired and expired intention logs and the insights archive. Past the limit, the oldest entries go to the Trash.
+- The daemon's upkeep cycle runs when the account usage gate is closed. It makes no model calls.
+- An accepted fix counts as built only when the proposal that was closed asks for the text you agreed to. A fix folded into an older proposal shows as "done for another change".
+- The weekly page covers everything since the last page, up to four weeks. A late run used to lose what fell between.
 
 ---
 

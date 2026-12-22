@@ -840,14 +840,15 @@ fn dir_bytes(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Trash the oldest children of `dir` (by name, which for dated buckets is
-/// age) until the directory is under `cap` bytes. Returns how many went.
-fn trash_dir_over_bytes(dir: &Path, cap: u64) -> usize {
+/// Trash the oldest children of `dir`, by when each last changed, until the
+/// directory is under `cap` bytes. Returns how many went.
+fn trash_dir_over_bytes(dir: &Path, cap: u64, trash: &dyn Fn(&Path) -> bool) -> usize {
     let mut children: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(rd) => rd.flatten().map(|e| e.path()).collect(),
         Err(_) => return 0,
     };
-    children.sort();
+    // Not by name: flat files sit beside dated buckets and sort after them all.
+    children.sort_by_key(|c| (std::fs::metadata(c).and_then(|m| m.modified()).ok(), c.clone()));
     let mut total: u64 = children.iter().map(|c| dir_bytes(c)).sum();
     let mut gone = 0;
     for c in children {
@@ -855,16 +856,12 @@ fn trash_dir_over_bytes(dir: &Path, cap: u64) -> usize {
             break;
         }
         let size = dir_bytes(&c);
-        match std::process::Command::new("trash").arg(&c).status() {
-            Ok(s) if s.success() => {
-                total = total.saturating_sub(size);
-                gone += 1;
-            }
-            _ => {
-                warn!("retention: could not trash {}", c.display());
-                break;
-            }
+        if !trash(&c) {
+            warn!("retention: could not trash {}", c.display());
+            break;
         }
+        total = total.saturating_sub(size);
+        gone += 1;
     }
     gone
 }
@@ -875,8 +872,59 @@ pub struct RetentionRule {
     pub policy: RetentionPolicy,
 }
 
+const MIB: u64 = 1024 * 1024;
+
 /// Every store the reaper bounds. Starting set per docs/24 item 7.
 pub const RETENTION: &[RetentionRule] = &[
+    // The overflow archives. Each cap holds several months at today's growth.
+    RetentionRule {
+        store: ".claude/subconscious/dreams/traces/_archived",
+        policy: RetentionPolicy::MaxBytes(50 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/subconscious/dreams/_archived",
+        policy: RetentionPolicy::MaxBytes(20 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/subconscious/intentions/_archived",
+        policy: RetentionPolicy::MaxBytes(20 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/subconscious/valence/_archived",
+        policy: RetentionPolicy::MaxBytes(20 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/i-dream/_archived",
+        policy: RetentionPolicy::MaxBytes(50 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/i-dream/daily/_archived",
+        policy: RetentionPolicy::MaxBytes(10 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/i-dream/logs/_archived",
+        policy: RetentionPolicy::MaxBytes(10 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/i-dream/audits/_archived",
+        policy: RetentionPolicy::MaxBytes(10 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/i-dream/reader/daily/_archived",
+        policy: RetentionPolicy::MaxBytes(50 * MIB),
+    },
+    RetentionRule {
+        store: ".claude/subconscious/intentions/fired.jsonl",
+        policy: RetentionPolicy::MaxLines(10_000),
+    },
+    RetentionRule {
+        store: ".claude/subconscious/intentions/expired.jsonl",
+        policy: RetentionPolicy::MaxLines(5_000),
+    },
+    RetentionRule {
+        store: ".claude/subconscious/dreams/insights-archive.md",
+        policy: RetentionPolicy::MaxLines(20_000),
+    },
     RetentionRule {
         store: ".claude/subconscious/dreams/traces",
         policy: RetentionPolicy::MaxAgeDays(30),
@@ -1029,6 +1077,15 @@ pub fn run_retention() -> Vec<ReapReport> {
 
 /// Apply every retention rule against a filesystem rooted at `home`.
 pub fn run_retention_at(home: &Path) -> Vec<ReapReport> {
+    run_retention_with(home, &macos_trash)
+}
+
+fn macos_trash(p: &Path) -> bool {
+    std::process::Command::new("trash").arg(p).status().is_ok_and(|s| s.success())
+}
+
+/// As `run_retention_at`, with the way to the trash passed in.
+fn run_retention_with(home: &Path, trash: &dyn Fn(&Path) -> bool) -> Vec<ReapReport> {
     let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let cut = truncate_open_log(&home.join(LAUNCHD_STDERR), OPEN_LOG_TRIGGER_BYTES, OPEN_LOG_KEEP_BYTES);
     let stderr_report = ReapReport { store: LAUNCHD_STDERR, archived: usize::from(cut > 0) };
@@ -1043,7 +1100,7 @@ pub fn run_retention_at(home: &Path) -> Vec<ReapReport> {
                 }
                 RetentionPolicy::KeepNewest(n) => reap_dir_keep_newest(&target, n, &date),
                 RetentionPolicy::MaxLines(n) => reap_jsonl_max_lines(&target, n, &date),
-                RetentionPolicy::MaxBytes(n) => trash_dir_over_bytes(&target, n),
+                RetentionPolicy::MaxBytes(n) => trash_dir_over_bytes(&target, n, trash),
             };
             // Janitor ledger (docs/25 item 12). Coarse by design: the reap
             // helpers report counts, not paths, so the token names the
@@ -1635,6 +1692,86 @@ mod lane_health_tests {
     }
 
     #[test]
+    fn archives_and_intention_logs_are_trimmed_when_over_and_left_when_under() {
+        const MB: u64 = 1024 * 1024;
+        let archives: [(&str, u64); 9] = [
+            (".claude/subconscious/dreams/traces/_archived", 50),
+            (".claude/subconscious/dreams/_archived", 20),
+            (".claude/subconscious/intentions/_archived", 20),
+            (".claude/subconscious/valence/_archived", 20),
+            (".claude/i-dream/_archived", 50),
+            (".claude/i-dream/daily/_archived", 10),
+            (".claude/i-dream/logs/_archived", 10),
+            (".claude/i-dream/audits/_archived", 10),
+            (".claude/i-dream/reader/daily/_archived", 50),
+        ];
+        let logs: [(&str, usize); 3] = [
+            (".claude/subconscious/intentions/fired.jsonl", 10_000),
+            (".claude/subconscious/intentions/expired.jsonl", 5_000),
+            (".claude/subconscious/dreams/insights-archive.md", 20_000),
+        ];
+        let fill = |home: &Path, over: bool| {
+            for (store, mb) in archives {
+                let dir = home.join(store);
+                std::fs::create_dir_all(dir.join("2026-06-01")).unwrap();
+                // A flat file older than the bucket but later in name order.
+                for (name, age_days) in [("z-oldest.jsonl", 200), ("2026-06-01/new.jsonl", 0)] {
+                    let file = std::fs::File::create(dir.join(name)).unwrap();
+                    file.set_len(if over { mb * MB * 3 / 5 } else { 16 }).unwrap();
+                    file.set_modified(SystemTime::now() - Duration::from_secs(age_days * 86_400)).unwrap();
+                }
+            }
+            for (store, cap) in logs {
+                let p = home.join(store);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                let n = if over { cap + 7 } else { 3 };
+                std::fs::write(p, (0..n).map(|i| format!("line-{i}\n")).collect::<String>()).unwrap();
+            }
+        };
+        let trash = |p: &Path| std::fs::remove_file(p).is_ok() || std::fs::remove_dir_all(p).is_ok();
+
+        let over = tempfile::tempdir().unwrap();
+        fill(over.path(), true);
+        run_retention_with(over.path(), &trash);
+        for (store, _) in archives {
+            let dir = over.path().join(store);
+            assert!(!dir.join("z-oldest.jsonl").exists(), "{store}: the oldest entry goes");
+            assert!(dir.join("2026-06-01/new.jsonl").exists(), "{store}: the newest stays");
+        }
+        for (store, cap) in logs {
+            let kept = std::fs::read_to_string(over.path().join(store)).unwrap();
+            assert_eq!(kept.lines().count(), cap, "{store}");
+            assert!(kept.starts_with("line-7\n"), "{store} keeps its newest lines");
+        }
+
+        let small = tempfile::tempdir().unwrap();
+        fill(small.path(), false);
+        let reports = run_retention_with(small.path(), &trash);
+        for store in archives.iter().map(|a| a.0).chain(logs.iter().map(|l| l.0)) {
+            let r = reports.iter().find(|r| r.store == store).unwrap();
+            assert_eq!(r.archived, 0, "{store} is small and left alone");
+        }
+    }
+
+    /// Overflow moved into an `_archived` folder is only bounded if that folder is.
+    #[test]
+    fn every_archive_a_rule_writes_to_has_a_cap() {
+        for r in RETENTION {
+            let root = match r.policy {
+                RetentionPolicy::MaxBytes(_) => continue,
+                RetentionPolicy::MaxLines(_) => Path::new(r.store).parent().unwrap().to_str().unwrap(),
+                _ => r.store,
+            };
+            let archive = format!("{root}/_archived");
+            assert!(
+                matches!(retention_rule(&archive).map(|a| &a.policy), Some(RetentionPolicy::MaxBytes(_))),
+                "{} moves overflow to {archive}, which has no cap",
+                r.store
+            );
+        }
+    }
+
+    #[test]
     fn existence_check_reads_real_paths() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
@@ -2017,10 +2154,10 @@ mod max_bytes_tests {
             std::fs::create_dir_all(&b).unwrap();
             std::fs::write(b.join("s.json"), vec![b'x'; 1000]).unwrap();
         }
-        let gone = trash_dir_over_bytes(d.path(), 1500);
+        let gone = trash_dir_over_bytes(d.path(), 1500, &macos_trash);
         assert_eq!(gone, 2);
         assert!(d.path().join("2026-01-03").exists(), "the newest bucket stays");
         assert!(!d.path().join("2026-01-01").exists());
-        assert_eq!(trash_dir_over_bytes(d.path(), 1500), 0, "under the cap, nothing moves");
+        assert_eq!(trash_dir_over_bytes(d.path(), 1500, &macos_trash), 0, "under the cap, nothing moves");
     }
 }

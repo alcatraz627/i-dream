@@ -295,12 +295,12 @@ pub fn join(rows: &[Evidence], now: DateTime<Utc>) -> Vec<Cluster> {
     all
 }
 
-/// The clusters worth a model's attention this week: evidence in the last
-/// seven days, strongest first, at most `n`.
-pub fn forward(clusters: &[Cluster], now: DateTime<Utc>, n: usize) -> Vec<Cluster> {
+/// The clusters worth a model's attention this week: evidence inside
+/// `window`, strongest first, at most `n`.
+pub fn forward(clusters: &[Cluster], now: DateTime<Utc>, window: Duration, n: usize) -> Vec<Cluster> {
     clusters
         .iter()
-        .filter(|c| now - c.last_ts < Duration::days(7))
+        .filter(|c| now - c.last_ts < window)
         .take(n)
         .cloned()
         .collect()
@@ -476,7 +476,7 @@ mod tests {
             .map(|i| with_slug(ev(&format!("atone:n{i}"), "atone", "human", i), "new"))
             .collect();
         let all: Vec<Evidence> = old.into_iter().chain(new).collect();
-        let f = forward(&join(&all, now()), now(), 20);
+        let f = forward(&join(&all, now()), now(), Duration::days(7), 20);
         assert!(!f.is_empty());
         assert!(
             f.iter().all(|c| c.key.ends_with("new")),

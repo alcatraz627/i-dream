@@ -111,6 +111,7 @@ pub fn reader_outcomes(
     now: DateTime<Utc>,
 ) -> Vec<ReviewOutcome> {
     let built = crate::reader::effect::built_dates(proposals);
+    let bodies = crate::reader::effect::proposal_bodies(proposals);
     let mut out: Vec<ReviewOutcome> = runs
         .iter()
         .filter_map(|run| {
@@ -123,7 +124,9 @@ pub fn reader_outcomes(
                 .iter()
                 .filter(|l| match (l.outcome.as_str(), l.detail.as_ref()) {
                     ("armed", _) => true,
-                    ("filed" | "already-filed", Some(id)) => built.contains_key(id),
+                    ("filed" | "already-filed", Some(id)) => {
+                        built.contains_key(id) && crate::reader::effect::holds_accepted(l, &run.items, &bodies)
+                    }
                     ("gate-accepted", Some(id)) => built_gates.contains(id),
                     _ => false,
                 })
@@ -253,6 +256,7 @@ mod tests {
                 outcome: outcome.to_string(),
                 detail: Some(id.to_string()),
                 ts,
+                accepted: None,
                 proposal_status: None,
             });
         }
