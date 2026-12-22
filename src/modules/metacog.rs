@@ -438,6 +438,23 @@ impl<'a> MetacogModule<'a> {
         Self { config, store }
     }
 
+    /// The ids of the units already in the samples log. A damaged row is
+    /// passed over.
+    fn saved_unit_ids(&self) -> HashSet<String> {
+        #[derive(Deserialize)]
+        struct Row {
+            unit_id: String,
+        }
+        let Ok(file) = std::fs::File::open(self.store.path("metacog/samples.jsonl")) else {
+            return HashSet::new();
+        };
+        std::io::BufRead::lines(std::io::BufReader::new(file))
+            .map_while(std::result::Result::ok)
+            .filter_map(|line| serde_json::from_str::<Row>(&line).ok())
+            .map(|row| row.unit_id)
+            .collect()
+    }
+
     /// Determine if a unit should be sampled based on config and triggers.
     pub fn should_sample(&self, unit: &ExecutionUnit) -> bool {
         if is_trigger_unit(unit) {
@@ -478,6 +495,7 @@ impl<'a> MetacogModule<'a> {
         let max_per_session = self.config.modules.metacog.max_samples_per_session as usize;
 
         let mut batch = SampleBatch::default();
+        let mut saved = self.saved_unit_ids();
 
         for file in &files {
             if batch.sessions_scanned as usize >= max_sessions {
@@ -521,8 +539,9 @@ impl<'a> MetacogModule<'a> {
             sampled.truncate(max_per_session.max(corrections));
             sampled.iter_mut().filter(|u| u.input.is_correction).for_each(trim_correction);
 
-            // Append each sampled unit to the canonical samples log.
-            for unit in &sampled {
+            // Append each sampled unit to the canonical samples log. A queued
+            // session is read again each night, so a saved unit is skipped.
+            for unit in sampled.iter().filter(|u| saved.insert(u.unit_id.clone())) {
                 if let Err(e) = self.store.append_jsonl("metacog/samples.jsonl", unit) {
                     warn!("failed to persist metacog sample: {e:#}");
                 }
@@ -1623,6 +1642,24 @@ mod tests {
         let state: ProcessedState = store.read_json("metacog/processed.json").unwrap();
         assert!(!state.sessions.contains_key("s1"));
         assert_eq!(state.read_corrections["s1"], vec!["c1"], "the one asked about is not asked again");
+    }
+
+    #[test]
+    fn a_session_still_queued_is_not_saved_to_the_samples_log_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store")).unwrap();
+        let projects = dir.path().join("projects");
+        write_session(&projects, "p", "s1", &["no, not that", "stop"], 0);
+        let mut config = Config::default();
+        config.ingestion.projects_dir = projects;
+        // A damaged row in the log must not stop the check.
+        std::fs::create_dir_all(store.path("metacog")).unwrap();
+        std::fs::write(store.path("metacog/samples.jsonl"), "not json\n{}\n").unwrap();
+        let module = MetacogModule::new(&config, &store);
+        assert_eq!(module.load_new_samples().unwrap().units.len(), 2);
+        assert_eq!(module.load_new_samples().unwrap().units.len(), 2, "still queued, still read");
+        let log = std::fs::read_to_string(store.path("metacog/samples.jsonl")).unwrap();
+        assert_eq!(log.matches("\"unit_id\":\"s1-").count(), 2);
     }
 
     #[test]
