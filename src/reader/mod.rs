@@ -525,7 +525,7 @@ pub fn count_open_proposals(body: &str) -> usize {
 
 /// Give each filed or already-filed landing the current status of the
 /// proposal it names, so a surface can tell a built fix from a filed one.
-pub fn attach_proposal_status(landed: &mut [land::Landed], proposals_body: &str) {
+pub fn attach_proposal_status(run: &mut WeeklyRun, proposals_body: &str) {
     let status: std::collections::HashMap<String, String> = proposals_body
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -535,8 +535,12 @@ pub fn attach_proposal_status(landed: &mut [land::Landed], proposals_body: &str)
             Some((id, s))
         })
         .collect();
-    for l in landed.iter_mut().filter(|l| l.outcome == "filed" || l.outcome == "already-filed") {
+    let bodies = effect::proposal_bodies(proposals_body);
+    for l in run.landed.iter_mut().filter(|l| l.outcome == "filed" || l.outcome == "already-filed") {
         l.proposal_status = l.detail.as_ref().and_then(|d| status.get(d)).cloned();
+        if l.proposal_status.as_deref() == Some("done") && !effect::holds_accepted(l, &run.items, &bodies) {
+            l.proposal_status = Some("done for another change".into());
+        }
     }
 }
 
@@ -806,6 +810,7 @@ fn land_gates(
             outcome: if agreed { "gate-accepted" } else { "declined" }.into(),
             detail: Some(id),
             ts: now,
+            accepted: None,
             proposal_status: None,
         });
     }
@@ -969,7 +974,7 @@ pub fn view() -> ReaderView {
     let mut runs = all_runs();
     if let Some(body) = dirs::home_dir().and_then(|h| std::fs::read_to_string(h.join(".claude/proposals.jsonl")).ok()) {
         for run in &mut runs {
-            attach_proposal_status(&mut run.landed, &body);
+            attach_proposal_status(run, &body);
         }
     }
     ReaderView {
@@ -1248,11 +1253,14 @@ mod tests {
             outcome: outcome.into(),
             detail: detail.map(str::to_string),
             ts: Utc::now(),
+            accepted: None,
             proposal_status: None,
         };
-        let mut rows = vec![mk("filed", Some("prop-1")), mk("filed", Some("prop-2")), mk("armed", Some("hook-x"))];
+        let rows = vec![mk("filed", Some("prop-1")), mk("filed", Some("prop-2")), mk("armed", Some("hook-x"))];
         let body = "{\"id\":\"prop-1\",\"status\":\"done\"}\n{\"id\":\"prop-2\"}\n";
-        attach_proposal_status(&mut rows, body);
+        let mut run = WeeklyRun { landed: rows, ..Default::default() };
+        attach_proposal_status(&mut run, body);
+        let rows = run.landed;
         assert_eq!(rows[0].proposal_status.as_deref(), Some("done"));
         assert_eq!(rows[1].proposal_status.as_deref(), Some("open"));
         assert_eq!(rows[2].proposal_status, None, "an armed hook is not a proposal");

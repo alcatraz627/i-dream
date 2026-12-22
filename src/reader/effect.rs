@@ -13,6 +13,8 @@
 //! mistakes nobody fixed dropped over the same weeks.
 
 use super::WeeklyRun;
+use super::land::{Landed, shown_fix};
+use super::name::Named;
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
@@ -68,6 +70,38 @@ pub(crate) fn built_dates(proposals: &str) -> HashMap<String, DateTime<Utc>> {
         };
     }
     out
+}
+
+/// Each proposal's own description of the change it asks for, by id.
+pub(crate) fn proposal_bodies(proposals: &str) -> HashMap<String, String> {
+    proposals
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|v| Some((v.get("id")?.as_str()?.to_string(), v.get("body")?.as_str()?.to_string())))
+        .collect()
+}
+
+/// Whether the proposal a landing names asks for the text the owner accepted.
+/// A later sighting filed onto an older proposal leaves that proposal's own
+/// change in place, so closing it builds something else.
+pub(crate) fn holds_accepted(landed: &Landed, items: &[Named], bodies: &HashMap<String, String>) -> bool {
+    let item = items.iter().find(|n| n.cluster == landed.cluster);
+    // Landings from before the text was stored read it from the run's item.
+    let texts: Vec<&str> = match &landed.accepted {
+        Some(t) => vec![t.as_str()],
+        None => item
+            .map(|n| [shown_fix(n), n.proposal.as_ref().map_or("", |p| p.change.as_str())].to_vec())
+            .unwrap_or_default(),
+    };
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let texts: Vec<String> = texts.into_iter().map(squash).filter(|t| !t.is_empty()).collect();
+    // With no text on record there is nothing to hold the proposal to.
+    texts.is_empty()
+        || landed
+            .detail
+            .as_ref()
+            .and_then(|id| bodies.get(id))
+            .is_some_and(|body| texts.iter().any(|t| squash(body).contains(t)))
 }
 
 impl FixEffect {
@@ -148,6 +182,7 @@ pub fn unfixed(effects: &[FixEffect], atone_log: &str, now: DateTime<Utc>) -> Un
 /// `proposals` is the body of the proposals file, which says what was built.
 pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, proposals: &str, now: DateTime<Utc>) -> Vec<FixEffect> {
     let built_of = built_dates(proposals);
+    let bodies = proposal_bodies(proposals);
     let mut slug_of: HashMap<String, String> = HashMap::new();
     let mut recorded: Vec<(String, DateTime<Utc>)> = vec![];
     for v in atone_log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
@@ -164,18 +199,19 @@ pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, proposals: &str, now: Da
 
     let window = Duration::days(WINDOW_DAYS);
     let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
-    let mut landings: Vec<(&super::land::Landed, &WeeklyRun)> = runs
+    let mut landings: Vec<(&Landed, &WeeklyRun)> = runs
         .iter()
         .flat_map(|r| r.landed.iter().map(move |l| (l, r)))
         .filter(|(l, _)| ACCEPTED.contains(&l.outcome.as_str()))
         .collect();
-    let built_at = |l: &super::land::Landed| match l.outcome.as_str() {
+    let built_at = |(l, run): &(&Landed, &WeeklyRun)| match l.outcome.as_str() {
         "armed" => Some(l.ts),
-        _ => l.detail.as_ref().and_then(|id| built_of.get(id)).copied(),
+        _ if holds_accepted(l, &run.items, &bodies) => l.detail.as_ref().and_then(|id| built_of.get(id)).copied(),
+        _ => None,
     };
     // A problem accepted twice counts once. The acceptance that was built
     // comes first, so an earlier one left unbuilt cannot hide it.
-    landings.sort_by_key(|(l, _)| (built_at(l).is_none(), l.ts));
+    landings.sort_by_key(|pair| (built_at(pair).is_none(), pair.0.ts));
 
     let mut out = vec![];
     for (landed, run) in landings {
@@ -196,7 +232,7 @@ pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, proposals: &str, now: Da
         let count = |from: DateTime<Utc>, to: DateTime<Utc>| {
             recorded.iter().filter(|(s, ts)| slugs.contains(s) && *ts >= from && *ts < to).count()
         };
-        let built = built_at(landed);
+        let built = built_at(&(landed, run));
         let at = built.unwrap_or(landed.ts);
         let ripe = built.filter(|b| now >= *b + window);
         out.push(FixEffect {
@@ -216,7 +252,6 @@ pub fn fix_effects(runs: &[WeeklyRun], atone_log: &str, proposals: &str, now: Da
 mod tests {
     use super::*;
     use crate::reader::join::Cluster;
-    use crate::reader::land::Landed;
 
     fn event(id: &str, slug: &str, ts: &str) -> String {
         format!(r#"{{"id":"{id}","slug":"{slug}","ts":"{ts}"}}"#)
@@ -240,6 +275,7 @@ mod tests {
             outcome: outcome.into(),
             detail: Some(format!("p-{cluster}")),
             ts: at.parse().unwrap(),
+            accepted: None,
             proposal_status: None,
         });
         run
@@ -302,6 +338,44 @@ mod tests {
         assert!(!fix_effects(&runs, &log, &rejected, now)[0].judgeable(), "a rejected proposal built nothing either");
         let done = proposal("c-1", "done", "2026-10-22T00:00:00Z");
         assert!(fix_effects(&runs, &log, &done, now)[0].judgeable(), "the same fix is judged once it is built");
+    }
+
+    /// propose.sh can file an accepted fix as one more sighting on an older
+    /// proposal, which then says nothing about the change the owner read.
+    #[test]
+    fn a_fix_merged_into_a_proposal_for_another_change_is_not_built_when_that_closes() {
+        let log = [
+            event("a", "ai-smell", "2026-10-10T00:00:00Z"),
+            event("b", "ai-smell", "2026-10-15T00:00:00Z"),
+        ]
+        .join("\n");
+        let mut run = run_with("c-1", &["atone:a"], "filed", "2026-10-21T00:00:00Z");
+        run.items = vec![crate::reader::name::Named {
+            cluster: "c-1".into(),
+            fix: "Check the prose of every PR body.".into(),
+            ..Default::default()
+        }];
+        let row = |body: &str| {
+            serde_json::json!({
+                "id": "p-c-1", "status": "done", "decided_ts": "2026-10-22T00:00:00Z", "body": body,
+                "updates": [{"ts": "2026-10-21T00:00:00Z", "note": "evidence +1: Prose without a voice pass"}],
+            })
+            .to_string()
+        };
+        let now: DateTime<Utc> = "2026-11-20T00:00:00Z".parse().unwrap();
+        let judged = |body: &str| {
+            let fx = fix_effects(std::slice::from_ref(&run), &log, &row(body), now);
+            let reviewed = crate::consolidation::yield_slo::reader_outcomes(std::slice::from_ref(&run), &row(body), &[], now);
+            let mut shown = run.clone();
+            crate::reader::attach_proposal_status(&mut shown, &row(body));
+            (fx[0].built.is_some(), reviewed[0].applied, shown.landed[0].proposal_status.clone().unwrap())
+        };
+        assert_eq!(judged("Lower the gate's threshold."), (false, 0, "done for another change".to_string()));
+        let own = "why\n\nTarget: x\nChange: Check the prose of\nevery PR body.\n\nFound by the reader";
+        assert_eq!(judged(own), (true, 1, "done".to_string()));
+        run.landed[0].accepted = Some("A wording the run no longer holds.".into());
+        let kept = fix_effects(std::slice::from_ref(&run), &log, &row("Change: A wording the run no longer holds."), now);
+        assert!(kept[0].built.is_some(), "the text stored with the landing is the one that counts");
     }
 
     #[test]

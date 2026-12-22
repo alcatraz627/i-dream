@@ -573,6 +573,9 @@ pub struct Landed {
     pub outcome: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The fix as the owner read it when they accepted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<String>,
     pub ts: DateTime<Utc>,
     /// The filed proposal's status as of reading (open, done, rejected, …).
     /// Filled when the view is served, never stored in the landed log.
@@ -599,6 +602,7 @@ pub fn apply(
             outcome: outcome.into(),
             detail,
             ts: now,
+            accepted: matches!(outcome, "filed" | "already-filed").then(|| shown_fix(n).to_string()),
             proposal_status: None,
         };
         if !verdicts.get(&n.cluster).copied().unwrap_or(true) {
@@ -885,6 +889,7 @@ mod tests {
         let now = Utc::now();
         let first = apply(&items, &verdicts, &ledger, now, |_| { filed += 1; Ok(format!("prop-{filed}")) }, |_| Ok(())).unwrap();
         assert_eq!(first.iter().map(|l| l.outcome.as_str()).collect::<Vec<_>>(), vec!["filed", "declined", "noted"]);
+        assert_eq!(first.iter().map(|l| l.accepted.as_deref()).collect::<Vec<_>>(), vec![Some("Add a gate"), None, None]);
         let second = apply(&items, &verdicts, &ledger, now, |_| { filed += 1; Ok(format!("prop-{filed}")) }, |_| Ok(())).unwrap();
         assert_eq!(second[0].outcome, "already-filed");
         assert_eq!(second[0].detail.as_deref(), Some("prop-1"));

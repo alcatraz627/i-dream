@@ -1177,6 +1177,7 @@ mod tests {
             outcome: outcome.into(),
             detail: id.map(str::to_string),
             ts: day(n),
+            accepted: None,
             proposal_status: None,
         };
         let run = |rows: Vec<crate::reader::land::Landed>| crate::reader::WeeklyRun { landed: rows, ..Default::default() };
