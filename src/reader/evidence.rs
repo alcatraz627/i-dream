@@ -361,8 +361,13 @@ pub fn load_all(store: &Store, since: DateTime<Utc>) -> (Vec<Evidence>, Vec<Stre
     let mut cache = HashMap::new();
     let mut out = Vec::new();
     let mut reads = Vec::new();
+    let runtime = crate::idream_runtime::IDreamRuntime::load();
     for m in crate::modules::registry::discover_external_manifests() {
         let name = m.domain.name.clone();
+        // `domain disable` means the reader leaves it alone too.
+        if !runtime.is_enabled(&name) {
+            continue;
+        }
         let path = expand_tilde(Path::new(&m.event_stream.path));
         let mut read = StreamRead {
             domain: name.clone(),

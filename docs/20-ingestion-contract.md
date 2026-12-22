@@ -92,7 +92,7 @@ timeout = "60s"
 
 `[dream]` and `[hinter]` sections are accepted and not acted on.
 
-`i-dream domain disable <name>` stops your script and hides the domain from `domain list`. The reader still reads the stream. To stop that, remove the manifest.
+`i-dream domain disable <name>` stops your script, hides the domain from `domain list`, and stops the reader reading its stream. `i-dream domain enable <name>` undoes it.
 
 ---
 

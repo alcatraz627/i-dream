@@ -101,7 +101,6 @@ The daemon logs to `~/.claude/subconscious/logs/i-dream.log.YYYY-MM-DD`.
 | Count is 0 | Rows lack `id` or `ts`, are older than 28 days, or carry no `slug`, `title`, `text` or `note` | Fix the rows |
 | Count is lower than the file | Lines that are not JSON are skipped without a warning | Validate with `jq -c . events.jsonl` |
 | Events read, never on the weekly page | No repeated `slug`, or no evidence in the last 7 days | Give recurrences one `slug` |
-| Disabled domain still counted | `domain disable` does not stop the reader | Remove the manifest |
 | Script never runs | Not executable, or the daemon is stopped | `chmod +x`, `i-dream status` |
 
 ---

@@ -3,7 +3,7 @@
 Settings live in **`~/.claude/subconscious/config.toml`**. The environment variables i-dream reads for configuration are `ANTHROPIC_API_KEY` (API mode only) and `RUST_LOG` (log filter). See [`.env.example`](../.env.example).
 
 - With no config file, every key takes the default below.
-- A file must hold every section and key, apart from `[ingestion]`, `[limits]` and a few newer keys. A file with only the lines you changed fails to load. Start from [`config.toml.example`](../config.toml.example), which holds every key.
+- A file may hold only the lines you changed. Every other key keeps its default. [`config.toml.example`](../config.toml.example) shows every key.
 - `i-dream config` prints what is in effect. `i-dream config set <key> <value>` changes the few keys a UI may change; a wrong key lists them.
 
 ---

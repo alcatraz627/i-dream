@@ -199,6 +199,7 @@ fn patterns(home: &Path, firings: &Firings, wake: &BTreeMap<String, String>, out
             ),
         );
         let made = full.and_then(|f| f.auto_intention_id.clone()).or_else(|| wake.get(&a.id).cloned());
+        e.at = full.and_then(|f| f.last_seen);
         e.related = [&a.a, &a.b].into_iter().filter(|p| text.contains_key(p.as_str())).cloned().collect();
         e.related.extend(made.clone());
         e.fields.insert("confidence", format!("{:.2}", a.confidence));
@@ -221,6 +222,7 @@ fn patterns(home: &Path, firings: &Firings, wake: &BTreeMap<String, String>, out
             format!("{why} · confidence {:.2}", a.confidence),
         );
         let made = a.auto_intention_id.clone().or_else(|| wake.get(*id).cloned());
+        e.at = a.last_seen;
         e.related = a.patterns_linked_stable.iter().filter(|p| text.contains_key(p.as_str())).cloned().collect();
         e.related.extend(made.clone());
         e.fields.insert("confidence", format!("{:.2}", a.confidence));

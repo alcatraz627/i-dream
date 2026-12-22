@@ -238,12 +238,27 @@ impl Config {
         if path.exists() {
             let content = std::fs::read_to_string(&path)
                 .with_context(|| format!("Failed to read config at {}", path.display()))?;
-            let config: Config =
-                toml::from_str(&content).with_context(|| "Failed to parse config TOML")?;
-            Ok(config)
+            Self::parse(&content)
         } else {
             Ok(Self::default())
         }
+    }
+
+    /// The owner's file over the defaults: a file may hold only the lines that differ.
+    pub fn parse(content: &str) -> Result<Self> {
+        fn lay(over: toml::Table, base: &mut toml::Table) {
+            for (k, v) in over {
+                match (v, base.get_mut(&k)) {
+                    (toml::Value::Table(o), Some(toml::Value::Table(b))) => lay(o, b),
+                    (v, _) => {
+                        base.insert(k, v);
+                    }
+                }
+            }
+        }
+        let mut all = toml::Table::try_from(Self::default())?;
+        lay(content.parse().with_context(|| "Failed to parse config TOML")?, &mut all);
+        all.try_into().with_context(|| "Failed to parse config TOML")
     }
 
     /// Serialize the Config to TOML and write to disk. Creates parent
@@ -462,6 +477,15 @@ mod tests {
             parsed.modules.prospective.max_active_intentions,
             config.modules.prospective.max_active_intentions
         );
+    }
+
+    #[test]
+    fn a_file_with_one_changed_line_keeps_every_other_default() {
+        let c = Config::parse("[modules.metacog]\nsample_rate = 0.5\n").unwrap();
+        assert_eq!(c.modules.metacog.sample_rate, 0.5);
+        assert_eq!(c.modules.metacog.max_samples_per_session, 50);
+        assert_eq!(c.idle.threshold_hours, 4);
+        assert!(Config::parse("[idle]\nthreshold_hours = \"four\"\n").is_err());
     }
 
     // ── Config::load / save with tempdir ──────────────────────

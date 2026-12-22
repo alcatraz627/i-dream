@@ -82,7 +82,7 @@ cp -n config.toml.example ~/.claude/subconscious/config.toml
 i-dream config                  # prints what is in effect
 ```
 
-Keep every section in the file. A file that holds only the lines you changed fails to load. [`docs/12-config-reference.md`](12-config-reference.md) lists each key.
+The file may hold only the lines you changed; every other key keeps its default. [`docs/12-config-reference.md`](12-config-reference.md) lists each key.
 
 ## Step 6: Install Claude Code hooks
 

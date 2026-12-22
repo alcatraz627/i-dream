@@ -146,7 +146,7 @@ pub fn set(config_path: &Path, key: &str, value: &str) -> Result<Applies> {
     let path = expand_tilde(config_path);
     let content = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let next = set_toml_line(&content, section, field, &literal)?;
-    toml::from_str::<Config>(&next).context("the edited config no longer parses; nothing was written")?;
+    Config::parse(&next).context("the edited config no longer parses; nothing was written")?;
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, &next)?;
     std::fs::rename(&tmp, &path)?;

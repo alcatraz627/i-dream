@@ -1,8 +1,8 @@
 # i-dream — example config.toml
 #
-# Copy the whole file to ~/.claude/subconscious/config.toml and edit it.
-# The values below are the defaults used when no file exists. A file that
-# drops a section or a required key fails to load, so keep every line.
+# Copy the lines you want to change to ~/.claude/subconscious/config.toml,
+# each under its section. The values below are the defaults: a key the file
+# leaves out keeps the one shown here.
 #
 # Run `i-dream config` at any time to dump the current effective config.
 
