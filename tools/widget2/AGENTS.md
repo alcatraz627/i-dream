@@ -15,6 +15,7 @@ row.
 | App | `Sources/App.swift`, `Sources/main.swift` | Status item, dashboard window, app menu, Dock presence |
 | Panel | `Sources/AnchoredPanel.swift` | The flush panel under the icon, its keys, and the hover card |
 | Menu | `Sources/Dropdown.swift` | What the panel shows |
+| Settings | `Sources/SettingsWindow.swift`, `Sources/Settings.swift` | The Settings window, and the controls it shares with the dashboard's Settings page |
 | Dashboard | `Sources/WebDashboard.swift`, `web/` | The window and its page |
 | Probe | `Sources/Probe.swift`, `probe.sh` | Headless checks of the reading logic |
 | Checks | `checks/` | Readability and verdict checks |

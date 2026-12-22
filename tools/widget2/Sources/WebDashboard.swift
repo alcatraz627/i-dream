@@ -578,17 +578,7 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
             refreshDoc()
             replyHandler(ok, nil)
         case "ui.set":
-            guard let model, let key = a["key"] as? String, let value = a["value"] as? String,
-                  let allowed = Self.uiValues[key], allowed.contains(value) else { return refuse("ui.set \(a)", replyHandler) }
-            if key == DockPresence.switcherKey {
-                // Stored as a Bool, the type DockPresence reads.
-                setDock(value == "true")
-            } else {
-                model.defaults.set(value, forKey: key)
-            }
-            if key == "ui.appearance" { applyAppearance(value); applyWindowAppearance() }
-            note("ui.set \(key) \(value)")
-            refreshDoc()
+            guard let key = a["key"] as? String, let value = a["value"] as? String, setUI(key, value) else { return refuse("ui.set \(a)", replyHandler) }
             replyHandler(ok, nil)
         case "lastLook.forget":
             guard let model else { return refuse("lastLook.forget", replyHandler) }
@@ -628,6 +618,17 @@ final class WebDashboard: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         default:
             refuse("unknown action \(action)", replyHandler)
         }
+    }
+
+    /// Applies one of the app's own settings, from the page or the Settings window; false for a key or value it does not know.
+    func setUI(_ key: String, _ value: String) -> Bool {
+        guard let model, let allowed = Self.uiValues[key], allowed.contains(value) else { return false }
+        // Stored as a Bool, the type DockPresence reads.
+        if key == DockPresence.switcherKey { setDock(value == "true") } else { model.defaults.set(value, forKey: key) }
+        if key == "ui.appearance" { applyAppearance(value); applyWindowAppearance() }
+        note("ui.set \(key) \(value)")
+        refreshDoc()
+        return true
     }
 
     /// Every setting the page may write, and the values each may take.

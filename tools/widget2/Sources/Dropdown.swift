@@ -608,8 +608,9 @@ struct CardRow<Content: View>: View {
     }
 }
 
-/// The hairline between rows of one card, inset to the text.
-struct CardLine: View { var body: some View { Rectangle().fill(P.hair).frame(height: 0.5).padding(.leading, 10) } }
+/// The hairline between rows of one card, inset to the text. A whole point tall: half a point
+/// falls between the pixels of an ordinary display and some lines vanish.
+struct CardLine: View { var body: some View { Rectangle().fill(P.hair).frame(height: 1).padding(.leading, 10) } }
 
 struct Chevron: View {
     var open = false

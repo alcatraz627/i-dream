@@ -458,7 +458,7 @@ enum SettingsText {
     /// Plain names for config keys; anything missing falls back to the key with spaces.
     static let names: [String: String] = [
         "threshold_hours": "Idle threshold in the config file", "check_interval_minutes": "Checks for idle every",
-        "activity_signal": "Activity marker file", "max_tokens_per_cycle": "Token cap per cycle",
+        "activity_signal": "Activity marker file", "max_gap_hours": "Longest wait between cycles", "max_tokens_per_cycle": "Token cap per cycle",
         "max_runtime_minutes": "Runtime cap per cycle", "model": "Model", "model_heavy": "Model for heavy work",
         "use_claude_code_cli": "Calls go through the claude CLI", "claude_code_cli_path": "claude CLI path",
         "projects_dir": "Transcript folder", "max_sessions_per_scan": "Sessions read per scan",

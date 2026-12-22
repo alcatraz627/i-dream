@@ -76,6 +76,8 @@ COMMIT="$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || echo dev)"
 src_hash > "$STAGE/Contents/Resources/src-hash"
 # The app icon, made from icon.svg by make-icon.sh.
 cp -f "$HERE/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
+# The release notes the About page shows.
+cp -f "$HERE/../../CHANGELOG.md" "$STAGE/Contents/Resources/CHANGELOG.md"
 for f in ${WEB_FILES[@]+"${WEB_FILES[@]}"}; do
   mkdir -p "$STAGE/Contents/Resources/$(dirname "$f")"
   cp -f "$HERE/$f" "$STAGE/Contents/Resources/$f"

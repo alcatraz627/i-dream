@@ -12,10 +12,14 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - The weekly review reads what metacog found, as a model's note beside what you and your sessions recorded.
 - `i-dream verify` has rows for the weekly review and for the rules ready for sessions.
 - A nudge whose mistake comes back on a file it was shown for now holds the first matching call of a session. `i-dream promotions --gate` and `--ungate` set it by hand.
+- A Settings window (⌘,), like the Mac's own: the schedule on a line of the day, the usage guard, the modules, the four looks as pictures, every key, every other value read-only, and an About page with these notes. It searches everything on it.
+- Resting on the menu bar icon shows a small card: the headline, what needs you and the next run.
+- The shared keys work: ↑ ↓ in the menu and in every list, ⌘K to search everything, ⌘F to search this page, ⌘[ and ⌘] for back and forward, ⌘+ ⌘− ⌘0 for text size, ⌘/ for every key.
 - i-dream can be paused from Switchboard: for good, until a time, or while a condition holds. The menu says so, and a pause does not read as broken.
 
 ### Changed
-- The menu starts with what needs you and what is broken, by name, and each row opens the pane that explains it. One health word drives every dot, so it never reads calm beside something broken.
+- The menu opens with one headline, such as "All is well" or "6 items for you", beside the week's dreaming. What needs you comes next, then three figures and what runs next. It hangs flush under the icon and closes on esc.
+- Search puts an exact name first, marks what matched and wraps its text.
 - Flow lists as many findings as the window has room for, and the menu is only as tall as its rows.
 - `verify` answers in under a second (it took 8). Hovering the menu and switching panes are 2 to 6 times faster.
 - Dreaming makes one rule per topic and renews the one that already says it. A rule you voted down is not renewed.
@@ -31,6 +35,8 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 
 ### Fixed
 - New insights are kept until they are judged. Since 17 December a full store had dropped every one first.
+- Holding an arrow key in a long list keeps the selected row in view, and opening a row far down no longer makes the list jump.
+- A refresh no longer takes the keyboard from a field you are typing in.
 - `verify` turns red when a part stops. Six parts, each broken on purpose, used to leave it green.
 - The metacog health row no longer turns red after three quiet days with no new session.
 - The daily read no longer looks inside Documents, Desktop or Downloads to name a project.

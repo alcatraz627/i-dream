@@ -43,6 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         return d
     }
+    private lazy var settingsWindow = SettingsWindow(model: model) { [weak self] key, value in
+        MainActor.assumeIsolated {
+            guard let self else { return }
+            if key == "lastLook.forget" { self.dashboard.forgetLook(self.model) } else { _ = self.dashboard.setUI(key, value) }
+        }
+    }
     private var window: NSWindow? { MainActor.assumeIsolated { dashboard.window } }
     private var bag = Set<AnyCancellable>()
     private var dashboardSignal: DispatchSourceSignal?
@@ -157,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Open Dashboard and SIGUSR1: the owner's place, then Flow, unscoped.
     @objc private func menuDashboard() { MainActor.assumeIsolated { dashboard.open(Dive(pane: .flow)) } }
     @objc private func menuRefresh() { model.refresh() }
-    @objc private func menuSettings() { model.open(Dive(pane: .settings)) }
+    @objc private func menuSettings() { panel.close(); MainActor.assumeIsolated { settingsWindow.show() } }
     @objc private func menuLogs() { openLogs() }
     @objc private func menuPage() { if let u = model.record?.awaitingPages.first?.url { model.openURL(u) } }
 

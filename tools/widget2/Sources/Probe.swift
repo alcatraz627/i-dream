@@ -72,6 +72,28 @@ enum Probe {
                             : "FAIL dropdown 540 \(name): no headline in the first 540 pt (read: \(text.replacingOccurrences(of: "\n", with: " ").prefix(160)))")
         }
 
+        // The Settings window, a picture a page, read from a saved report and never written.
+        if let i = args.firstIndex(of: "--config"), i + 1 < args.count {
+            let ms = model(status, reader)
+            ms.settings.configFile = URL(fileURLWithPath: args[i + 1])
+            ms.settings.load(sync: true)
+            var wrote: [[String]] = []
+            ms.settings.runCommand = { exe, a in wrote.append([exe] + a); return Runner.run("/usr/bin/true", [], timeout: 5) }
+            for p in SettingsPage.allCases {
+                render(SettingsView(model: ms, only: p) { _, _ in }.frame(width: 800, height: 640), appearance, out.appendingPathComponent("settings-\(p.rawValue)-\(tag).png"), width: 800)
+            }
+            render(SettingsView(model: ms, only: .look, query: "text size") { _, _ in }.frame(width: 800, height: 640), appearance, out.appendingPathComponent("settings-search-\(tag).png"), width: 800)
+            // Every control the dashboard's page has is on a page of the window.
+            let groups = (SettingsExport.build(ms.settings, jobs: ms.record?.jobs ?? [], dock: false, cli: nil)["groups"] as? [[String: Any]] ?? []).map(SettingGroup.init)
+            let lost = groups.filter { g in !SettingsPage.allCases.contains { $0.groups.contains(g.id) } }.map(\.id)
+            log.append(!groups.isEmpty && lost.isEmpty ? "PASS settings window: every group of controls has a page (\(groups.flatMap(\.rows).count) controls)" : "FAIL settings window: no page for \(lost)")
+            func first(_ q: String) -> String { let v = SettingsView(model: ms, only: .runs, query: q) { _, _ in }; return v.matches(groups, nil).first?.id ?? "none" }
+            let found = [first("text size"), first("theme dark"), first("log path"), first("modules")]
+            log.append(found == ["size", "appearance", "places", "page-modules"] ? "PASS settings search: an exact name first, and by other words" : "FAIL settings search: \(found)")
+            log.append(ReleaseNotes.bundled.first?.version == "This build" && ReleaseNotes.bundled.count > 3 ? "PASS about: the changelog reads as \(ReleaseNotes.bundled.count) versions" : "FAIL about: \(ReleaseNotes.bundled.map(\.version))")
+            log.append(wrote.isEmpty ? "PASS settings window: drawing it writes nothing" : "FAIL settings window: it ran \(wrote)")
+        }
+
         // Status item and dropdown, first look.
         renderStatusItem(m.record, m.reading, appearance, out.appendingPathComponent("status-item-\(tag).png"))
         render(DropdownView(model: m, height: DropdownView.height), appearance, out.appendingPathComponent("dropdown-\(tag).png"))

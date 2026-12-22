@@ -44,7 +44,7 @@ Open it from the menu's footer, or with `i-dream dashboard`. Its look is yours t
 
 ## Settings
 
-Settings holds when the daily run starts and stops for usage, the modules, the usage guard, and the window's size, appearance and look. A control works at once unless a tag beside it says otherwise. The usage guard holds automatic cycles near your Claude usage limit, but only when your account-wide usage gate script is missing. While that script exists, it holds paid runs and nothing holds the free cycle, so Settings says the guard is inactive and disables its switch and fields. They stay visible so you can see what they would be.
+⌘, opens the Settings window from the menu or the dashboard. The dashboard's own Settings page has the same controls. Settings holds when the daily run starts and stops for usage, the modules, the usage guard, and the window's size, appearance and look. A control works at once unless a tag beside it says otherwise. The usage guard holds automatic cycles near your Claude usage limit, but only when your account-wide usage gate script is missing. While that script exists, it holds paid runs and nothing holds the free cycle, so Settings says the guard is inactive and disables its switch and fields. They stay visible so you can see what they would be.
 
 ## Getting around
 
