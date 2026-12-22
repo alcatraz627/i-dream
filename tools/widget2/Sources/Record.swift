@@ -788,6 +788,11 @@ enum RecordBuilder {
         }
         for j in r.jobs where j.lastFailed {
             guard let at = j.lastRun, at > ll.at else { continue }
+            if j.failedOutside {
+                let names = (s.daily_run?.failed ?? []).joined(separator: ", ")
+                add("job:\(j.name):\(Int(at.timeIntervalSince1970))", "job", "\(names) failed in the \(j.title)", "one of its jobs, outside i-dream, did not finish; the next run retries it", .runs)
+                continue
+            }
             // The error line says why; the last line is often an unrelated INFO.
             let lines = j.logTail.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             func has(_ l: String, _ re: String) -> Bool { l.range(of: re, options: .regularExpression) != nil }

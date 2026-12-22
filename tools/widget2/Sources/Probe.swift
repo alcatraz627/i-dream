@@ -175,6 +175,13 @@ enum Probe {
         // Put back the baseline the later renders compare against.
         m.markLooked()
 
+        // Dragged taller than its rows, the panel ends at the last row; dragged shorter, it scrolls.
+        func panelHeight(_ cap: CGFloat) -> CGFloat {
+            NSHostingView(rootView: DropdownView(model: model(status, reader), height: cap, heightOverride: cap)).fittingSize.height
+        }
+        let (tall, short) = (panelHeight(4000), panelHeight(400))
+        log.append(tall > 500 && tall < 3000 && short == 400 ? "PASS panel height: \(Int(tall)) at most, 400 when dragged to 400" : "FAIL panel height: \(tall) under a 4000 cap, \(short) under 400")
+
         // Health states today's data may lack, each read the way the menu reads it:
         // i-dream's own failure is red everywhere, another tool's never is.
         if let run = status.daily_run {

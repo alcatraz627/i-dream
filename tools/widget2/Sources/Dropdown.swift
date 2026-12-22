@@ -4,6 +4,21 @@ import SwiftUI
 /// answers is it alive, what moved since the last look, what the loop holds,
 /// and what waits on whom. Every row and box is a dive into the dashboard.
 struct DropdownView: View {
+    /// The panel's height on screen, where a drag starts. A class, so writing it redraws nothing.
+    private final class ShownHeight { var height: CGFloat? }
+
+    /// As tall as its content asks, and never taller than `height`.
+    private struct UpTo: Layout {
+        var height: CGFloat
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let ideal = subviews[0].sizeThatFits(ProposedViewSize(width: DropdownView.width, height: nil))
+            return CGSize(width: DropdownView.width, height: min(ideal.height, height))
+        }
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        }
+    }
+
     @ObservedObject var model: AppModel
     /// Written by every hover and read only by the footer, so a pointer crossing
     /// the rows redraws one line and not the whole menu.
@@ -21,6 +36,7 @@ struct DropdownView: View {
     /// The height the owner dragged the popover to; the grip at the bottom sets it.
     @AppStorage("ui.dropdownHeight") private var savedHeight: Double = Double(DropdownView.height)
     @State private var dragStart: Double?
+    @State private var shown = ShownHeight()
 
     private var maxHeight: Double { Double((NSScreen.main?.visibleFrame.height ?? 900) - 60) }
     private var liveHeight: CGFloat? {
@@ -37,6 +53,17 @@ struct DropdownView: View {
     }
 
     var body: some View {
+        // With little to list, the panel is only as tall as its rows.
+        if let cap = liveHeight, model.record != nil {
+            UpTo(height: cap) { panel }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown.height = $0 }
+                .background(P.bg)
+        } else {
+            panel.frame(width: Self.width, height: liveHeight, alignment: .top).background(P.bg)
+        }
+    }
+
+    private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let r = model.record {
                 strip(r)
@@ -54,8 +81,7 @@ struct DropdownView: View {
             MenuFooter(model: model, help: help, openLogs: openLogs)
             if height != nil { grip }
         }
-        .frame(width: Self.width, height: liveHeight, alignment: .top)
-        .background(P.bg)
+        .frame(width: Self.width)
     }
 
     /// Drag to make the popover taller or shorter.
@@ -70,7 +96,7 @@ struct DropdownView: View {
             .accessibilityLabel("Resize the menu")
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { v in
-                    let start = dragStart ?? savedHeight
+                    let start = dragStart ?? min(savedHeight, Double(shown.height ?? .infinity))
                     dragStart = start
                     savedHeight = min(max(start + v.translation.height, 320), maxHeight)
                 }

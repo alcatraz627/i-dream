@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
     private var window: NSWindow? { MainActor.assumeIsolated { dashboard.window } }
     private var bag = Set<AnyCancellable>()
     private var dashboardSignal: DispatchSourceSignal?
+    /// The status item's summary, held back while the menu is open: it would cover the menu's header.
+    private var tooltip: String? { didSet { showTooltip() } }
+    private func showTooltip() { item.button?.toolTip = popover.isShown ? nil : tooltip }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if let mine = Bundle.main.bundleIdentifier,
@@ -70,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
             .receive(on: RunLoop.main)
             .sink { [weak self] r, reading in
                 self?.item.button?.attributedTitle = StatusFace.title(r, reading: reading)
-                self?.item.button?.toolTip = StatusFace.tooltip(r)
+                self?.tooltip = StatusFace.tooltip(r)
             }
             .store(in: &bag)
 
@@ -94,6 +97,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
         model.logOpen("dropdown")
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
+        // Tab still walks the rows; opening the menu alone puts a ring on none of them.
+        DispatchQueue.main.async { [popover] in popover.contentViewController?.view.window?.makeFirstResponder(nil) }
+        showTooltip()
     }
 
     /// The right-click menu: the few things worth reaching without the
@@ -130,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
     }
 
     func popoverDidClose(_ note: Notification) {
+        showTooltip()
         model.markLooked()
         model.visible = window?.isVisible ?? false
     }
