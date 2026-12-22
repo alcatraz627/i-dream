@@ -173,6 +173,8 @@ fn patterns(home: &Path, firings: &Firings, wake: &BTreeMap<String, String>, out
         out.push(e);
     }
     let text: BTreeMap<&str, &str> = rows.iter().map(|p| (p.id.as_str(), p.text.as_str())).collect();
+    // A pattern can fade out of the store while a link to it stays.
+    let named = |id: &str| text.get(id).map_or("a pattern since removed".to_string(), |t| format!("\"{t}\""));
     // An insight is an association the wake phase promoted; the raw store
     // says which, and which intention each one produced.
     let raw: Vec<crate::modules::dreaming::Association> =
@@ -189,15 +191,15 @@ fn patterns(home: &Path, firings: &Firings, wake: &BTreeMap<String, String>, out
             &a.id,
             &a.hypothesis,
             format!(
-                "links \"{}\" and \"{}\" · confidence {:.2}{}",
-                text.get(a.a.as_str()).unwrap_or(&"?"),
-                text.get(a.b.as_str()).unwrap_or(&"?"),
+                "links {} and {} · confidence {:.2}{}",
+                named(&a.a),
+                named(&a.b),
                 a.confidence,
                 full.and_then(|f| f.suggested_rule.as_deref()).map(|r| format!(" · rule: {r}")).unwrap_or_default()
             ),
         );
         let made = full.and_then(|f| f.auto_intention_id.clone()).or_else(|| wake.get(&a.id).cloned());
-        e.related = vec![a.a.clone(), a.b.clone()];
+        e.related = [&a.a, &a.b].into_iter().filter(|p| text.contains_key(p.as_str())).cloned().collect();
         e.related.extend(made.clone());
         e.fields.insert("confidence", format!("{:.2}", a.confidence));
         if insight {

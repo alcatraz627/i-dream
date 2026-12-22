@@ -50,6 +50,8 @@ enum Probe {
             return m
         }
 
+        if args.contains("--menu-perf") { menuPerf(model(status, reader), { model(status, reader).record }, appearance); return 0 }
+
         var log: [String] = []
         let m = model(status, reader)
         log.append("record checks: " + (m.record!.checks.isEmpty ? "PASS none failed" : "FAIL " + m.record!.checks.joined(separator: "; ")))
@@ -569,6 +571,37 @@ enum Probe {
         try? text.write(to: out.appendingPathComponent("drive-\(tag).txt"), atomically: true, encoding: .utf8)
         print(text, terminator: "")
         return Int32(log.filter { $0.hasPrefix("FAIL") }.count)
+    }
+
+    /// How long the menu takes, on a window far off every screen: the first build, a second
+    /// opening, a hover, a row opened, and a refresh that brings the same data. Each figure is
+    /// the main thread's own CPU time, so a busy machine does not inflate it.
+    private static func menuPerf(_ m: AppModel, _ again: () -> Record?, _ ap: NSAppearance) {
+        func cpu() -> Double { var t = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6 }
+        let win = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: DropdownView.width, height: DropdownView.height),
+                           styleMask: [.borderless], backing: .buffered, defer: false)
+        win.appearance = ap
+        win.ignoresMouseEvents = true
+        func settle() {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            win.contentView?.layoutSubtreeIfNeeded(); win.contentView?.displayIfNeeded(); CATransaction.flush()
+        }
+        func measure(_ name: String, _ n: Int, _ step: (Int) -> Void) {
+            var ms: [Double] = []
+            for i in 0..<n { let t = cpu(); step(i); settle(); ms.append(cpu() - t) }
+            ms.sort()
+            print(String(format: "%@  median %.1f ms  worst %.1f ms  (%d)", name.padding(toLength: 22, withPad: " ", startingAt: 0), ms[n / 2], ms[n - 1], n))
+        }
+        measure("first build", 1) { _ in win.contentView = NSHostingView(rootView: DropdownView(model: m, height: DropdownView.height, heightOverride: DropdownView.height)) }
+        for _ in 0..<10 { settle() }
+        measure("built again", 9) { _ in win.contentView = NSHostingView(rootView: DropdownView(model: m, height: DropdownView.height, heightOverride: DropdownView.height)) }
+        measure("nothing happening", 60) { _ in }
+        measure("hover, new footer line", 60) { m.help.text = $0 % 2 == 0 ? "Open Ledger" : "Open Reader" }
+        m.help.text = ""
+        let job = m.record?.jobs.first?.name ?? ""
+        measure("row opened or closed", 20) { if $0 % 2 == 0 { m.openJobs.insert(job) } else { m.openJobs.remove(job) } }
+        let fresh = again()
+        measure("refresh, same data", 20) { _ in m.record = fresh }
     }
 
     /// The four status-item states, from copies of the real documents with

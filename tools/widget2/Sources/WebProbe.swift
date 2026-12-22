@@ -85,7 +85,7 @@ enum WebProbe {
         var lane = Lane(out: out, tag: tag)
         // `--idle <seconds>` is how long the closed app idles in the perf lane (the spec's figure is 300).
         lane.idleSecs = args.firstIndex(of: "--idle").flatMap { args[safe: $0 + 1] }.flatMap(Double.init) ?? 30
-        if args.contains("--perf-stress") { lane.stressOnly(model()) } else if args.contains("--perf-only") { lane.perfOnly(model()) } else { lane.run(model: model, status: status, perf: args.contains("--perf")) }
+        if args.contains("--perf-switch") { lane.switchOnly(model()) } else if args.contains("--perf-stress") { lane.stressOnly(model()) } else if args.contains("--perf-only") { lane.perfOnly(model()) } else { lane.run(model: model, status: status, perf: args.contains("--perf")) }
         return lane.finish()
     }
 
@@ -1438,6 +1438,7 @@ enum WebProbe {
             autoreleasepool { patternsStill(dash, m) }
             autoreleasepool { hoverSweep(dash, m) }
             autoreleasepool { hiddenPane(dash, m) }
+            autoreleasepool { switches(dash) }
             autoreleasepool { stress(dash, m) }
             if let last = WebProbe.contentPid(dash.web) { wc = last }
             autoreleasepool { dash.closeWindow() }
@@ -1467,6 +1468,35 @@ enum WebProbe {
             check(WebProbe.waitUntil(10) { dash.ready }, "cold open")
             autoreleasepool { stress(dash, m) }
             autoreleasepool { dash.closeWindow() }
+        }
+
+        /// Only the pane switches and a refresh, in a fresh process: about ten seconds.
+        mutating func switchOnly(_ m: AppModel) {
+            guard let res = Bundle.main.resourceURL?.appendingPathComponent("web") else { return }
+            let dash = WebDashboard(model: m, root: res, offscreen: true)
+            dash.layoutDir = freshLayoutDir()
+            m.webOpen = { [weak dash] d in dash?.open(d) }
+            dash.show()
+            check(WebProbe.waitUntil(10) { dash.ready }, "cold open")
+            autoreleasepool { switches(dash) }
+            autoreleasepool { dash.closeWindow() }
+        }
+
+        /// How long the page takes to swap panes, layout included, and to take in a refresh of every section.
+        mutating func switches(_ dash: WebDashboard) {
+            _ = WebProbe.js(dash.web, "app.searchOverlay.open({keepQuery: false}); await app.search.ready(20000); app.searchOverlay.close(); return true", wait: 30)
+            let js = """
+            const ids = app.store.get("meta").panes.map((p) => p.id).filter((p) => p !== "flow");
+            const lay = () => document.body.offsetHeight;
+            for (const id of ids) { app.command("pane:" + id); lay(); }
+            await app.patterns.whenLaid();
+            const time = (f) => { const a = []; for (let i = 0; i < 7; i++) { app.command("pane:flow"); lay(); const t = performance.now(); f(); lay(); a.push(performance.now() - t); } return a.sort((x, y) => x - y)[3]; };
+            const out = {};
+            for (const id of ids) out[id] = time(() => app.command("pane:" + id));
+            out.refresh = time(() => { for (const n of ["flow", "meta", "ledger", "reader", "landing", "changes", "settings", "lists"]) { const d = app.store.get(n); if (d) app.store.apply(n, app.store.seqOf(n) + 1, structuredClone(d)); } });
+            return JSON.stringify(out);
+            """
+            info("perf pane switch from Flow, median ms: \(WebProbe.js(dash.web, js, wait: 60) ?? "no answer")")
         }
 
         /// Patterns with the index loaded, still for 60 s: the window's CPU and the memory limits of §4.2.

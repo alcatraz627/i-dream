@@ -5,7 +5,9 @@ import SwiftUI
 /// and what waits on whom. Every row and box is a dive into the dashboard.
 struct DropdownView: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var help: HoverHelp
+    /// Written by every hover and read only by the footer, so a pointer crossing
+    /// the rows redraws one line and not the whole menu.
+    let help: HoverHelp
     var openLogs: () -> Void = {}
     /// The popover's starting height; the row list scrolls inside it. Nil in
     /// the probe, which renders the whole thing.
@@ -19,7 +21,6 @@ struct DropdownView: View {
     /// The height the owner dragged the popover to; the grip at the bottom sets it.
     @AppStorage("ui.dropdownHeight") private var savedHeight: Double = Double(DropdownView.height)
     @State private var dragStart: Double?
-    @State private var overAge = false
 
     private var maxHeight: Double { Double((NSScreen.main?.visibleFrame.height ?? 900) - 60) }
     private var liveHeight: CGFloat? {
@@ -50,7 +51,7 @@ struct DropdownView: View {
                 emptyState
                 if height != nil { Spacer(minLength: 0) }
             }
-            footer
+            MenuFooter(model: model, help: help, openLogs: openLogs)
             if height != nil { grip }
         }
         .frame(width: Self.width, height: liveHeight, alignment: .top)
@@ -180,16 +181,6 @@ struct DropdownView: View {
         }
         .buttonStyle(.plain)
         .hint(phrase, help)
-    }
-
-    @ViewBuilder private var readingAge: some View {
-        switch model.reading {
-        case .fresh(let at):
-            Text("read \(ageText(Date().timeIntervalSince(at))) ago").font(F.meta).foregroundStyle(P.fg3).fixedSize()
-        case .stale(let at, let why):
-            Text("as of \(ageText(Date().timeIntervalSince(at))): \(why)").font(F.meta).foregroundStyle(P.amber).fixedSize(horizontal: false, vertical: true)
-        default: EmptyView()
-        }
     }
 
     // MARK: what runs when
@@ -582,7 +573,7 @@ struct DropdownView: View {
         }
     }
 
-    // MARK: empty and footer
+    // MARK: empty
 
     @ViewBuilder private var emptyState: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -627,8 +618,16 @@ struct DropdownView: View {
         }
         .afterDelay(1)
     }
+}
 
-    private var footer: some View {
+/// The menu's last line: two ways out, how old the reading is, and what the pointer is over.
+private struct MenuFooter: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var help: HoverHelp
+    var openLogs: () -> Void
+    @State private var overAge = false
+
+    var body: some View {
         HStack(spacing: 14) {
             Button { model.open(Dive(pane: .flow)) } label: { Label("Dashboard", systemImage: "moon.zzz").font(F.meta).fixedSize() }
                 .buttonStyle(.plain).foregroundStyle(P.fg2)
@@ -655,6 +654,16 @@ struct DropdownView: View {
         case .fresh(let at): "Read from the CLI at \(absoluteTime(at))"
         case .stale(let at, _): "Last good read at \(absoluteTime(at))"
         default: ""
+        }
+    }
+
+    @ViewBuilder private var readingAge: some View {
+        switch model.reading {
+        case .fresh(let at):
+            Text("read \(ageText(Date().timeIntervalSince(at))) ago").font(F.meta).foregroundStyle(P.fg3).fixedSize()
+        case .stale(let at, let why):
+            Text("as of \(ageText(Date().timeIntervalSince(at))): \(why)").font(F.meta).foregroundStyle(P.amber).fixedSize(horizontal: false, vertical: true)
+        default: EmptyView()
         }
     }
 }
