@@ -4171,6 +4171,7 @@ timeout = "10s"
             dismissed: false,
             auto_intention_id: None,
             patterns_linked_stable: Vec::new(),
+            last_seen: None,
         };
         store
             .write_json("dreams/associations.json", &vec![assoc])

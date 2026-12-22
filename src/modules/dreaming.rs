@@ -177,6 +177,34 @@ pub struct Association {
     /// is what lets a link find the same pattern again. Filled by reinforce.
     #[serde(default)]
     pub patterns_linked_stable: Vec<String>,
+    /// When dreaming last proposed this. A full store drops the oldest first.
+    /// `None` on rows older than the field, which count as oldest.
+    #[serde(default)]
+    pub last_seen: Option<DateTime<Utc>>,
+}
+
+/// How many associations the live store holds.
+const MAX_ASSOCIATIONS: usize = 300;
+
+/// Bring the association store back under its limit and return what was
+/// dropped, for the archive.
+///
+/// An association still waiting for Wake to judge it is the last to go:
+/// ranking on confidence alone once filled the store with settled rows and
+/// threw every new one away before Wake saw it. The rest go oldest first,
+/// then unpromoted before promoted, then lowest confidence.
+fn cap_associations(all: &mut Vec<Association>, max: usize, threshold: f64) -> Vec<Association> {
+    if all.len() <= max {
+        return Vec::new();
+    }
+    all.sort_by(|a, b| {
+        promotable(b, threshold, false)
+            .cmp(&promotable(a, threshold, false))
+            .then(b.last_seen.cmp(&a.last_seen))
+            .then(b.promoted.cmp(&a.promoted))
+            .then(b.confidence.total_cmp(&a.confidence))
+    });
+    all.split_off(max)
 }
 
 /// How far into the feedback ledger wake has applied votes.
@@ -1521,6 +1549,7 @@ Output ONLY a JSON array. No commentary."#;
                             dismissed: false,
                             auto_intention_id: None,
                             patterns_linked_stable: Vec::new(),
+                            last_seen: Some(Utc::now()),
                         });
                     }
                 }
@@ -1568,6 +1597,7 @@ Output ONLY a JSON array. No commentary."#;
                                         dismissed: false,
                                         auto_intention_id: None,
                                         patterns_linked_stable: Vec::new(),
+                                        last_seen: Some(Utc::now()),
                                     });
                                 }
                             }
@@ -1605,6 +1635,7 @@ Output ONLY a JSON array. No commentary."#;
                 let key = normalize_pattern(&a.hypothesis);
                 if let Some(&idx) = existing_key_to_idx.get(&key) {
                     // Merge: absorb higher confidence, union patterns_linked.
+                    all[idx].last_seen = a.last_seen;
                     if a.confidence > all[idx].confidence {
                         all[idx].confidence = a.confidence;
                     }
@@ -1628,15 +1659,14 @@ Output ONLY a JSON array. No commentary."#;
             }
             all.extend(truly_new);
 
-            // Cap total associations at 300, keeping highest confidence.
-            const MAX_ASSOCIATIONS: usize = 300;
-            if all.len() > MAX_ASSOCIATIONS {
-                all.sort_by(|a, b| {
-                    b.confidence
-                        .partial_cmp(&a.confidence)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-                all.truncate(MAX_ASSOCIATIONS);
+            let threshold = self.config.modules.dreaming.wake_promotion_threshold;
+            let dropped = cap_associations(&mut all, MAX_ASSOCIATIONS, threshold);
+            let now = Utc::now().to_rfc3339();
+            for a in &dropped {
+                self.store.append_jsonl(
+                    crate::consolidation::reinforce::ASSOC_ARCHIVE,
+                    &serde_json::json!({ "archived_at": now, "reason": "store full", "association": a }),
+                )?;
             }
 
             self.store.write_json("dreams/associations.json", &all)?;
@@ -2917,6 +2947,7 @@ mod tests {
             dismissed: false,
             auto_intention_id: None,
             patterns_linked_stable: Vec::new(),
+            last_seen: None,
         }
     }
 
@@ -2973,6 +3004,31 @@ mod tests {
             promotable(&strong, THRESHOLD, true),
             "bypass confidence still promotes in maintenance"
         );
+    }
+
+    #[test]
+    fn a_full_store_keeps_a_new_association_until_wake_has_judged_it() {
+        const THRESHOLD: f64 = 0.5;
+        let now = Utc::now();
+        let mut all: Vec<Association> = (0..172).map(|_| make_assoc(0.7, true, true)).collect();
+        all.extend((0..128).map(|_| make_assoc(0.9, false, false)));
+        let mut fresh = make_assoc(0.55, true, false);
+        fresh.last_seen = Some(now);
+        let id = fresh.id.clone();
+        all.push(fresh);
+
+        let dropped = cap_associations(&mut all, 300, THRESHOLD);
+        assert_eq!((all.len(), dropped.len()), (300, 1));
+        assert!(all.iter().any(|a| a.id == id && promotable(a, THRESHOLD, false)));
+        assert!(!dropped[0].promoted, "a row that made no insight goes before one that did");
+
+        // Once promoted it outlives the older rows, so its rule keeps its source.
+        all.iter_mut().find(|a| a.id == id).unwrap().promoted = true;
+        let mut next = make_assoc(0.55, true, false);
+        next.last_seen = Some(now + chrono::Duration::days(1));
+        all.push(next);
+        cap_associations(&mut all, 300, THRESHOLD);
+        assert!(all.iter().any(|a| a.id == id));
     }
 
     // ── backfill_occurrence_history ────────────────────────────────────────
@@ -3039,6 +3095,7 @@ mod wake_feedback_tests {
             dismissed: false,
             auto_intention_id: None,
             patterns_linked_stable: vec![],
+            last_seen: None,
         }
     }
 
