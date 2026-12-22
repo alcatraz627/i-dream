@@ -265,6 +265,28 @@ fn earns_page(items: usize, gates: usize, recheck: usize) -> bool {
     items > 0 || gates > 0 || recheck > 0
 }
 
+/// What a finished weekly run came to, for the schedule that started it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WeekOutcome {
+    Page,
+    /// Nothing this week needed the owner.
+    Quiet,
+    /// There were problems to show and not one of the model's answers held up.
+    Unnamed(usize),
+}
+
+impl WeeklyRun {
+    pub fn outcome(&self) -> WeekOutcome {
+        if self.page_url.is_some() {
+            WeekOutcome::Page
+        } else if !self.forwarded.is_empty() && self.named.items.is_empty() {
+            WeekOutcome::Unnamed(self.forwarded.len())
+        } else {
+            WeekOutcome::Quiet
+        }
+    }
+}
+
 fn is_zero(n: &usize) -> bool {
     *n == 0
 }
@@ -1226,6 +1248,23 @@ mod tests {
         assert!(goes(&[run("2026w46", 0, true), run("2026w44", 12, true)], 10), "a forced rerun ignores its own page");
         assert!(!goes(&[run("2026w40", 60, true)], 30), "never past the four weeks a run reads");
         assert!(!goes(&[], 10), "with no page yet, one week");
+    }
+
+    #[test]
+    fn a_week_with_no_page_says_whether_it_was_quiet_or_lost_its_answers() {
+        let problem: Cluster = serde_json::from_value(serde_json::json!({
+            "id": "c-1", "kind": "repeat", "key": "k", "summary": "s", "evidence": [], "domains": [],
+            "provenances": [], "first_ts": at(0), "last_ts": at(0), "score": 1.0, "weekly": []
+        }))
+        .unwrap();
+        let mut run = WeeklyRun::default();
+        assert_eq!(run.outcome(), WeekOutcome::Quiet);
+        run.forwarded = vec![problem];
+        assert_eq!(run.outcome(), WeekOutcome::Unnamed(1), "a problem was found and never named");
+        run.named.items = vec![name::Named { cluster: "c-1".into(), kind: "noise".into(), ..Default::default() }];
+        assert_eq!(run.outcome(), WeekOutcome::Quiet, "a problem judged to be noise needs no page");
+        run.page_url = Some("http://localhost:5106/dp/x/".into());
+        assert_eq!(run.outcome(), WeekOutcome::Page);
     }
 
     /// A run.json written before the page fields existed still loads.

@@ -542,10 +542,17 @@ async fn main() -> Result<()> {
                     }
                     if let Some(reason) = &run.skipped {
                         println!("skipped: {reason}; --force replaces a page that is still unanswered");
-                        jobs::report_outcome("skipped", &run.week);
+                        jobs::report_outcome("skipped", reason);
                         return Ok(());
                     }
-                    jobs::report_outcome(if run.page_url.is_some() { "produced" } else { "no_page" }, &run.week);
+                    let week = &run.week;
+                    match run.outcome() {
+                        reader::WeekOutcome::Page => jobs::report_outcome("produced", week),
+                        reader::WeekOutcome::Quiet => jobs::report_outcome("no_page", &format!("{week}: nothing to review, no page")),
+                        reader::WeekOutcome::Unnamed(n) => {
+                            jobs::report_failure("no_page", &format!("{week}: no page, {n} problem(s) found and none named"))
+                        }
+                    }
                     println!(
                         "{}: {} cluster(s) forwarded, {} named, {} rejected, {} foreign id(s) dropped, {} token(s)",
                         run.week,
