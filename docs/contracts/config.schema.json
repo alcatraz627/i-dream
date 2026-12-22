@@ -10,7 +10,7 @@
     "settings_path": { "type": "string" },
     "config": {
       "type": "object",
-      "required": ["daemon", "idle", "budget", "modules", "hooks", "ingestion", "limits"],
+      "required": ["idle", "budget", "modules", "hooks", "ingestion", "limits"],
       "properties": {
         "modules": {
           "type": "object",

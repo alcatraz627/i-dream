@@ -791,10 +791,6 @@ fn collect_module_cards(config: &Config, store: &Store) -> Vec<ModuleCard> {
                 ("SWS phase".into(), on_off(m.dreaming.sws_enabled)),
                 ("REM phase".into(), on_off(m.dreaming.rem_enabled)),
                 ("Wake phase".into(), on_off(m.dreaming.wake_enabled)),
-                (
-                    "Max journal entries".into(),
-                    m.dreaming.journal_max_entries.to_string(),
-                ),
             ],
             last_activity: last_dream,
         },
@@ -849,10 +845,6 @@ fn collect_module_cards(config: &Config, store: &Store) -> Vec<ModuleCard> {
                         "not generated"
                     })
                     .into(),
-                ),
-                (
-                    "Sample rate".into(),
-                    format!("{:.0}%", m.introspection.sample_rate * 100.0),
                 ),
                 (
                     "Report interval".into(),

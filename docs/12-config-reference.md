@@ -20,13 +20,6 @@ Settings live in **`~/.claude/subconscious/config.toml`**. The environment varia
 
 ## Section by section
 
-### `[daemon]`
-
-| Key | Default | Notes |
-|---|---|---|
-| `socket_path` | `~/.claude/subconscious/daemon.sock` | Read by nothing. The socket is always `daemon.sock` in the data dir. |
-| `log_level` | `"info"` | Read by nothing. Use `--log-level` or `RUST_LOG`. |
-
 ### `[idle]`
 
 When the daemon runs its upkeep cycle. The cycle makes no model calls.
@@ -88,7 +81,6 @@ Which hooks `i-dream hooks install` registers.
 | `rem_enabled` | `true` | Associations between patterns (`model_heavy`). |
 | `wake_enabled` | `true` | Promotes associations to insights and intentions. |
 | `min_sessions_since_last` | `1` | New sessions needed before dreaming runs. |
-| `journal_max_entries` | `500` | Read by nothing. |
 | `wake_promotion_threshold` | `0.5` | Lowest confidence that is promoted. |
 | `auto_prune_weekly` | `false` | Weekly `prune-patterns` run by the daemon. |
 | `auto_intentions_after_cycle` | `false` | Run `auto-intentions` after each daemon cycle. |
@@ -119,7 +111,6 @@ Which hooks `i-dream hooks install` registers.
 | Key | Default | Notes |
 |---|---|---|
 | `enabled` | `true` | Master switch. |
-| `sample_rate` | `0.25` | Only printed by `i-dream inspect introspection`. |
 | `report_interval_days` | `7` | Days between reports. |
 | `min_chains_for_report` | `10` | Chains needed before a report. |
 

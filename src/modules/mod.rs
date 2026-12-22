@@ -170,9 +170,8 @@ pub fn inspect(config: &Config, module_name: &str) -> Result<String> {
         "introspection" => {
             let pattern_exists = store.exists("introspection/patterns.json");
             Ok(format!(
-                "Introspection Sampler\n  Enabled: {}\n  Sample rate: {:.0}%\n  Report interval: {} days\n  Patterns file: {}",
+                "Introspection Sampler\n  Enabled: {}\n  Report interval: {} days\n  Patterns file: {}",
                 config.modules.introspection.enabled,
-                config.modules.introspection.sample_rate * 100.0,
                 config.modules.introspection.report_interval_days,
                 if pattern_exists {
                     "exists"

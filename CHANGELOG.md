@@ -19,6 +19,9 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - Dreaming makes one rule per topic and renews the one that already says it. A rule you voted down is not renewed.
 - A config file may hold only the lines you changed.
 
+### Removed
+- Four settings that did nothing: `[daemon] socket_path` and `log_level`, `journal_max_entries` and the introspection `sample_rate`. A config file that still holds them loads as before.
+
 ### Fixed
 - New insights are kept until they are judged. Since 17 December a full store had dropped every one first.
 - `verify` turns red when a part stops. Six parts, each broken on purpose, used to leave it green.

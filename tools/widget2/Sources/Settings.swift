@@ -435,7 +435,6 @@ enum SettingsExport {
             section("card", "Spend", rows(d.config["budget"])),
             section("tray", "What it reads", rows(d.config["ingestion"])),
             section("link", "Claude Code hooks", hooks, note: "installed by i-dream hooks install"),
-            section("gear", "Daemon", rows(d.config["daemon"])),
             section("lock", "Fixed in code", d.fixed.map { [SettingsText.fixedNames[$0.name] ?? $0.name, "\(Int($0.value)) \($0.unit)"] }, note: "changed only in the source"),
             section("doc", "Files", [["Config", d.config_path], ["Overrides", d.settings_path]]),
         ]
@@ -463,9 +462,9 @@ enum SettingsText {
         "max_runtime_minutes": "Runtime cap per cycle", "model": "Model", "model_heavy": "Model for heavy work",
         "use_claude_code_cli": "Calls go through the claude CLI", "claude_code_cli_path": "claude CLI path",
         "projects_dir": "Transcript folder", "max_sessions_per_scan": "Sessions read per scan",
-        "socket_path": "Socket the hooks talk to", "log_level": "Log level", "max_concurrent_modules": "Modules run in parallel",
+        "max_concurrent_modules": "Modules run in parallel",
         "sws_enabled": "Pattern extraction (slow-wave)", "rem_enabled": "Linking patterns (REM)", "wake_enabled": "Promoting insights (wake)",
-        "min_sessions_since_last": "New sessions needed before a pass", "journal_max_entries": "Journal entries kept",
+        "min_sessions_since_last": "New sessions needed before a pass",
         "wake_promotion_threshold": "Confidence to promote an insight", "auto_prune_weekly": "Weekly auto-prune",
         "auto_intentions_after_cycle": "Turn links into intentions after each cycle", "auto_intention_threshold": "Confidence for an auto intention",
         "drift_warnings": "Log confidence drift", "auto_snapshot_each_cycle": "Snapshot the graph each cycle",
@@ -503,7 +502,7 @@ enum SettingsText {
         if key.hasSuffix("_days") { return "\(whole) days" }
         if key.hasPrefix("output_tokens") || key == "max_tokens_per_cycle" { return n == 0 ? "off" : "\(Int(n).formatted()) tokens" }
         let counted: [String: String] = [
-            "journal_max_entries": "entries", "max_valence_entries": "entries", "max_sessions_per_scan": "sessions",
+            "max_valence_entries": "entries", "max_sessions_per_scan": "sessions",
             "min_sessions_since_last": "sessions", "max_active_intentions": "intentions", "min_chains_for_report": "chains",
             "max_concurrent_modules": "modules", "min_occurrences": "times", "max_samples_per_session": "samples",
         ]
