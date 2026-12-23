@@ -962,21 +962,6 @@ enum AppFacts {
     static let repo = "https://github.com/alcatraz627/i-dream"
     static func version(_ r: Record?) -> String { r?.version ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
 
-    /// The app's own CPU since it started, as a share of one core.
-    static var cpu: Double {
-        var u = rusage()
-        getrusage(RUSAGE_SELF, &u)
-        let used = Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
-        return used / max(upFor, 1)
-    }
-    static var upFor: TimeInterval { NSRunningApplication.current.launchDate.map { Date().timeIntervalSince($0) } ?? ProcessInfo.processInfo.systemUptime }
-    static var memoryMB: Int {
-        var info = task_vm_info_data_t()
-        var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let ok = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
-        return ok == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : 0
-    }
-
     /// Where things are kept, for the ones that exist.
     static func places(_ cfg: ConfigDoc?) -> [(name: String, symbol: String, path: String)] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -1037,11 +1022,7 @@ private struct AboutPage: View {
             }
             .padding(18.sp).background(NightSky()).clipShape(RoundedRectangle(cornerRadius: 12.sp, style: .continuous))
 
-            HStack(spacing: 10.sp) {
-                figure(String(format: "%.2f%%", AppFacts.cpu * 100), "of one core", "cpu", P.blue)
-                figure("\(AppFacts.memoryMB) MB", "of memory", "memorychip", P.violet)
-                figure(ageText(AppFacts.upFor), "running", "clock", P.teal)
-            }
+            figures
             HStack(spacing: 10.sp) {
                 link("Source", "chevron.left.forwardslash.chevron.right", "")
                 link("Guide", "book", "/blob/master/docs/36-reading-the-widget.md")
@@ -1073,6 +1054,20 @@ private struct AboutPage: View {
                     .padding(.horizontal, 14.sp).padding(.vertical, 8.sp)
                 }
             }.id("places")
+        }
+    }
+
+    /// What the app costs the Mac. sys-monitor measures the past day, widget
+    /// included; without it the app measures itself since it started.
+    private var figures: some View {
+        let day = SettingsKit.CostChip.read()
+        return VStack(spacing: 10.sp) {
+            HStack(spacing: 10.sp) {
+                figure(AppCost.percent(day?.day ?? SettingsKit.OwnCost.cpu), day == nil ? "of one core" : "of one core, past day", "cpu", P.blue)
+                figure("\(day?.mem ?? Int(SettingsKit.OwnCost.memory / 1_048_576)) MB", "of memory", "memorychip", P.violet)
+                figure(ageText(SettingsKit.OwnCost.running), "running", "clock", P.teal)
+            }
+            if let day { SettingCard { SettingsKit.CostDay(cost: day, card: false).environment(\.settingsKitScale, F.k) } }
         }
     }
 

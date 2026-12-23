@@ -24,6 +24,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - i-dream can be paused from Switchboard: for good, until a time, or while a condition holds. The menu says so, and a pause does not read as broken.
 
 ### Changed
+- About shows what the app cost this Mac over the past day, hour by hour, as sys-monitor measured it. It showed only its own use since it last started.
 - A tool call waits about a quarter as long for i-dream's notes: 22 ms against 79, measured side by side. The notes and holds themselves are the same.
 - `i-dream -h` fits one screen, with one line a command, grouped by why you would type it. `i-dream help more` holds the rest and `i-dream examples` holds worked commands.
 - The menu opens with one headline, such as "All is well" or "6 items for you", beside the week's dreaming. What needs you comes next, then three figures and what runs next. It hangs flush under the icon and closes on esc.

@@ -241,8 +241,10 @@ extension SettingsKit {
     }
 
     /// The day by hour, for the About page: how much of a core the app took.
+    /// An app with its own cards passes `card: false` and puts it in one of them.
     struct CostDay: View {
         let cost: AppCost
+        var card = true
         @State private var over: Int?
         @Environment(\.settingsKitScale) private var k
 
@@ -269,9 +271,15 @@ extension SettingsKit {
                 }
                 .frame(height: 40 * k)
             }
-            .padding(12 * k).modifier(Surface())
+            .padding(12 * k)
+            .modifier(Card(on: card))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Processor use over the past day, \(AppCost.percent(cost.day)) of one core on average")
+        }
+
+        private struct Card: ViewModifier {
+            let on: Bool
+            func body(content: Content) -> some View { if on { content.modifier(Surface()) } else { content } }
         }
 
         private func line(_ i: Int) -> String {
