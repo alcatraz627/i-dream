@@ -32,8 +32,10 @@ widget_preview() {
 }
 
 widget_build() {
-    local appex="$1/Contents/PlugIns/${W_MODULE}.appex" c
+    # Made beside the app and put in once it is whole, so a failure leaves the app as it was.
+    local appex="${W_WORK}/${W_MODULE}.appex" into="$1/Contents/PlugIns" c
     c="${appex}/Contents"
+    rm -rf "${appex}"
     mkdir -p "${c}/MacOS" "${c}/Resources" "${W_WORK}"
     widget_plist > "${c}/Info.plist"
     widget_entitlements > "${W_WORK}/widget.entitlements"
@@ -45,7 +47,12 @@ widget_build() {
     plutil -lint -s "${c}/Info.plist" || return 1
     # macOS only loads a widget that is sandboxed.
     codesign --force --sign "${W_SIGN:--}" --entitlements "${W_WORK}/widget.entitlements" "${appex}" || return 1
-    echo "[widget] built -> ${appex}"
+    rm -rf "${into}/${W_MODULE}.appex"
+    mkdir -p "${into}"
+    cp -R "${appex}" "${into}/" || { rm -rf "${into}/${W_MODULE}.appex"; return 1; }
+    # Left here it would be a second widget of the same name to macOS.
+    rm -rf "${appex}"
+    echo "[widget] built -> ${into}/${W_MODULE}.appex"
 }
 
 widget_plist() {

@@ -49,7 +49,7 @@ public struct AppCost: Codable, Equatable, Sendable, Identifiable {
     /// "0.3%", with a second digit only below a tenth of a percent.
     public static func percent(_ share: Double) -> String {
         let p = share * 100
-        return p > 0 && p < 0.095 ? (p < 0.005 ? "<0.01%" : String(format: "%.2f%%", p)) : p < 9.95 ? String(format: "%.1f%%", p) : "\(Int(p.rounded()))%"
+        return p > 0 && p < 0.095 ? (p < 0.005 ? "<0.01%" : String(format: "%.2f%%", p)) : p < 9.95 ? String(format: "%.1f%%", p) : String(format: "%.0f%%", p.rounded())
     }
 
     // MARK: The shared file

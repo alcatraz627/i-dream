@@ -36,13 +36,14 @@ public final class WidgetHost {
         gone = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             WidgetCenter.shared.reloadAllTimelines()
         }
-        let old = Self.outdated()
-        guard !old.isEmpty else { return }
-        old.forEach { kill($0, SIGTERM) }
-        // Asked for once the old ones have gone, or macOS would ask one of them.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
-            self?.redraw()
+        let queue = DispatchQueue.global(qos: .utility)
+        queue.async { [weak self] in
+            guard Self.endOutdated() else { return }
+            // Asked for once the old ones have gone, or macOS would ask one of them.
+            queue.asyncAfter(deadline: .now() + 1.5) {
+                LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.redraw() } }
+            }
         }
     }
 
@@ -73,11 +74,15 @@ public final class WidgetHost {
     }
 
     /// The kinds of widget a person has on the desktop or in Notification
-    /// Centre, so an app does no work for one nobody added.
+    /// Centre, so an app does no work for one nobody added. `done` is not called
+    /// when macOS cannot say, so what was known before still holds.
     public static func placed(_ done: @escaping @Sendable (Set<String>) -> Void) {
         WidgetCenter.shared.getCurrentConfigurations { found in
-            done(Set(((try? found.get()) ?? []).map(\.kind)))
+            if let known = kinds(found, \.kind) { done(known) }
         }
+    }
+    nonisolated static func kinds<Info>(_ found: Result<[Info], Error>, _ kind: (Info) -> String) -> Set<String>? {
+        (try? found.get()).map { Set($0.map(kind)) }
     }
 
     /// Draw every widget of this app again, as soon as the budget allows.
@@ -105,26 +110,40 @@ public final class WidgetHost {
         return true
     }
 
-    /// Running widget programs of this app that started before the file they
-    /// were started from was last replaced.
-    static func outdated(in app: Bundle = .main) -> [pid_t] {
+    /// Ends the running widget programs of this app that started before the file
+    /// they were started from was last replaced. True when there was one.
+    nonisolated private static func endOutdated(in app: Bundle = .main) -> Bool {
         guard let folder = app.builtInPlugInsURL,
-              let inside = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [] }
+              let inside = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return false }
         let made = Dictionary(inside.filter { $0.pathExtension == "appex" }.compactMap { url -> (String, Date)? in
             guard let run = Bundle(url: url)?.executableURL,
                   let date = (try? FileManager.default.attributesOfItem(atPath: run.path))?[.modificationDate] as? Date else { return nil }
             return (run.path, date)
         }, uniquingKeysWith: { a, _ in a })
-        guard !made.isEmpty else { return [] }
+        guard !made.isEmpty else { return false }
         var pids = [pid_t](repeating: 0, count: Int(proc_listpids(UInt32(PROC_UID_ONLY), getuid(), nil, 0)) / MemoryLayout<pid_t>.size + 32)
         let bytes = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        return pids.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.size).filter { pid in
-            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-            guard pid > 1, proc_pidpath(pid, &path, UInt32(path.count)) > 0, let date = made[String(cString: path)] else { return false }
-            var info = proc_bsdinfo()
-            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return false }
-            return Date(timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec)) < date
+        var ended = false
+        // Each is ended as soon as it is known, before its number can go to another program.
+        for pid in pids.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.size) where isOutdated(pid, made) {
+            kill(pid, SIGTERM)
+            ended = true
         }
+        return ended
+    }
+
+    /// `made` has the date of each program file, by its path.
+    nonisolated static func isOutdated(_ pid: pid_t, _ made: [String: Date]) -> Bool {
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard pid > 1, proc_pidpath(pid, &path, UInt32(path.count)) > 0, let date = made[String(cString: path)], let began = started(pid) else { return false }
+        return began < date
+    }
+
+    /// When a program was started, to the microsecond.
+    nonisolated static func started(_ pid: pid_t) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1e6)
     }
 }

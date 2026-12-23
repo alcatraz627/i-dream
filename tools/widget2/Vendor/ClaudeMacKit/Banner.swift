@@ -46,8 +46,10 @@ extension SettingsKit {
             quiet(stage)
             if !SettingsKit.still, window?.occlusionState.contains(.visible) == true { move() }
         }
-        private func quiet(_ l: CALayer) { l.removeAllAnimations(); l.sublayers?.forEach(quiet) }
-        private func sharpen(_ l: CALayer, _ scale: CGFloat) { l.contentsScale = scale; l.sublayers?.forEach { sharpen($0, scale) } }
+        private func quiet(_ l: CALayer) { l.removeAllAnimations(); parts(l).forEach(quiet) }
+        private func sharpen(_ l: CALayer, _ scale: CGFloat) { l.contentsScale = scale; parts(l).forEach { sharpen($0, scale) } }
+        /// A mask is not among the sublayers, and can move like one.
+        private func parts(_ l: CALayer) -> [CALayer] { (l.sublayers ?? []) + (l.mask.map { [$0] } ?? []) }
 
         open override func layout() { super.layout(); refresh(glide: false, restart: true) }
         open override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh(glide: false) }

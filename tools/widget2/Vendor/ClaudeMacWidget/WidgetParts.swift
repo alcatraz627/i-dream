@@ -16,13 +16,23 @@ enum WidgetFiles {
 
     /// What the app last published with `WidgetHost`, and when. Name the app's
     /// bundle id where the state is only true while the app runs: without the
-    /// app there is then no state, and never an old one shown as if it held.
+    /// app, or before this run of it has said anything, there is then no state,
+    /// and never an old one shown as if it held.
     static func state<T: Decodable>(_ app: String, as type: T.Type = T.self, while bundle: String? = nil) -> (value: T, at: Date)? {
-        if let bundle, NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty { return nil }
         let file = support.appendingPathComponent("\(app)/widget/state.json")
         guard let data = try? Data(contentsOf: file), let value = try? JSONDecoder().decode(T.self, from: data),
               let at = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date else { return nil }
+        if let bundle, !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).contains(where: { started($0.processIdentifier) <= at }) { return nil }
         return (value, at)
+    }
+
+    /// When a program was started, asked in the one way that a sandbox allows and
+    /// that also knows a program nobody opened from the Finder.
+    private static func started(_ pid: pid_t) -> Date {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return .distantFuture }
+        let at = info.kp_proc.p_un.__p_starttime
+        return Date(timeIntervalSince1970: Double(at.tv_sec) + Double(at.tv_usec) / 1e6)
     }
 
     /// What the app and its widgets cost, or nil without sys-monitor.

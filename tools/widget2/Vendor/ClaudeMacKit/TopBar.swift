@@ -174,16 +174,27 @@ extension SettingsKit {
         @State private var over: String?
         @Environment(\.settingsKitScale) private var k
 
+        /// Whole names matter more than their pictures, so in a tight row the pictures go first.
         var body: some View {
-            HStack(spacing: 6 * k) {
+            ViewThatFits(in: .horizontal) {
+                row(pictures: true).fixedSize(horizontal: true, vertical: false)
+                row(pictures: false)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(SettingsKit.fast, value: chosen)
+            .animation(SettingsKit.fast, value: over)
+        }
+
+        private func row(pictures: Bool) -> some View {
+            HStack(spacing: (pictures ? 6 : 4) * k) {
                 ForEach(all) { p in
                     let on = p.id == chosen
                     Button { chosen = p.id } label: {
                         HStack(spacing: 5 * k) {
-                            Image(systemName: p.symbol).font(.system(size: 10 * k, weight: .semibold)).foregroundStyle(on ? Color.white : p.tint)
-                            Text(p.title).font(.system(size: 12 * k, weight: .medium)).foregroundStyle(on ? Color.white : Color.primary)
+                            if pictures { Image(systemName: p.symbol).font(.system(size: 10 * k, weight: .semibold)).foregroundStyle(on ? Color.white : p.tint) }
+                            Text(p.title).font(.system(size: 12 * k, weight: .medium)).foregroundStyle(on ? Color.white : Color.primary).lineLimit(1)
                         }
-                        .padding(.horizontal, 10 * k).padding(.vertical, 4.5 * k)
+                        .padding(.horizontal, (pictures ? 10 : 8) * k).padding(.vertical, 4.5 * k)
                         .background(Capsule().fill(on ? Color.accentColor : Color.primary.opacity(over == p.id ? 0.12 : 0.06)))
                         .contentShape(Capsule())
                     }
@@ -192,10 +203,7 @@ extension SettingsKit {
                     .accessibilityLabel(p.title)
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
-                Spacer(minLength: 0)
             }
-            .animation(SettingsKit.fast, value: chosen)
-            .animation(SettingsKit.fast, value: over)
         }
     }
 
@@ -203,15 +211,18 @@ extension SettingsKit {
     /// without sys-monitor, which measures it.
     public struct CostChip: View {
         let open: () -> Void
-        @State private var cost = CostChip.read()
         @State private var over = false
         @Environment(\.settingsKitScale) private var k
         public init(open: @escaping () -> Void) { self.open = open }
 
-        public static func read() -> AppCost? { Bundle.main.bundleIdentifier.flatMap { AppCost.Sheet.read()?[$0] } }
+        /// Where the figure comes from; a test gives its own.
+        nonisolated(unsafe) static var source: @Sendable () -> AppCost? = { read() }
+        /// The last answer. Used on the main thread only.
+        nonisolated(unsafe) static var known: AppCost?
+        public nonisolated static func read() -> AppCost? { Bundle.main.bundleIdentifier.flatMap { AppCost.Sheet.read()?[$0] } }
 
         public var body: some View {
-            Group {
+            WithCost { cost in
                 if let c = cost {
                     Button(action: open) {
                         HStack(spacing: 5 * k) {
@@ -230,11 +241,25 @@ extension SettingsKit {
                     .fixedSize()
                 }
             }
-            // Asks again only while it is on screen.
-            .task {
+        }
+    }
+
+    /// Gives its content what this app costs, and asks again each minute while it is
+    /// on screen. The file is read away from the main thread, so a slow disk holds
+    /// up no window; until it answers, the content has the last figure known.
+    struct WithCost<Content: View>: View {
+        let content: (AppCost?) -> Content
+        @State private var cost = CostChip.known
+        init(@ViewBuilder content: @escaping (AppCost?) -> Content) { self.content = content }
+
+        var body: some View {
+            // A stack is there even when its content is not, so it still asks.
+            ZStack { content(cost) }.task {
                 while !Task.isCancelled {
+                    let ask = CostChip.source
+                    cost = await Task.detached { ask() }.value
+                    CostChip.known = cost
                     try? await Task.sleep(nanoseconds: 60_000_000_000)
-                    cost = Self.read()
                 }
             }
         }

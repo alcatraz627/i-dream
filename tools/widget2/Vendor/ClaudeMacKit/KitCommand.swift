@@ -44,7 +44,8 @@ public enum KitCommand {
         var open = [true, true], gone = false, buffer = [UInt8](repeating: 0, count: 65_536)
         let deadline = now() + limit
         var until = deadline
-        while open.contains(true) {
+        // One that has closed its output may still be reading.
+        while open.contains(true) || feeding {
             let left = until - now()
             if left <= 0 { break }
             var waits = fds.indices.filter { open[$0] }.map { pollfd(fd: fds[$0], events: Int16(POLLIN), revents: 0) }

@@ -133,7 +133,7 @@ import SwiftUI
 
     /// Aimed low in the window, where a list is.
     private func scroll(_ n: Int32) {
-        guard let w = window(), let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -n, wheel2: 0, wheel3: 0) else { return }
+        guard let w = window(), let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(clamping: -Int(n)), wheel2: 0, wheel3: 0) else { return }
         let spot = NSPoint(x: w.frame.width / 2, y: 170), at = w.convertPoint(toScreen: spot)
         cg.location = CGPoint(x: at.x, y: (NSScreen.screens.first?.frame.height ?? 0) - at.y)
         if let e = NSEvent(cgEvent: cg) { w.contentView?.hitTest(spot)?.scrollWheel(with: e) }

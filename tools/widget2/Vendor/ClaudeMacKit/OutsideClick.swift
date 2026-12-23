@@ -15,6 +15,9 @@ public final class OutsideClick {
     private let item: NSStatusItem, close: () -> Void
     private var monitors: [Any] = []
     private var closedAt: TimeInterval = -1
+    private var closedBy: UInt32 = 0
+    /// How many times the left button has gone down since the Mac started.
+    var presses: () -> UInt32 = { CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) }
 
     public init(icon: NSStatusItem, close: @escaping () -> Void) { (item, self.close) = (icon, close) }
     deinit { stop() }
@@ -37,7 +40,7 @@ public final class OutsideClick {
     /// A press somewhere outside the panel.
     func pressed(left: Bool, onIcon: Bool) {
         if left, onIcon { return }
-        closedAt = left ? ProcessInfo.processInfo.systemUptime : -1
+        (closedAt, closedBy) = (left ? ProcessInfo.processInfo.systemUptime : -1, presses())
         close()
     }
 
@@ -50,8 +53,8 @@ public final class OutsideClick {
         monitors = []
     }
 
-    /// The press behind this click has already closed the panel.
-    public var justClosed: Bool { ProcessInfo.processInfo.systemUptime - closedAt < 0.4 }
+    /// The press behind this click has already closed the panel. A newer press has not.
+    public var justClosed: Bool { ProcessInfo.processInfo.systemUptime - closedAt < 0.4 && presses() == closedBy }
 
     private var pointerIsOnIcon: Bool {
         MainActor.assumeIsolated {
