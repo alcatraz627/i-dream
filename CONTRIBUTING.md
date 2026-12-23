@@ -13,7 +13,7 @@ Thanks for considering a contribution. i-dream is built solo right now but PRs a
 
 ```bash
 # Rust changes
-cargo test --release --bins
+cargo test
 bash scripts/install.sh              # builds + installs atomically (tmp + mv)
 # NEVER cp over ~/.local/bin/i-dream in place: overwriting a signed Mach-O
 # reuses the vnode and invalidates the kernel's cached code signature, and
@@ -31,7 +31,7 @@ i-dream widget install               # when you want the build live (replaces th
 ```bash
 cargo fmt --all
 cargo clippy --all-targets --release -- -D warnings
-cargo test --release --bins
+cargo test
 bash tools/widget2/probe.sh /tmp/probe   # if Swift changed (build first with tools/widget2/build.sh)
 ```
 
@@ -55,10 +55,11 @@ Use the templates under `.github/ISSUE_TEMPLATE/`. Bug reports should include th
 ## Architecture pointers for new contributors
 
 - **Where dreams come from**: `src/modules/dreaming.rs::run_sws → run_rem → run_wake`
-- **Where the SessionStart briefing is built**: `src/daemon.rs::build_session_start_response`
+- **Where the SessionStart briefing is built**: `src/hook_server.rs::build_session_start_response`
 - **How the dashboard is generated**: `src/dashboard.rs::Snapshot::collect → render_html`
 - **How the menu bar dropdown is built**: `tools/widget2/Sources/Dropdown.swift::DropdownView`
-- **Where the dashboard lives**: `tools/widget2/Sources/Dashboard.swift::DashboardView`
+- **Where the dashboard lives**: `tools/widget2/web/`, shown by `tools/widget2/Sources/WebDashboard.swift`
+- **What a tool call or a prompt gets**: `src/at_action.rs`
 
 ## Running the daemon during development
 
