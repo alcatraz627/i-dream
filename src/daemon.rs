@@ -1327,7 +1327,11 @@ fn assistant_output_tokens(val: &serde_json::Value) -> u64 {
 /// Where the account-wide usage gate lives. It holds paid work; where it is
 /// missing, the transcript-count limits in `[limits]` hold the daemon's cycle.
 fn shared_usage_gate_script() -> std::path::PathBuf {
-    crate::config::expand_tilde(Path::new("~/.claude/scripts/cron/usage-gate.sh"))
+    usage_gate_script_in(&dirs::home_dir().unwrap_or_default())
+}
+
+fn usage_gate_script_in(home: &Path) -> std::path::PathBuf {
+    home.join(".claude/scripts/cron/usage-gate.sh")
 }
 
 /// Ask the account-wide usage gate whether background work may spend tokens.
@@ -1337,7 +1341,11 @@ fn shared_usage_gate_script() -> std::path::PathBuf {
 /// detail line when it is closed, `None` when open or when the gate script is
 /// missing or unreadable (a broken gate must not silently stop dreaming).
 pub(crate) fn shared_usage_gate_closed() -> Option<String> {
-    let script = shared_usage_gate_script();
+    usage_gate_closed_in(&dirs::home_dir()?)
+}
+
+fn usage_gate_closed_in(home: &Path) -> Option<String> {
+    let script = usage_gate_script_in(home);
     if !script.exists() {
         return None;
     }
@@ -1769,6 +1777,24 @@ fn raise_file_limit() -> libc::rlim_t {
     lim.rlim_cur
 }
 
+/// Whether the nightly run may be started again now. `since_last` is how long ago
+/// this daemon last started one. The questions that start a program come last.
+fn retry_is_due(
+    home: &Path,
+    retry: &crate::reader::ExtractorRetry,
+    since_last: Option<Duration>,
+    asleep: impl FnOnce() -> bool,
+    now: DateTime<Utc>,
+) -> bool {
+    // The gcc daily run retries this job itself; a second retry here would pay twice.
+    !crate::settings::daily_run_is_on_in(home)
+        && now >= retry.not_before
+        && since_last.is_none_or(|t| t >= EXTRACTOR_RETRY_SPACING)
+        && !asleep()
+        && usage_gate_closed_in(home).is_none()
+        && crate::pause::current(home).is_none()
+}
+
 /// Run the nightly job again if it was held back or failed, and the machine
 /// can now finish it.
 ///
@@ -1777,19 +1803,12 @@ fn raise_file_limit() -> libc::rlim_t {
 /// truly awake. The child is the full nightly job, which updates or clears the
 /// retry record itself.
 fn retry_extractors_if_due(last_spawn: &mut Option<tokio::time::Instant>) {
-    // The gcc daily run retries this job itself; a second retry here would pay twice.
-    if crate::settings::daily_run_is_on() {
-        return;
-    }
     let Some(retry) = crate::reader::ReaderState::load().extractors_retry else {
         return;
     };
-    if Utc::now() < retry.not_before
-        || last_spawn.is_some_and(|t| t.elapsed() < EXTRACTOR_RETRY_SPACING)
-        || crate::power::sleep_bound_reason().is_some()
-        || shared_usage_gate_closed().is_some()
-        || dirs::home_dir().is_some_and(|h| crate::pause::current(&h).is_some())
-    {
+    let home = dirs::home_dir().unwrap_or_default();
+    let asleep = || crate::power::sleep_bound_reason().is_some();
+    if !retry_is_due(&home, &retry, last_spawn.map(|t| t.elapsed()), asleep, Utc::now()) {
         return;
     }
     let exe = match std::env::current_exe() {
@@ -3731,6 +3750,144 @@ timeout = "10s"
         assert_eq!(fired[0].session_id, "i1");
         let reg: Vec<Intention> = store.read_jsonl("intentions/registry.jsonl").unwrap();
         assert_eq!(reg[0].fire_count, 1);
+    }
+
+    const CORRECTION: &str = r#"{"event":"user_signal","ts":1,"uppercase_words":0,"swear_count":0,"correction":true,"positive":PRAISED,"frustration_score":0.5,"session_id":"i1","entrypoint":"cli","prompt_words":["ledger","exports","reconcile"]}"#;
+
+    #[tokio::test]
+    async fn a_correction_is_logged_for_the_dreams_and_votes_unless_it_also_praises() {
+        let (dir, store) = mk_store();
+        let mut rule = broadcast_intention("dw-1", "Reconcile ledger exports", Priority::High, chrono::Duration::hours(-1));
+        rule.action.source = "dream-wake:assoc-1".into();
+        store.append_jsonl("intentions/registry.jsonl", &rule).unwrap();
+        record_surfacings(&store, &["dw-1".to_string()], Some("i1"));
+
+        handler_reply(&store, dir.path(), &CORRECTION.replace("PRAISED", "true")).await;
+        assert_eq!(votes(&store).len(), 0, "a prompt that corrects and praises says nothing clear");
+        handler_reply(&store, dir.path(), &CORRECTION.replace("PRAISED", "false")).await;
+        assert_eq!(votes(&store).len(), 1);
+        let logged: Vec<HookEventRecord> = store.read_jsonl(SIGNALS_LOG).unwrap_or_default();
+        assert_eq!(logged.len(), 2, "both reach the log the dreams read");
+    }
+
+    #[tokio::test]
+    async fn a_headless_prompt_gets_no_rules() {
+        let (dir, store) = mk_store();
+        add_context_rule(&store, "dw-1", "Reconcile ledger exports", &["ledger", "export"]);
+        let ask = |entrypoint: &str| {
+            format!(r#"{{"event":"prompt_rules","session_id":"{entrypoint}","cwd":"/Users/me/Code/x","entrypoint":"{entrypoint}","prompt_words":["ledger","exports"]}}"#)
+        };
+        assert!(handler_reply(&store, dir.path(), &ask("sdk-cli")).await.is_empty());
+        assert!(handler_reply(&store, dir.path(), &ask("cli")).await.contains("Reconcile"));
+    }
+
+    #[tokio::test]
+    async fn a_briefing_nobody_received_spends_no_fire() {
+        let (dir, store) = mk_store();
+        let rule = broadcast_intention("dw-1", "Rule", Priority::High, chrono::Duration::hours(-1));
+        store.append_jsonl("intentions/registry.jsonl", &rule).unwrap();
+        let socket_path = dir.path().join("gone.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let mut client = UnixStream::connect(&socket_path).await.unwrap();
+        client
+            .write_all(b"{\"event\":\"session_start\",\"ts\":1,\"cwd\":\"/Users/me/Code/x\",\"session_id\":\"i1\",\"entrypoint\":\"cli\"}\n")
+            .await
+            .unwrap();
+        drop(client);
+        let (stream, _) = listener.accept().await.unwrap();
+        handle_hook_connection(stream, &store, MatchSettings::default()).await.unwrap();
+        let fired: Vec<FiredRecord> = store.read_jsonl("intentions/fired.jsonl").unwrap_or_default();
+        assert!(fired.is_empty(), "the session had hung up before the briefing was written");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_never_finishes_its_line_is_dropped() {
+        let (dir, store) = mk_store();
+        let socket_path = dir.path().join("slow.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let mut client = UnixStream::connect(&socket_path).await.unwrap();
+        client.write_all(b"{\"event\":").await.unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let handled = handle_hook_connection(stream, &store, MatchSettings::default());
+        tokio::time::timeout(Duration::from_secs(60), handled).await.expect("still waiting after a minute").unwrap();
+    }
+
+    #[test]
+    fn an_expired_rule_is_not_matched_and_the_higher_priority_wins_a_tie() {
+        let (_dir, store) = mk_store();
+        for (id, priority, days) in [("low", Priority::Low, 7), ("old", Priority::High, -1), ("medium", Priority::Medium, 7), ("high", Priority::High, 7)] {
+            let mut rule = broadcast_intention(id, "Reconcile ledger exports", priority, chrono::Duration::hours(-1));
+            rule.trigger = Trigger::Context { keywords: words(&["ledger", "export"]), min_keyword_matches: 2 };
+            rule.expires = Utc::now() + chrono::Duration::days(days);
+            store.append_jsonl("intentions/registry.jsonl", &rule).unwrap();
+        }
+        let lenient = MatchSettings { threshold: 0.0, priming_hours: 0.0 };
+        let (_, ids) = super::rules_for_prompt(&store, Some("s"), &words(&["ledger", "exports"]), None, lenient);
+        assert_eq!(ids, vec!["high", "medium"]);
+    }
+
+    /// A home whose usage gate and pause answer as told, with the daily run off.
+    fn home_with(gate_open: bool, policy: &str) -> TempDir {
+        let home = TempDir::new().unwrap();
+        let cron = home.path().join(".claude/scripts/cron");
+        std::fs::create_dir_all(&cron).unwrap();
+        let exit = if gate_open { "exit 0" } else { "echo 'week nearly spent'\nexit 1" };
+        std::fs::write(cron.join("usage-gate.sh"), format!("{exit}\n")).unwrap();
+        crate::pause::fake_policy(home.path(), policy);
+        home
+    }
+
+    #[test]
+    fn the_nightly_run_is_retried_only_when_nothing_holds_paid_work() {
+        let now = Utc::now();
+        let retry = crate::reader::ExtractorRetry { since: now, not_before: now, failures: 1, reason: "held".into() };
+        let long_ago = Some(EXTRACTOR_RETRY_SPACING);
+        let free = home_with(true, "allow");
+        assert!(retry_is_due(free.path(), &retry, None, || false, now));
+        assert!(retry_is_due(free.path(), &retry, long_ago, || false, now));
+        assert!(!retry_is_due(free.path(), &retry, None, || true, now), "the Mac is about to sleep");
+        assert!(!retry_is_due(free.path(), &retry, Some(Duration::from_secs(60)), || false, now), "one was just started");
+        assert!(!retry_is_due(free.path(), &retry, None, || false, now - chrono::Duration::minutes(1)), "too early");
+        assert!(!retry_is_due(home_with(true, "block").path(), &retry, None, || false, now), "the owner paused i-dream");
+        assert!(!retry_is_due(home_with(false, "allow").path(), &retry, None, || false, now), "the usage gate is closed");
+        let daily = free.path().join(".claude/state/daily-run");
+        std::fs::create_dir_all(&daily).unwrap();
+        std::fs::write(daily.join("settings.json"), r#"{"on":true}"#).unwrap();
+        assert!(!retry_is_due(free.path(), &retry, None, || false, now), "the daily run retries it, so this would pay twice");
+    }
+
+    #[test]
+    fn a_closed_usage_gate_says_why_and_a_missing_one_holds_nothing() {
+        assert_eq!(usage_gate_closed_in(home_with(false, "allow").path()).as_deref(), Some("week nearly spent"));
+        assert_eq!(usage_gate_closed_in(home_with(true, "allow").path()), None);
+        assert_eq!(usage_gate_closed_in(TempDir::new().unwrap().path()), None);
+    }
+
+    #[tokio::test]
+    async fn dreaming_gets_half_the_night_and_a_failed_module_is_named_in_the_spend_log() {
+        let dir = TempDir::new().unwrap();
+        let store = Store::new(dir.path().join("store")).unwrap();
+        store.init_dirs().unwrap();
+        let projects = dir.path().join("projects");
+        std::fs::create_dir_all(projects.join("p")).unwrap();
+        let line = serde_json::json!({"type": "user", "uuid": "u", "sessionId": "s1", "timestamp": Utc::now(),
+            "message": {"role": "user", "content": "no, that is wrong"}});
+        std::fs::write(projects.join("p/s1.jsonl"), format!("{line}\n")).unwrap();
+        let mut config = Config::default();
+        config.ingestion.projects_dir = projects;
+        config.budget.max_tokens_per_cycle = 40_000;
+        config.modules.introspection.enabled = false;
+        let dreaming = &mut config.modules.dreaming;
+        dreaming.min_sessions_since_last = 1;
+        (dreaming.sws_enabled, dreaming.rem_enabled, dreaming.wake_enabled) = (false, false, false);
+
+        let client = ClaudeClient::new_subprocess("/usr/bin/false");
+        let run = run_extractors(&config, &store, &client).await.unwrap();
+        assert_eq!(run.failed, vec!["metacog"]);
+        let rows: Vec<serde_json::Value> = store.read_jsonl(EXTRACTOR_SPEND_LOG).unwrap();
+        assert_eq!(rows[0]["failed"], serde_json::json!(["metacog"]));
+        let trace = crate::dream_trace::load_recent_traces(&store, 1).remove(0);
+        assert!(trace.events[0].details.contains("budget=20000 tokens"), "{}", trace.events[0].details);
     }
 
     #[test]

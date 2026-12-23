@@ -63,7 +63,11 @@ fn schedules() -> &'static [&'static str] {
 }
 
 fn daily_run_settings() -> Value {
-    std::fs::read_to_string(expand_tilde(Path::new("~/.claude/state/daily-run/settings.json")))
+    dirs::home_dir().map(|home| daily_run_settings_in(&home)).unwrap_or(Value::Null)
+}
+
+fn daily_run_settings_in(home: &Path) -> Value {
+    std::fs::read_to_string(home.join(".claude/state/daily-run/settings.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null)
@@ -71,7 +75,12 @@ fn daily_run_settings() -> Value {
 
 /// Whether the gcc daily run has taken over the reader's schedule and retries.
 pub fn daily_run_is_on() -> bool {
-    daily_run_settings().get("on").and_then(Value::as_bool).unwrap_or(false)
+    dirs::home_dir().is_some_and(|home| daily_run_is_on_in(&home))
+}
+
+/// The same question for a given home folder.
+pub(crate) fn daily_run_is_on_in(home: &Path) -> bool {
+    daily_run_settings_in(home).get("on").and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// The old jobs the daily run switched off, which it would switch back on if turned off.
