@@ -741,9 +741,10 @@ pub fn fixes_built_check(open_since: &[DateTime<Utc>], now: DateTime<Utc>) -> Ch
     )
 }
 
-/// Do the gates catch the replies the owner corrected? Read from the summary
-/// the gate replay writes: per kind of mistake, how many corrected replies its
-/// gate blocked. A replay that is missing or judged nothing is unknown.
+/// Do the gates still stop the corrected replies they are known to stop? Read from
+/// the summary the gate replay writes: per kind of mistake, how many its gate blocked.
+/// A pass means nothing was lost, not that every such mistake is caught: replies a
+/// gate has never stopped are not in the set. No replay, or an empty one, is unknown.
 ///
 /// A replay speaks only for the gates it ran. `changed` gives when a gate's
 /// script last changed, and one changed since makes the replay out of date.
@@ -781,7 +782,7 @@ pub fn gate_replay_check(
         );
     }
     if missed.is_empty() {
-        return Check::new("gate-replay", Verdict::Pass, format!("every gate caught its corrected replies ({} kind(s), replay {age}d old)", rows.len()));
+        return Check::new("gate-replay", Verdict::Pass, format!("the gates still stop the {} replies they are known to stop (replay {age}d old)", rows.iter().map(|r| r.2).sum::<u64>()));
     }
     let (class, caught, cases) = rows.iter().find(|(_, caught, cases)| caught < cases).expect("a missed kind");
     let check = match class.as_str() {
