@@ -18,11 +18,14 @@ It runs on your Mac. Every day it reads what your Claude Code sessions left behi
 
 | Part | What it does | Where |
 |---|---|---|
-| Command line | Everything below is a command: `i-dream --help` | `src/main.rs`, `src/cli.rs` |
-| Background service | Reads finished sessions, keeps the stores tidy, sends hints | `src/daemon.rs` |
+| Command line | Everything below is a command: `i-dream -h` | `src/main.rs`, `src/cli.rs`; the help pages are `src/help.rs` |
+| Background service | Reads finished sessions and keeps the stores tidy | `src/daemon.rs` |
+| Its answers to a session | The briefing at the start, the rules for a prompt, and your corrections as votes | `src/hook_server.rs` |
 | Reader | The daily read and the weekly page | `src/reader/` |
 | Learning modules | Pull patterns out of sessions. These call a model, so they cost tokens | `src/modules/`, `src/consolidation/` |
-| Hooks | Show Claude a short hint with the prompt it applies to | `src/hooks.rs` |
+| Notes and holds | Decide which hint, nudge or hold fits a prompt or a tool call. Every call waits for this | `src/at_action.rs` |
+| Hooks | Connect the two above to Claude Code | `src/hooks.rs` |
+| Paid work | Whether work that costs tokens may start now | `src/paid_work.rs` |
 | Menu bar app | Shows whether it is alive, what moved and what waits on you | `tools/widget2/` |
 
 `tools/menubar/` is the old menu bar app. It is kept for reference and refuses to build.

@@ -47,7 +47,7 @@ jobs:
         run: cargo build --release
 
       - name: cargo test --release
-        run: cargo test --release --bins
+        run: cargo test --release
 
   swift:
     name: Swift — menu bar app builds

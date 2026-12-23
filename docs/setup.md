@@ -9,7 +9,7 @@ Complete setup instructions for running i-dream on a new system.
 | Requirement | Version | Purpose |
 |-------------|---------|---------|
 | **Rust** | 1.88+ | Compiles the daemon |
-| **python3** | any | The hook scripts run it to talk to the daemon |
+| **python3** | any | The session start, prompt signal and stop hooks run it to talk to the daemon |
 | **Claude Code CLI** or an Anthropic API key | latest | Claude access for the model calls (see Step 3) |
 | **Claude Code** | latest | The CLI tool whose sessions i-dream processes |
 
