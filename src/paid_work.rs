@@ -25,7 +25,8 @@ pub fn held_unattended(home: &Path) -> Option<String> {
 }
 
 fn held_in(home: &Path, sleep_bound: impl FnOnce() -> Option<String>) -> Option<String> {
-    usage_gate_closed_in(home).map(|reason| format!("the usage gate is closed: {reason}")).or_else(sleep_bound)
+    // The gate is a program of its own, so it is not started on a Mac about to sleep.
+    sleep_bound().or_else(|| usage_gate_closed_in(home).map(|reason| format!("the usage gate is closed: {reason}")))
 }
 
 fn paused(home: &Path) -> Option<String> {
@@ -79,7 +80,7 @@ mod tests {
         let (awake, dark) = (|| None, || Some("dark wake".to_string()));
         assert_eq!(held_in(home_with(true, "allow").path(), awake), None);
         assert_eq!(held_in(home_with(false, "allow").path(), awake).unwrap(), "the usage gate is closed: week nearly spent");
-        assert_eq!(held_in(home_with(true, "allow").path(), dark).unwrap(), "dark wake");
+        assert_eq!(held_in(home_with(false, "allow").path(), dark).unwrap(), "dark wake");
         assert_eq!(held_in(TempDir::new().unwrap().path(), awake), None, "no gate on this machine");
         assert!(held_unattended(home_with(true, "block").path()).is_some(), "the owner paused i-dream");
         assert_eq!(held_in(home_with(true, "block").path(), awake), None, "a run started by hand still goes");

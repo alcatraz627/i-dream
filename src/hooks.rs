@@ -348,16 +348,18 @@ touch "{activity}"
 fn write_compiled_hook(dir: &Path, name: &str, only_people: bool, args: &[String]) -> Result<()> {
     let program = std::env::current_exe().context("Could not resolve current executable path")?;
     let people = if only_people { "case \"${CLAUDE_CODE_ENTRYPOINT:-}\" in \"\"|cli|claude-vscode) ;; *) exit 0 ;; esac\n" } else { "" };
-    let args: String = args.iter().map(|a| format!(" \"{a}\"")).collect();
+    // Single quotes, so a `$` in a folder name stays a `$`.
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let args: String = args.iter().map(|a| format!(" {}", quoted(a))).collect();
     let script = format!(
         r#"#!/bin/bash
 # i-dream: {name}. The work is in src/at_action.rs; `i-dream hooks install` writes this file.
 [ -n "${{I_DREAM_CHILD:-}}" ] && exit 0
-{people}[ -x "{program}" ] || exit 0
-"{program}" --__hook {name}{args} 2>/dev/null
+{people}[ -x {program} ] || exit 0
+{program} --__hook {name}{args} 2>/dev/null
 exit 0
 "#,
-        program = program.display(),
+        program = quoted(&program.display().to_string()),
     );
     let path = dir.join(format!("{name}.sh"));
     std::fs::write(&path, script)?;

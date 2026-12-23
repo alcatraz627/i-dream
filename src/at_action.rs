@@ -10,7 +10,7 @@
 //! fault ends in silence: a hook that breaks must never stop the session.
 
 use crate::interventions::Trigger;
-use fancy_regex::Regex;
+use fancy_regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The most notes one prompt or call may carry.
 const MAX_SHOWN: usize = 2;
@@ -45,6 +45,10 @@ struct Item {
 impl Item {
     fn is_live(&self) -> bool {
         self.state == "live"
+    }
+
+    fn is_gate(&self) -> bool {
+        self.gate.as_ref().is_some_and(|g| !g.is_null())
     }
 
     fn line(&self) -> String {
@@ -141,11 +145,15 @@ pub fn before_tool(at: &Surface, input: &str) -> Option<Value> {
     let content = [&args["content"], &args["new_string"]].into_iter().map(text).find(|v| !v.is_empty()).unwrap_or("");
     let said = first_chars(if content.is_empty() { target } else { content }, 20_000);
     // What a heredoc writes is file content, not the command.
-    let subject = HEREDOC.replace_all(target, "$1");
+    let subject = without_written_text(target);
     let subject = first_chars(&subject, 4_000);
 
     let (mut live, mut waiting) = (vec![], vec![]);
+    let until = Instant::now() + PATIENCE;
     for item in nudges {
+        if Instant::now() > until {
+            return None;
+        }
         let t = &item.trigger;
         if reading && !t.reads {
             continue;
@@ -153,21 +161,19 @@ pub fn before_tool(at: &Surface, input: &str) -> Option<Value> {
         if let Some(p) = pattern(&t.input_pattern) {
             match finds(p, subject, false) {
                 Found::Yes => {}
-                Found::No | Found::Broken => continue,
-                Found::TooSlow => return None,
+                Found::No | Found::Broken | Found::TooSlow => continue,
             }
         }
         if t.on_existing && !expanded(at.home, target).exists() {
             continue;
         }
         match pattern(&t.done_pattern).map_or(Found::No, |p| finds(p, said, false)) {
-            Found::Yes => continue,
-            Found::TooSlow => return None,
-            // A pattern that cannot be read rules nothing out.
+            Found::Yes | Found::TooSlow => continue,
+            // A call is never held on the word of a pattern that cannot be read.
+            Found::Broken if item.is_gate() => continue,
             Found::Broken => {}
             Found::No => match pattern(&t.content_pattern).map_or(Found::Yes, |p| finds(p, said, true)) {
-                Found::No => continue,
-                Found::TooSlow => return None,
+                Found::No | Found::TooSlow => continue,
                 Found::Yes | Found::Broken => {}
             },
         }
@@ -180,7 +186,7 @@ pub fn before_tool(at: &Surface, input: &str) -> Option<Value> {
     let session = text(&data["session_id"]);
     let held: Vec<bool> = live
         .iter()
-        .map(|i| i.gate.as_ref().is_some_and(|g| !g.is_null()) && !session.is_empty() && at.first_time(i, "idream-hold", session))
+        .map(|i| i.is_gate() && !session.is_empty() && at.first_time(i, "idream-hold", session))
         .collect();
     let mut shown = vec![false; live.len()];
     for (n, item) in live.iter().enumerate() {
@@ -255,15 +261,18 @@ fn hints_for(at: &Surface, prompt: &str, data: &Value) -> Vec<String> {
     }
     let (subject, project) = (first_chars(prompt, 4_000), project_of(data));
     let (mut live, mut waiting) = (vec![], vec![]);
+    let until = Instant::now() + PATIENCE;
     for item in at.items("hint") {
+        if Instant::now() > until {
+            return vec![];
+        }
         let Some(p) = pattern(&item.trigger.prompt_pattern).filter(|_| in_project(&item.trigger, project)) else {
             continue;
         };
         match finds(p, subject, false) {
             Found::Yes if item.is_live() => live.push(item),
             Found::Yes => waiting.push(item),
-            Found::No | Found::Broken => {}
-            Found::TooSlow => return vec![],
+            Found::No | Found::Broken | Found::TooSlow => {}
         }
     }
     if live.is_empty() && waiting.is_empty() {
@@ -386,17 +395,23 @@ enum Found {
     No,
     /// The pattern cannot be read.
     Broken,
-    /// It ran past its limit, so the whole answer is dropped rather than waited for.
+    /// It ran past its limit, so its note is left out rather than waited for.
     TooSlow,
 }
+
+/// How long all the patterns together may take. Past it the session gets no note at all.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// How many steps one pattern may take: about 40 ms, and far longer in a build made for tests.
+const STEPS: usize = 3_000_000;
 
 fn pattern(p: &Option<String>) -> Option<&str> {
     p.as_deref().filter(|p| !p.is_empty())
 }
 
 fn finds(pattern: &str, subject: &str, by_line: bool) -> Found {
+    let by_line = by_line || BY_LINE.is_match(pattern).unwrap_or(false);
     let flags = if by_line { "(?im)" } else { "(?i)" };
-    match Regex::new(&format!("{flags}{}", from_python(pattern, by_line))) {
+    match RegexBuilder::new(&format!("{flags}{}", from_python(pattern, by_line))).backtrack_limit(STEPS).build() {
         Err(_) => Found::Broken,
         Ok(re) => match re.is_match(subject) {
             Ok(true) => Found::Yes,
@@ -406,10 +421,15 @@ fn finds(pattern: &str, subject: &str, by_line: bool) -> Found {
     }
 }
 
-/// The patterns were written for Python, which differs in four small ways: `$`
+/// The patterns were written for Python, which differs in five small ways: `$`
 /// also matches before a closing newline, `\Z` is the very end, `{,3}` counts
-/// from nothing, and `[`, `&&`, `--` and `~~` are plain characters in a class.
+/// from nothing, `[`, `&&`, `--` and `~~` are plain characters in a class, and
+/// the flags `a`, `u` and `L` choose an alphabet, which changes nothing here.
 fn from_python(pattern: &str, by_line: bool) -> String {
+    let pattern = ALPHABET.replace(pattern, |m: &fancy_regex::Captures| {
+        let kept: String = m[1].chars().filter(|f| !"auL".contains(*f)).collect();
+        if kept.is_empty() { String::new() } else { format!("(?{kept})") }
+    });
     let c: Vec<char> = pattern.chars().collect();
     let (mut out, mut in_class, mut n) = (String::new(), false, 0);
     while n < c.len() {
@@ -452,7 +472,10 @@ fn fixed(pattern: &str) -> Regex {
 }
 
 static SCRATCH: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(/private)?/(tmp|var/folders)/|/scratchpad/"));
-static HEREDOC: LazyLock<Regex> = LazyLock::new(|| fixed(r#"(?s)(<<-?\s*['"]?(\w+)['"]?[^\n]*\n).*?\n\s*\2\b"#));
+static HEREDOC: LazyLock<Regex> = LazyLock::new(|| fixed(r#"<<-?\s*['"]?(\w+)['"]?[^\n]*\n"#));
+/// Flags at the start of a pattern: any set of them, and a set with `m`, which makes `$` and `^` work line by line.
+static ALPHABET: LazyLock<Regex> = LazyLock::new(|| fixed(r"^\(\?([aiLmsux]+)\)"));
+static BY_LINE: LazyLock<Regex> = LazyLock::new(|| fixed(r"^\(\?[aiLsux]*m[aiLmsux]*\)"));
 static WORD: LazyLock<Regex> = LazyLock::new(|| fixed(r"[A-Za-z][A-Za-z-]{3,}"));
 
 /// A long paste is a log or a doc, not what is being asked. A short one is often the owner's own notes.
@@ -473,6 +496,29 @@ static NOT_HOLDING: LazyLock<Regex> = LazyLock::new(|| {
 static HOLD: LazyLock<Regex> = LazyLock::new(|| {
     fixed(r"(?i)\b(halt|stop|wait|pause|hold (on|off)|(ask|check with|confirm with) me)\b|(^|[.,;\n]|\bthen|\band)\s*ask (first|before)\b")
 });
+
+/// A command without the text its heredocs write, which is file content and not a command.
+fn without_written_text(command: &str) -> String {
+    let (mut out, mut from) = (String::new(), 0);
+    while let Ok(Some(opener)) = HEREDOC.captures_from_pos(command, from) {
+        let (Some(all), Some(end_word)) = (opener.get(0), opener.get(1)) else { break };
+        out.push_str(&command[from..all.end()]);
+        from = all.end();
+        // The text ends at the first later line that starts with the end word.
+        let mut line = from;
+        while let Some(n) = command[line..].find('\n') {
+            line += n + 1;
+            let start = line + command[line..].len() - command[line..].trim_start_matches([' ', '\t']).len();
+            let after = command[start..].strip_prefix(end_word.as_str());
+            if after.is_some_and(|a| !a.starts_with(|c: char| c.is_alphanumeric() || c == '_')) {
+                from = start + end_word.as_str().len();
+                break;
+            }
+        }
+    }
+    out.push_str(&command[from..]);
+    out
+}
 
 // ── does a shell command only read? ──────────────────────
 
@@ -718,10 +764,10 @@ mod tests {
             let input = serde_json::json!({"tool_name": "Edit", "tool_input": {"file_path": path, "new_string": body}, "cwd": "/x", "session_id": "s"});
             run_hook_script(script, &home, &input.to_string()).contains("[i-dream:")
         };
-        // A temporary folder is a scratch path to the hook, so use a file of this repo.
-        let there = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        // A temporary folder is a scratch path to the hook, and this repo may be a copy in one.
+        let there = "/etc/hosts";
         let existing = serde_json::json!({"tool": "Edit", "on_existing": true});
-        assert!(nudged(1, existing.clone(), there.to_str().unwrap(), "x"));
+        assert!(nudged(1, existing.clone(), there, "x"));
         assert!(!nudged(2, existing, "/x/new.md", "x"), "nothing there to overwrite");
         let rendered = serde_json::json!({"tool": "Edit", "content_pattern": "(^ {2}\\S.*\n){3}"});
         assert!(nudged(3, rendered.clone(), "/x/a.md", "  one\n  two\n  three\n"));
@@ -849,7 +895,7 @@ mod tests {
 
     /// A trigger written by a model can take forever on the wrong text, and the session is waiting.
     #[test]
-    fn a_pattern_that_runs_away_is_dropped_in_silence() {
+    fn a_pattern_that_runs_away_is_left_out_and_the_others_still_speak() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let idir = home.join(".claude/i-dream");
@@ -859,7 +905,8 @@ mod tests {
             r#"[{"id":"redos12345678901","slug":"s","source":"atone-precheck",
                 "form":"nudge","state":"live",
                 "trigger":{"tool":"Bash","input_pattern":"(a|a(?=a))+$"},
-                "body":"never printed","created":"2026-07-24T00:00:00Z"}]"#,
+                "body":"never printed","created":"2026-07-24T00:00:00Z"},
+                {"id":"good123456789012","form":"nudge","state":"live","trigger":{"tool":"Bash","input_pattern":"^a"},"body":"still said"}]"#,
         )
         .unwrap();
         let subject = format!("{}!", "a".repeat(40));
@@ -875,7 +922,7 @@ mod tests {
             "the session waited {:?}",
             started.elapsed()
         );
-        assert!(stdout.trim().is_empty(), "an answer nobody finished is not given: {stdout}");
+        assert!(!stdout.contains("never printed") && stdout.contains("still said"), "only the slow one is left out: {stdout}");
         assert!(matches!(finds("(a|a(?=a))+$", &subject, false), Found::TooSlow), "the pattern does run away");
     }
 
@@ -987,7 +1034,19 @@ mod tests {
         assert!(yes(r"^x{,2}y", "y"));
         assert!(yes(r"[[x]", "[") && yes(r"[a&&b]", "&"), "plain characters in a class");
         assert!(yes(r"^git commit(?!.*--amend)", "GIT COMMIT -m x") && !yes(r"^git commit(?!.*--amend)", "git commit --amend"));
+        assert!(yes("(?m)^git push$", "git push\npwd"), "each line has its own end");
+        assert!(yes(r"(?a)\bapproved\b", "approved") && yes(r"(?ai)^x", "X"), "alphabet flags change nothing");
         assert!(matches!(finds("([unclosed", "x", false), Found::Broken));
+    }
+
+    #[test]
+    fn the_text_a_heredoc_writes_is_taken_out_however_long_it_is() {
+        let cut = without_written_text;
+        assert_eq!(cut("cat > a <<'EOF'\ngit add -A\n  EOF\ngit push"), "cat > a <<'EOF'\n\ngit push");
+        assert_eq!(cut("a <<X\n1\nXY\n2\nX\nb <<Y\n3\nY"), "a <<X\n\nb <<Y\n");
+        assert_eq!(cut("cat <<EOF\nnever closed"), "cat <<EOF\nnever closed");
+        let long = format!("cat <<EOF\n{}x\nEOF", "\n".repeat(50_000));
+        assert_eq!(cut(&long), "cat <<EOF\n", "blank lines once crashed this");
     }
 
     #[test]

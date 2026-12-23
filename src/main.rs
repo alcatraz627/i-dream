@@ -45,7 +45,7 @@ use tracing::{info, warn};
 
 fn main() -> Result<()> {
     // A session waits for its hooks, so they skip the runtime, the settings and the log.
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.first().is_some_and(|a| a == "--__hook") {
         at_action::run(&args[1..]);
         return Ok(());

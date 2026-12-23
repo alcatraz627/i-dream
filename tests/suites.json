@@ -89,10 +89,10 @@
    "suite": "program"
   },
   {
-   "name": "a slow pattern never keeps a session waiting",
+   "name": "patterns together never keep a session waiting past two seconds",
    "file": "src/at_action.rs",
-   "find": "                Found::TooSlow => return None,\n            }\n        }\n        if t.on_existing",
-   "replace": "                Found::TooSlow => {}\n            }\n        }\n        if t.on_existing",
+   "find": "const STEPS: usize = 3_000_000;",
+   "replace": "const STEPS: usize = 100_000_000_000;",
    "suite": "program"
   },
   {
