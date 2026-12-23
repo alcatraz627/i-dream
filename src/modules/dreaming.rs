@@ -2491,7 +2491,7 @@ pub(crate) fn topic_roots(text: &str) -> HashSet<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
         .filter(|w| w.len() >= 4 && is_topical(w))
-        .map(|w| crate::daemon::word_root(&w))
+        .map(|w| crate::hook_server::word_root(&w))
         .collect()
 }
 
@@ -2502,7 +2502,7 @@ fn phrases(text: &str) -> HashSet<(String, String)> {
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
         .filter(|w| w.len() >= 2 && is_topical(w) && !JOINING_WORDS.contains(&w.as_str()))
-        .map(|w| crate::daemon::word_root(&w))
+        .map(|w| crate::hook_server::word_root(&w))
         .collect();
     words
         .windows(2)

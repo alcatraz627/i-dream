@@ -14,6 +14,7 @@ mod graph_metrics;
 mod interventions;
 mod jobs;
 mod smell;
+mod hook_server;
 mod hooks;
 mod idream_runtime;
 mod index;
