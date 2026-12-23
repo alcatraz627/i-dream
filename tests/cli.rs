@@ -68,22 +68,19 @@ fn version_flag_prints_version() {
 }
 
 #[test]
-fn help_flag_lists_all_subcommands() {
-    // The `--help` output is the de-facto public contract for which
-    // commands exist. If a command disappears from help unexpectedly,
-    // this test fires before users notice.
+fn the_two_help_pages_name_the_commands_and_an_empty_line_is_a_mistake() {
     let (dir, _) = sandbox();
-    cmd_in(dir.path())
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("start"))
-        .stdout(predicate::str::contains("stop"))
-        .stdout(predicate::str::contains("status"))
-        .stdout(predicate::str::contains("dream"))
-        .stdout(predicate::str::contains("inspect"))
-        .stdout(predicate::str::contains("hooks"))
-        .stdout(predicate::str::contains("config"));
+    let page = |args: &[&str], code: i32| {
+        let out = cmd_in(dir.path()).args(args).assert().code(code);
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    let front = page(&["--help"], 0);
+    for command in ["start", "stop", "status", "dream", "hooks", "config", "help more"] {
+        assert!(front.contains(&format!("\n  {command} ")), "{command}: {front}");
+    }
+    assert!(!front.contains('\x1b'), "no colour in a pipe");
+    assert!(page(&["help", "more"], 0).contains("\n  inspect "));
+    assert_eq!(page(&[], 2), front);
 }
 
 #[test]

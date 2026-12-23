@@ -12,6 +12,7 @@ mod events;
 mod curves;
 mod firings;
 mod graph_metrics;
+mod help;
 mod interventions;
 mod jobs;
 mod smell;
@@ -47,6 +48,10 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|a| a == "--__hook") {
         at_action::run(&args[1..]);
         return Ok(());
+    }
+    if let Some((page, code)) = help::page(&args) {
+        help::print(&page);
+        std::process::exit(code);
     }
     run()
 }
