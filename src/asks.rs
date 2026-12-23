@@ -3,7 +3,7 @@
 //! Sharing two words is not being on topic: "access" and "internal" sit in a
 //! question about cloud permissions and in a rule about clear writing. So a rule
 //! also has to be about the kind of thing the prompt asks for. The prompt side
-//! runs in the hook, which has the words in order; the rule side runs here.
+//! runs in the hook, which has the words in order; the rule side in the daemon.
 
 /// (kind, a regex over the prompt, phrases found in a rule of that kind)
 const KINDS: [(&str, &str, &[&str]); 7] = [
@@ -54,10 +54,10 @@ const KINDS: [(&str, &str, &[&str]); 7] = [
     ("keepwarm", r"\bkeep.?warm\b", &["idle-warm", "keep-warm"]),
 ];
 
-/// The prompt side as a Python dict of regexes, for the hook script.
-pub fn prompt_patterns() -> String {
-    let map: serde_json::Map<String, serde_json::Value> = KINDS.iter().map(|(k, p, _)| (k.to_string(), (*p).into())).collect();
-    serde_json::Value::Object(map).to_string()
+/// The kinds of thing a prompt asks for.
+pub fn asked(prompt: &str) -> Vec<&'static str> {
+    let asks = |p: &str| fancy_regex::Regex::new(&format!("(?i){p}")).is_ok_and(|re| re.is_match(prompt).unwrap_or(false));
+    KINDS.iter().filter(|(_, p, _)| asks(p)).map(|(kind, _, _)| *kind).collect()
 }
 
 /// Is this rule about something the prompt asked for? A rule of no known kind is

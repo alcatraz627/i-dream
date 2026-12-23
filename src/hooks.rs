@@ -339,34 +339,37 @@ touch "{activity}"
     Ok(())
 }
 
-/// Turns the PostToolUse hook's stdin JSON into the one-line tool_use event the
-/// daemon reads. argv[1] is the fallback name when stdin has none. Written
-/// without double quotes or braces so it survives shell quoting and `format!`.
-const POST_TOOL_EVENT_PY: &str = "import sys,json,time,socket as S; raw=sys.stdin.read()\ntry: d=json.loads(raw)\nexcept Exception: d={}\nn=(d.get('tool_name') or sys.argv[1] or '')\ns=S.socket(S.AF_UNIX); s.connect(sys.argv[2]); s.sendall(json.dumps({'event':'tool_use','tool':n,'ts':int(time.time())}).encode()); s.close()";
-
-fn write_post_tool_use_hook(dir: &std::path::Path, config: &Config) -> Result<()> {
-    let socket = config.data_dir().join("daemon.sock");
+/// A script that hands its input to the compiled hook of this name (`at_action.rs`).
+///
+/// Three things are settled before it starts: i-dream's own calls to Claude are
+/// left out, or it would learn from itself; `only_people` leaves out headless
+/// runs, which would pay for notes nobody reads (`events::is_interactive_entrypoint`);
+/// and a missing program is silence, never an error in the session.
+fn write_compiled_hook(dir: &Path, name: &str, only_people: bool, args: &[String]) -> Result<()> {
+    let program = std::env::current_exe().context("Could not resolve current executable path")?;
+    let people = if only_people { "case \"${CLAUDE_CODE_ENTRYPOINT:-}\" in \"\"|cli|claude-vscode) ;; *) exit 0 ;; esac\n" } else { "" };
+    let args: String = args.iter().map(|a| format!(" \"{a}\"")).collect();
     let script = format!(
         r#"#!/bin/bash
-# i-dream's own background claude calls carry I_DREAM_CHILD=1; their hooks must
-# not feed the daemon (it was downvoting its own intentions, 2026-10-06).
+# i-dream: {name}. The work is in src/at_action.rs; `i-dream hooks install` writes this file.
 [ -n "${{I_DREAM_CHILD:-}}" ] && exit 0
-# i-dream: PostToolUse hook — captures tool execution metadata
-SOCKET="{socket}"
-if [ -S "$SOCKET" ]; then
-    # The tool name arrives in the hook's stdin JSON; the harness sets no TOOL_NAME.
-    # This fires on every tool call, so it spawns one interpreter and no more.
-    python3 -c "{build}" "${{TOOL_NAME:-}}" "$SOCKET" 2>/dev/null || true
-fi
-# Touch activity signal
-touch "{activity}"
+{people}[ -x "{program}" ] || exit 0
+"{program}" --__hook {name}{args} 2>/dev/null
+exit 0
 "#,
-        socket = socket.display(),
-        build = POST_TOOL_EVENT_PY,
-        activity = expand_tilde(&config.idle.activity_signal).display(),
+        program = program.display(),
     );
-    std::fs::write(dir.join("post-tool-use.sh"), &script)?;
+    let path = dir.join(format!("{name}.sh"));
+    std::fs::write(&path, script)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
     Ok(())
+}
+
+fn write_post_tool_use_hook(dir: &Path, config: &Config) -> Result<()> {
+    let socket = config.data_dir().join("daemon.sock").display().to_string();
+    let activity = expand_tilde(&config.idle.activity_signal).display().to_string();
+    write_compiled_hook(dir, "post-tool-use", false, &[socket, activity])
 }
 
 fn write_user_prompt_submit_hook(dir: &std::path::Path, config: &Config) -> Result<()> {
@@ -502,474 +505,19 @@ touch "{activity}" 2>/dev/null || true
     Ok(())
 }
 
-/// Python shared by the hint and nudge hooks: has this item just been shown in
-/// any session? Matches are still ledgered, so the promotion evidence is intact.
-const PRIMING_PY: &str = r#"
-PRIMING_HOURS = __IDREAM_PRIMING_HOURS__
-def _recent_path(it):
-    key = hashlib.sha1(str(it.get("id", "")).encode("utf-8", "replace")).hexdigest()[:16]
-    return _p.expanduser("~/.claude/.inject-once/idream-recent/" + key)
-
-def _recently_shown(it):
-    if PRIMING_HOURS <= 0:
-        return False
-    try:
-        return time.time() - os.path.getmtime(_recent_path(it)) < PRIMING_HOURS * 3600
-    except OSError:
-        return False
-
-def _mark_shown(it):
-    path = _recent_path(it)
-    try:
-        os.makedirs(_p.dirname(path), exist_ok=True)
-        with open(path, "a"):
-            os.utime(path, None)
-    except OSError:
-        pass
-"#;
-
-/// Fill the hook template's priming placeholders.
-fn with_priming(script: &str, hours: f64) -> String {
-    script
-        .replace("#__IDREAM_PRIMING__", PRIMING_PY)
-        .replace("__IDREAM_PRIMING_HOURS__", &hours.to_string())
+/// The hook that adds hints and rules to the owner's prompt.
+///
+/// It runs synchronously, because Claude Code drops what an async hook prints.
+/// Mute the hints with `touch ~/.claude/.no-idream-hints`.
+fn write_user_prompt_hint_hook(dir: &Path, socket: &Path, priming_hours: f64) -> Result<()> {
+    write_compiled_hook(dir, "user-prompt-hint", true, &[priming_hours.to_string(), socket.display().to_string()])
 }
 
-/// The UserPromptSubmit hint deliverer: a short reminder shown to the agent
-/// when the owner's prompt matches a compiled hint's trigger.
-///
-/// Runs SYNCHRONOUSLY (Claude Code drops the output of async hooks) and
-/// prints `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit",
-/// "additionalContext":...}}`, the only shape the harness reads. File-only,
-/// no daemon dependency for hints. Gates: child guard, mute file, project, regex,
-/// once per hint per session, one per "continue" family, recently shown in
-/// another session, cap of 2.
-///
-/// It also asks the daemon which behavioural rules this prompt is about. A down
-/// or slow daemon costs the prompt nothing: the rules are simply left out.
-
-fn write_user_prompt_hint_hook(dir: &std::path::Path, socket: &Path, priming_hours: f64) -> Result<()> {
-    let script = r#"#!/bin/bash
-# i-dream's own background claude calls carry I_DREAM_CHILD=1; their hooks must
-# not feed the surface (it was downvoting its own intentions, 2026-10-06).
-[ -n "${I_DREAM_CHILD:-}" ] && exit 0
-# Hints are for a person at a terminal or editor; headless runs (claude -p
-# linters, jurors) only pay for them. Mirrors events::is_interactive_entrypoint.
-case "${CLAUDE_CODE_ENTRYPOINT:-}" in ""|cli|claude-vscode) ;; *) exit 0 ;; esac
-# The owner can pause i-dream from Switchboard; a paused i-dream adds nothing here.
-[ "$(bash "$HOME/.claude/scripts/pol/pol.sh" get idream.run 2>/dev/null)" = "block" ] && exit 0
-# i-dream: UserPromptSubmit hint hook, registered SYNCHRONOUS (no "async").
-# stdout carries at most one hookSpecificOutput/additionalContext JSON.
-# Mute: touch ~/.claude/.no-idream-hints
-exec 2>/dev/null
-[ -f "$HOME/.claude/.no-idream-hints" ] && exit 0
-HOOK_INPUT=$(cat)
-IDREAM_INPUT="$HOOK_INPUT" python3 << 'PYEOF' || true
-import sys, re, json, time, os, hashlib
-import os.path as _p
-
-raw = os.environ.get("IDREAM_INPUT", "")
-if not raw:
-    sys.exit(0)
-try:
-    data = json.loads(raw)
-except Exception:
-    sys.exit(0)
-prompt = data.get("prompt", "") or ""
-if not isinstance(prompt, str) or not prompt:
-    sys.exit(0)
-# Machine-written prompts (task notifications, seat briefs) are not the owner
-# talking, whatever the entrypoint says.
-if re.match(r"\s*(<(task-notification|teammate-message|cross-session-message|system-reminder|command-|local-command)"
-            r"|The \S+ plugin sent a message|You are |You enforce|\[seat |\[gcc-|This session is being continued|Base directory for this skill:|Stop hook feedback)", prompt):
-    sys.exit(0)
-# A long paste is a log or a doc, not what is being asked. A short one is often the owner's own notes.
-PASTE = 2000
-prompt = re.sub(r"<pasted_content\b.*?</pasted_content[^>]*>|```.*?```",
-                lambda m: " " if len(m.group(0)) > PASTE else m.group(0), prompt, flags=re.S)
-# A prompt that says to stop, wait or ask is an instruction no hint may argue with.
-holds = re.sub(r"\b(don'?t|do not|never|without|no need to|instead of|rather than)\s+(\w+\s+){0,2}(halt|stop|wait|ask|paus)\w*", " ", prompt, flags=re.I)
-told_to_hold = bool(re.search(
-    r"\b(halt|stop|wait|pause|hold (on|off)|(ask|check with|confirm with) me)\b|(^|[.,;\n]|\bthen|\band)\s*ask (first|before)\b", holds, re.I))
-
-cwd = data.get("cwd", "") or ""
-proj = _p.basename(cwd.rstrip("/")) if cwd else ""
-sid = data.get("session_id", "") or ""
-
-ASKS = __IDREAM_ASKS__
-def _rules():
-    # The daemon answers with the rules this prompt is about, and spends their
-    # fires only after writing them. Give up quickly: a prompt must never wait.
-    import socket
-    words = sorted({w.lower() for w in re.findall(r"[A-Za-z][A-Za-z-]{3,}", prompt[:4000])})[:400]
-    try:
-        s = socket.socket(socket.AF_UNIX)
-        s.settimeout(1.0)
-        s.connect("__IDREAM_SOCKET__")
-        s.sendall((json.dumps({"event": "prompt_rules", "session_id": sid, "cwd": cwd,
-            "entrypoint": os.environ.get("CLAUDE_CODE_ENTRYPOINT") or None,
-            "prompt_words": words,
-            "asks": [k for k, pat in ASKS.items() if re.search(pat, prompt, re.IGNORECASE)]}) + "\n").encode())
-        reply = b""
-        while True:
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            reply += chunk
-        s.close()
-        return [l for l in reply.decode("utf-8", "replace").splitlines() if l.strip()]
-    except Exception:
-        return []
-
-def _finish(hints):
-    # Hints and rules travel in one block: the harness reads one JSON object.
-    lines = hints + _rules()
-    if lines:
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "UserPromptSubmit",
-            "additionalContext": "\n".join(lines)}}))
-    sys.exit(0)
-
-if told_to_hold:
-    _finish([])
-ipath = _p.expanduser("~/.claude/i-dream/interventions.json")
-try:
-    items = json.load(open(ipath))
-except Exception:
-    _finish([])
-
-# ReDoS guard: compiler-authored patterns get a hard 2s budget for the whole
-# match loop and a capped subject. A catastrophic pattern aborts to a silent
-# exit 0 instead of stalling the prompt.
-import signal as _sig
-def _rex_abort(_s, _f):
-    raise TimeoutError()
-_sig.signal(_sig.SIGALRM, _rex_abort)
-_sig.alarm(2)
-subject = prompt[:4000]
-live, shadow = [], []
-try:
-    for it in items:
-        if it.get("form") != "hint":
-            continue
-        trg = it.get("trigger") or {}
-        tp = trg.get("project")
-        if tp and tp != proj:
-            continue
-        pat = trg.get("prompt_pattern")
-        if not pat:
-            continue
-        # Point-of-use validation: a broken pattern skips rather than firing wrong.
-        try:
-            if not re.search(pat, subject, re.IGNORECASE):
-                continue
-        except TimeoutError:
-            raise
-        except Exception:
-            continue
-        (live if it.get("state") == "live" else shadow).append(it)
-except TimeoutError:
-    _finish([])
-_sig.alarm(0)
-
-if not live and not shadow:
-    _finish([])
-# Every match is ledgered (display caps never gate telemetry).
-try:
-    with open(_p.expanduser("~/.claude/i-dream/would-fire.jsonl"), "a") as f:
-        for it in shadow + live:
-            f.write(json.dumps({"id": it.get("id", ""), "sid": sid,
-                "state": it.get("state", ""), "surface": "prompt",
-                "ts": int(time.time())}) + "\n")
-except Exception:
-    pass
-
-# Hints that say the same thing about a bare "continue": show at most one.
-FAMILIES = [("e454d031", "8c24512f", "65cfe4c2")]
-def _family(it):
-    i8 = str(it.get("id", ""))[:8]
-    for n, fam in enumerate(FAMILIES):
-        if i8 in fam:
-            return n
-    return None
-
-def _first_time(it):
-    # Atomic create: a concurrent prompt in the same session cannot both win.
-    sid8 = "".join(c for c in sid[:64] if c.isalnum() or c in "-_")
-    if not sid8:
-        return True
-    d = _p.expanduser("~/.claude/.inject-once/idream-hint/s-" + sid8)
-    key = hashlib.sha1(str(it.get("id", "")).encode("utf-8", "replace")).hexdigest()[:16]
-    try:
-        os.makedirs(d, exist_ok=True)
-        os.close(os.open(_p.join(d, key), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-    except FileExistsError:
-        return False
-    except Exception:
-        pass
-    return True
-
-#__IDREAM_PRIMING__
-shown, fams = [], set()
-for it in live:
-    fam = _family(it)
-    if fam is not None and fam in fams:
-        continue
-    if _recently_shown(it) or not _first_time(it):
-        continue
-    if fam is not None:
-        fams.add(fam)
-    shown.append(it)
-    _mark_shown(it)
-    if len(shown) == 2:
-        break
-_finish(["[i-dream:%s] %s" % (str(it.get("id", ""))[:8], it.get("body", ""))
-         for it in shown])
-PYEOF
-exit 0
-"#;
-    let path = dir.join("user-prompt-hint.sh");
-    std::fs::write(
-        &path,
-        with_priming(script, priming_hours)
-            .replace("__IDREAM_SOCKET__", &socket.display().to_string())
-            .replace("__IDREAM_ASKS__", &crate::asks::prompt_patterns()),
-    )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
-}
-
-/// The PreToolUse nudge interpreter (felt-metabolism B1, tool surface).
-/// File-only, no daemon dependency. Shadow and candidate matches log
-/// would-fires; only LIVE nudges inject. A nudge stays advice unless its
-/// mistake came back on the very file it was about: then it is a gate, and the
-/// first matching call of a session is held once so the note cannot be missed.
-fn write_pre_tool_use_hook(dir: &std::path::Path, priming_hours: f64) -> Result<()> {
-    let script = r#"#!/bin/bash
-# i-dream's own background claude calls carry I_DREAM_CHILD=1; their hooks must
-# not feed the daemon (it was downvoting its own intentions, 2026-10-06).
-[ -n "${I_DREAM_CHILD:-}" ] && exit 0
-case "${CLAUDE_CODE_ENTRYPOINT:-}" in ""|cli|claude-vscode) ;; *) exit 0 ;; esac
-# The owner can pause i-dream from Switchboard; a paused i-dream adds nothing here.
-[ "$(bash "$HOME/.claude/scripts/pol/pol.sh" get idream.run 2>/dev/null)" = "block" ] && exit 0
-# i-dream: PreToolUse hook: compiled-intervention nudges, and gates that hold a call once.
-# stdout carries at most one hookSpecificOutput/additionalContext JSON.
-HOOK_INPUT=$(cat)
-IDREAM_INPUT="$HOOK_INPUT" python3 << 'PYEOF' 2>/dev/null || true
-import sys, re, json, time, os, hashlib
-import os.path as _p
-
-raw = os.environ.get("IDREAM_INPUT", "")
-if not raw:
-    sys.exit(0)
-try:
-    data = json.loads(raw)
-except Exception:
-    sys.exit(0)
-
-tool =data.get("tool_name", "") or ""
-ipath = _p.expanduser("~/.claude/i-dream/interventions.json")
-if not tool or not _p.exists(ipath):
-    sys.exit(0)
-try:
-    items = json.load(open(ipath))
-except Exception:
-    sys.exit(0)
-
-ti = data.get("tool_input") or {}
-target = ""
-for k in ("command", "file_path", "path", "url"):
-    v = ti.get(k)
-    if isinstance(v, str) and v:
-        target = v
-        break
-cwd = data.get("cwd", "") or ""
-proj = _p.basename(cwd.rstrip("/")) if cwd else ""
-sid = data.get("session_id", "") or ""
-content = str(ti.get("content") or ti.get("new_string") or "")
-
-READS = {"rg", "grep", "cat", "head", "tail", "ls", "jq", "wc", "fd", "stat", "file", "date", "which", "pwd", "echo", "printf",
-         "diff", "sort", "uniq", "cut", "tr", "basename", "dirname", "realpath", "tree", "glow", "bat", "awk", "sed", "find", "true", "cd"}
-GIT_READS = {"status", "log", "diff", "show", "rev-parse", "blame", "ls-files", "rev-list", "shortlog", "describe"}
-
-def _reads(words):
-    # One command with no pipes or chains left in it.
-    while words and re.match(r"^\w+=", words[0]):
-        words = words[1:]
-    if not words:
-        return True
-    verb, rest = _p.basename(words[0]), words[1:]
-    if verb == "git":
-        while rest[:1] == ["-C"]:
-            rest = rest[2:]
-        return bool(rest) and rest[0] in GIT_READS
-    if verb == "gh":
-        if rest[:1] == ["api"]:
-            sends = {"-f", "-F", "--field", "--raw-field", "--input"}
-            method = [rest[i + 1] for i, w in enumerate(rest[:-1]) if w in ("-X", "--method")]
-            return not sends & set(rest) and all(m.upper() == "GET" for m in method)
-        return len(rest) > 1 and rest[1] in ("view", "list", "diff", "checks", "status")
-    if verb == "plutil":
-        return bool({"-p", "-lint"} & set(rest))
-    if verb == "launchctl":
-        return rest[:1] in (["list"], ["print"])
-    if verb == "sed":
-        return not any(w.startswith("-i") or w == "--in-place" for w in rest)
-    if verb == "find":
-        return not {"-delete", "-exec", "-execdir", "-ok"} & set(rest)
-    return verb in READS
-
-def _only_reads(cmd):
-    # True when a shell command changes nothing. Anything unclear counts as a change.
-    import shlex
-    bare = re.sub(r"\d?>&\d|\d?>\s*/dev/null", " ", cmd)
-    if re.search(r"[>`]|\$\(|<<", re.sub(r"'[^']*'|\"[^\"$`]*\"", "", bare)):
-        return False
-    try:
-        lex = shlex.shlex(bare, posix=True, punctuation_chars=";&|\n")
-        lex.whitespace, lex.whitespace_split, lex.commenters = " \t", True, ""
-        parts, words = [], []
-        for w in lex:
-            if w and set(w) <= set(";&|\n"):
-                parts.append(words)
-                words = []
-            else:
-                words.append(w)
-        parts.append(words)
-    except ValueError:
-        return False
-    return all(_reads(w) for w in parts)
-
-SCRATCH = re.compile(r"^(/private)?/(tmp|var/folders)/|/scratchpad/")
-
-# A note about a change has nothing to say to a call that changes nothing, or to a scratch file.
-if tool in ("Write", "Edit") and SCRATCH.search(target):
-    sys.exit(0)
-reading = tool == "Bash" and _only_reads(target)
-
-live, shadow = [], []
-# ReDoS guard (validation MAJOR-1): a catastrophic compiler-authored pattern
-# aborts the whole match loop within 2s — silent exit 0, no stdout — instead
-# of stalling the tool call. Subject capped as the second belt.
-import signal as _sig
-def _rex_abort(_s, _f):
-    raise TimeoutError()
-_sig.signal(_sig.SIGALRM, _rex_abort)
-_sig.alarm(2)
-# What a heredoc writes is file content, not the command.
-subject = re.sub(r"(<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n).*?\n\s*\2\b", r"\1", target, flags=re.S)[:4000]
-try:
-    for it in items:
-        if it.get("form") != "nudge":
-            continue
-        trg = it.get("trigger") or {}
-        if trg.get("tool") != tool:
-            continue
-        tp = trg.get("project")
-        if tp and tp != proj:
-            continue
-        if reading and not trg.get("reads"):
-            continue
-        pat = trg.get("input_pattern")
-        if pat:
-            # Point-of-use validation: a broken compiler-drafted pattern
-            # skips silently rather than firing wrong.
-            try:
-                if not re.search(pat, subject, re.IGNORECASE):
-                    continue
-            except TimeoutError:
-                raise
-            except Exception:
-                continue
-        if trg.get("on_existing") and not _p.exists(_p.expanduser(target)):
-            continue
-        done, need = trg.get("done_pattern"), trg.get("content_pattern")
-        said = (content or target)[:20000]
-        try:
-            if done and re.search(done, said, re.IGNORECASE):
-                continue
-            if need and not re.search(need, said, re.IGNORECASE | re.MULTILINE):
-                continue
-        except TimeoutError:
-            raise
-        except Exception:
-            pass
-        (live if it.get("state") == "live" else shadow).append(it)
-except TimeoutError:
-    sys.exit(0)
-_sig.alarm(0)
-
-if not live and not shadow:
-    sys.exit(0)
-def _first_time(it, kind="idream-nudge"):
-    # Once per nudge per session: the same nudge on every Write was the bulk
-    # of the noise. Atomic create, so concurrent tool calls cannot both win.
-    sid8 = "".join(c for c in sid[:64] if c.isalnum() or c in "-_")
-    if not sid8:
-        return True
-    d = _p.expanduser("~/.claude/.inject-once/%s/s-%s" % (kind, sid8))
-    key = hashlib.sha1(str(it.get("id", "")).encode("utf-8", "replace")).hexdigest()[:16]
-    try:
-        os.makedirs(d, exist_ok=True)
-        os.close(os.open(_p.join(d, key), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-    except FileExistsError:
-        return False
-    except Exception:
-        pass
-    return True
-
-#__IDREAM_PRIMING__
-held = [it for it in live if it.get("gate") and sid and _first_time(it, "idream-hold")]
-shown = []
-for it in live:
-    if it in held:
-        continue
-    if not _recently_shown(it) and _first_time(it):
-        shown.append(it)
-        _mark_shown(it)
-    if len(shown) == 2:
-        break
-# Every match is ledgered (display caps never gate telemetry).
-try:
-    with open(_p.expanduser("~/.claude/i-dream/would-fire.jsonl"), "a") as f:
-        for it in shadow + live:
-            row = {"id": it.get("id", ""), "sid": sid,
-                "state": it.get("state", ""), "surface": "tool",
-                "tool": tool, "ts": int(time.time())}
-            if it in held or it in shown:
-                row["shown"] = "held" if it in held else "note"
-                if tool in ("Write", "Edit"):
-                    row["file"] = target
-            f.write(json.dumps(row) + "\n")
-except Exception:
-    pass
-def _line(it):
-    return "[i-dream:%s] %s" % (str(it.get("id", ""))[:8], it.get("body", ""))
-out = {"hookEventName": "PreToolUse"}
-if shown:
-    out["additionalContext"] = "\n".join(_line(it) for it in shown)
-if held:
-    out["permissionDecision"] = "deny"
-    out["permissionDecisionReason"] = "\n".join(
-        [_line(it) for it in held]
-        + ["Held once: this mistake came back after this note was shown. Fix the call, or send it again unchanged if the note does not apply."])
-if shown or held:
-    print(json.dumps({"hookSpecificOutput": out}))
-PYEOF
-exit 0
-"#;
-    let path = dir.join("pre-tool-use.sh");
-    std::fs::write(&path, with_priming(script, priming_hours))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
+/// The hook that nudges before a tool call. A nudge is advice, unless its mistake
+/// came back on the very file it was about: then it holds the first matching call
+/// of a session, so the note cannot be missed.
+fn write_pre_tool_use_hook(dir: &Path, priming_hours: f64) -> Result<()> {
+    write_compiled_hook(dir, "pre-tool-use", true, &[priming_hours.to_string()])
 }
 
 fn write_stop_hook(dir: &std::path::Path, config: &Config) -> Result<()> {
@@ -995,213 +543,6 @@ fi
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The hint hook with no priming window, so tests see per-session behaviour alone.
-    fn write_user_prompt_hint_hook(dir: &std::path::Path, socket: &Path) -> Result<()> {
-        super::write_user_prompt_hint_hook(dir, socket, 0.0)
-    }
-
-    /// The nudge hook with no priming window.
-    fn write_pre_tool_use_hook(dir: &std::path::Path) -> Result<()> {
-        super::write_pre_tool_use_hook(dir, 0.0)
-    }
-
-    /// Age every "recently shown" marker past a four-hour window.
-    fn age_recent_markers(home: &std::path::Path) {
-        let dir = home.join(".claude/.inject-once/idream-recent");
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 3600);
-        for entry in std::fs::read_dir(dir).unwrap().flatten() {
-            std::fs::File::options().write(true).open(entry.path()).unwrap().set_modified(old).unwrap();
-        }
-    }
-
-    #[test]
-    fn a_hint_shown_recently_waits_out_the_window_in_other_sessions() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        super::write_user_prompt_hint_hook(&hooks, Path::new("/nonexistent.sock"), 4.0).unwrap();
-        let home = dir.path().join("home");
-        intervention_fixture(&home);
-        let script = hooks.join("user-prompt-hint.sh");
-
-        let first = run_hook_script(&script, &home, &hint_payload("deploy it", "sid-a"));
-        assert!(first.contains("[i-dream:liveHint]"), "{first}");
-        let other = run_hook_script(&script, &home, &hint_payload("deploy it", "sid-b"));
-        assert!(other.trim().is_empty(), "inside the window: {other}");
-        let wf = std::fs::read_to_string(home.join(".claude/i-dream/would-fire.jsonl")).unwrap();
-        assert!(wf.contains("sid-b"), "a held-back match still counts as evidence: {wf}");
-
-        age_recent_markers(&home);
-        let later = run_hook_script(&script, &home, &hint_payload("deploy it", "sid-b"));
-        assert!(later.contains("[i-dream:liveHint]"), "the wait did not spend it for sid-b: {later}");
-    }
-
-    /// A home with one live nudge, built from `trigger` and `extra` fields.
-    fn home_with_nudge(root: &std::path::Path, trigger: serde_json::Value, extra: serde_json::Value) -> std::path::PathBuf {
-        let home = root.join("home");
-        std::fs::create_dir_all(home.join(".claude/i-dream")).unwrap();
-        let mut item = serde_json::json!({"id": "themeswitch00000", "slug": "s", "source": "atone-precheck", "form": "nudge",
-            "state": "live", "trigger": trigger, "body": "add the switch", "created": "2026-07-24T00:00:00Z"});
-        item.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        std::fs::write(home.join(".claude/i-dream/interventions.json"), serde_json::json!([item]).to_string()).unwrap();
-        home
-    }
-
-    #[test]
-    fn a_gate_holds_the_call_once_a_session_and_lets_a_fixed_one_through() {
-        let dir = tempfile::tempdir().unwrap();
-        write_pre_tool_use_hook(dir.path()).unwrap();
-        let script = dir.path().join("pre-tool-use.sh");
-        let trigger = serde_json::json!({"tool": "Write", "input_pattern": "\\.html$", "done_pattern": "data-theme"});
-        let home = home_with_nudge(dir.path(), trigger, serde_json::json!({"gate": {"since": "2026-12-15T17:03:22Z", "repeat": "mist-1"}}));
-        let write = |sid: &str, body: &str| {
-            let input = serde_json::json!({"tool_name": "Write", "tool_input": {"file_path": "/x/mock.html", "content": body},
-                "cwd": "/x", "session_id": sid});
-            run_hook_script(&script, &home, &input.to_string())
-        };
-        let first: serde_json::Value = serde_json::from_str(&write("a", "<html>")).unwrap();
-        assert_eq!(first["hookSpecificOutput"]["permissionDecision"], "deny");
-        let why = first["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
-        assert!(why.contains("[i-dream:themeswi] add the switch"), "{why}");
-        assert!(!write("a", "<html>").contains("deny"), "the same call sent again goes through");
-        assert_eq!(write("b", "<html data-theme=dark>").trim(), "", "a page that has the switch is left alone");
-
-        let ledger = std::fs::read_to_string(home.join(".claude/i-dream/would-fire.jsonl")).unwrap();
-        let row: serde_json::Value = serde_json::from_str(ledger.lines().next().unwrap()).unwrap();
-        assert_eq!((row["shown"].as_str(), row["file"].as_str()), (Some("held"), Some("/x/mock.html")));
-    }
-
-    #[test]
-    fn a_note_about_a_change_stays_quiet_on_reads_and_scratch_files() {
-        let dir = tempfile::tempdir().unwrap();
-        write_pre_tool_use_hook(dir.path()).unwrap();
-        let script = dir.path().join("pre-tool-use.sh");
-        let nudged = |n: usize, tool: &str, field: &str, value: &str| {
-            let root = dir.path().join(n.to_string());
-            let home = home_with_nudge(&root, serde_json::json!({"tool": tool}), serde_json::json!({}));
-            let input = serde_json::json!({"tool_name": tool, "tool_input": {field: value}, "cwd": "/x", "session_id": "s"});
-            run_hook_script(&script, &home, &input.to_string()).contains("[i-dream:")
-        };
-        let quiet = [
-            "gh api repos/o/r/pulls/1/comments",
-            "plutil -p ~/Library/LaunchAgents/x.plist",
-            "date '+%H:%M'",
-            "awk '{print $1}' notes.md | sort 2>/dev/null",
-            "git -C /x log -3 && rg 'a > b' src",
-        ];
-        let loud = [
-            "gh api -X POST repos/o/r/issues/1/comments -f body=hi",
-            "date +%H:%M > stamp.md",
-            "launchctl bootstrap gui/501 x.plist",
-            "sed -i '' s/a/b/ notes.md",
-            "git commit -m 'x'",
-            "python3 make.py",
-            "echo $(touch x)",
-        ];
-        for (n, cmd) in quiet.iter().enumerate() {
-            assert!(!nudged(n, "Bash", "command", cmd), "reads only: {cmd}");
-        }
-        for (n, cmd) in loud.iter().enumerate() {
-            assert!(nudged(20 + n, "Bash", "command", cmd), "changes something: {cmd}");
-        }
-        let heredoc = "cat > merge.sh <<'EOF'\ngit add -A\nEOF";
-        let home = home_with_nudge(&dir.path().join("heredoc"), serde_json::json!({"tool": "Bash", "input_pattern": "git add -A"}), serde_json::json!({}));
-        let input = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": heredoc}, "cwd": "/x", "session_id": "s"});
-        assert_eq!(run_hook_script(&script, &home, &input.to_string()).trim(), "", "text written by a heredoc is not a command");
-        assert!(!nudged(40, "Write", "file_path", "/private/tmp/claude-501/s/1/scratchpad/a.html"));
-        assert!(nudged(41, "Write", "file_path", "/x/.claude/output/a.html"));
-    }
-
-    #[test]
-    fn a_nudge_can_look_at_the_file_instead_of_guessing_from_its_name() {
-        let dir = tempfile::tempdir().unwrap();
-        write_pre_tool_use_hook(dir.path()).unwrap();
-        let script = dir.path().join("pre-tool-use.sh");
-        let nudged = |n: usize, trigger: serde_json::Value, path: &str, body: &str| {
-            let home = home_with_nudge(&dir.path().join(n.to_string()), trigger, serde_json::json!({}));
-            let input = serde_json::json!({"tool_name": "Edit", "tool_input": {"file_path": path, "new_string": body}, "cwd": "/x", "session_id": "s"});
-            run_hook_script(&script, &home, &input.to_string()).contains("[i-dream:")
-        };
-        // A temporary folder is a scratch path to the hook, so use a file of this repo.
-        let there = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let existing = serde_json::json!({"tool": "Edit", "on_existing": true});
-        assert!(nudged(1, existing.clone(), there.to_str().unwrap(), "x"));
-        assert!(!nudged(2, existing, "/x/new.md", "x"), "nothing there to overwrite");
-        let rendered = serde_json::json!({"tool": "Edit", "content_pattern": "(^ {2}\\S.*\n){3}"});
-        assert!(nudged(3, rendered.clone(), "/x/a.md", "  one\n  two\n  three\n"));
-        assert!(!nudged(4, rendered, "/x/a.md", "# Title\n\nplain\n"));
-    }
-
-    #[test]
-    fn hints_stay_quiet_when_the_prompt_says_to_hold() {
-        let dir = tempfile::tempdir().unwrap();
-        write_user_prompt_hint_hook(dir.path(), Path::new("/nonexistent.sock")).unwrap();
-        let script = dir.path().join("user-prompt-hint.sh");
-        let hinted = |n: usize, prompt: &str| {
-            let home = dir.path().join(n.to_string());
-            intervention_fixture(&home);
-            run_hook_script(&script, &home, &hint_payload(prompt, "s")).contains("[i-dream:")
-        };
-        let holding = ["continue the deploy but halt before prod", "deploy, then wait for me", "deploy it and ask me first", "STOP the deploy"];
-        for (n, p) in holding.iter().enumerate() {
-            assert!(!hinted(n, p), "{p}");
-        }
-        for (n, p) in ["deploy it", "deploy it all, don't stop until it is done", "deploy without asking"].iter().enumerate() {
-            assert!(hinted(10 + n, p), "{p}");
-        }
-        assert!(hinted(20, "if rules say ask first, note it, and deploy"));
-        let paste = |filler: usize| {
-            format!("read this\n<pasted_content id=\"1\">\n{}deploy the daemon\n</pasted_content id=\"1\">", "log line\n".repeat(filler))
-        };
-        assert!(hinted(21, &paste(1)), "a short paste is often the owner's own notes");
-        assert!(!hinted(22, &paste(300)), "a long one is a log");
-    }
-
-    #[test]
-    fn a_paused_i_dream_adds_nothing_to_a_session() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        write_user_prompt_hint_hook(&hooks, Path::new("/nonexistent.sock")).unwrap();
-        write_pre_tool_use_hook(&hooks).unwrap();
-        let home = dir.path().join("home");
-        intervention_fixture(&home);
-        let nudge = |sid: &str| {
-            let input = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "rg -rn x ."},
-                "cwd": "/x/proj", "session_id": sid});
-            run_hook_script(&hooks.join("pre-tool-use.sh"), &home, &input.to_string())
-        };
-        let hint = |sid: &str| run_hook_script(&hooks.join("user-prompt-hint.sh"), &home, &hint_payload("deploy it", sid));
-
-        crate::pause::fake_policy(&home, "block");
-        assert_eq!((hint("p1").trim(), nudge("p1").trim()), ("", ""));
-        crate::pause::fake_policy(&home, "allow");
-        assert!(hint("p2").contains("[i-dream:"));
-        assert!(nudge("p2").contains("[i-dream:"));
-    }
-
-    #[test]
-    fn a_nudge_shown_recently_waits_out_the_window_in_other_sessions() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        super::write_pre_tool_use_hook(&hooks, 4.0).unwrap();
-        let home = dir.path().join("home");
-        intervention_fixture(&home);
-        let script = hooks.join("pre-tool-use.sh");
-        let input = |sid: &str| {
-            serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "rg -rn x ."},
-                "cwd": "/x/proj", "session_id": sid})
-            .to_string()
-        };
-
-        assert!(run_hook_script(&script, &home, &input("sid-a")).contains("[i-dream:liveNudg]"));
-        let other = run_hook_script(&script, &home, &input("sid-b"));
-        assert!(other.trim().is_empty(), "inside the window: {other}");
-        age_recent_markers(&home);
-        assert!(run_hook_script(&script, &home, &input("sid-b")).contains("[i-dream:liveNudg]"));
-    }
 
     const OURS: &str = "/home/u/.claude/subconscious/hooks";
 
@@ -1262,110 +603,6 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    fn intervention_fixture(home: &std::path::Path) {
-        let dir = home.join(".claude/i-dream");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("interventions.json"),
-            r#"[
-  {"id":"liveNudge1234567","slug":"rg-replace","source":"atone-precheck",
-   "form":"nudge","state":"live",
-   "trigger":{"tool":"Bash","input_pattern":"\\brg\\s+-[a-z]*r","reads":true},
-   "body":"rg -r is --replace; use rg -n alone.","created":"2026-07-24T00:00:00Z"},
-  {"id":"shadNudge1234567","slug":"other","source":"atone-precheck",
-   "form":"nudge","state":"shadow",
-   "trigger":{"tool":"Bash","input_pattern":"rg","reads":true},
-   "body":"shadow body","created":"2026-07-24T00:00:00Z"},
-  {"id":"liveHint12345678","slug":"deploy-hint","source":"atone-precheck",
-   "form":"hint","state":"live",
-   "trigger":{"prompt_pattern":"deploy"},
-   "body":"Deploys re-confirm per run.","created":"2026-07-24T00:00:00Z"},
-  {"id":"brokenPat1234567","slug":"broken","source":"atone-precheck",
-   "form":"nudge","state":"live",
-   "trigger":{"tool":"Bash","input_pattern":"([unclosed"},
-   "body":"never fires","created":"2026-07-24T00:00:00Z"}
-]"#,
-        )
-        .unwrap();
-    }
-
-    /// Exercise the generated PreToolUse script with real bash+python: the
-    /// live matching nudge injects, the shadow one only ledgers, and the
-    /// broken compiler pattern skips silently (point-of-use validation).
-    #[test]
-    fn pre_tool_use_script_injects_live_and_ledgers_shadow() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        write_pre_tool_use_hook(&hooks).unwrap();
-        let home = dir.path().join("home");
-        intervention_fixture(&home);
-
-        let input = serde_json::json!({
-            "tool_name": "Bash",
-            "tool_input": {"command": "rg -rn pattern src/"},
-            "cwd": "/x/proj", "session_id": "sid-test"
-        })
-        .to_string();
-        let stdout = run_hook_script(&hooks.join("pre-tool-use.sh"), &home, &input);
-
-        let v: serde_json::Value =
-            serde_json::from_str(stdout.trim()).expect("stdout is one JSON object");
-        let ctx = v["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
-        assert!(ctx.contains("[i-dream:liveNudg]"), "live nudge injects: {ctx}");
-        assert!(ctx.contains("--replace"));
-        assert!(!ctx.contains("shadow body"), "shadow never injects");
-        assert!(!ctx.contains("never fires"), "broken pattern skips silently");
-
-        let wf =
-            std::fs::read_to_string(home.join(".claude/i-dream/would-fire.jsonl")).unwrap();
-        assert_eq!(wf.lines().count(), 2, "live + shadow ledgered; broken not");
-        assert!(wf.contains("liveNudge1234567") && wf.contains("shadNudge1234567"));
-        assert!(wf.contains(r#""sid": "sid-test""#), "ledger rows carry sid: {wf}");
-    }
-
-    /// The validator's exact ReDoS attack (MAJOR-1): a catastrophic
-    /// compiler-authored pattern must die at the 2s alarm — silent, exit 0 —
-    /// instead of hanging the blocking surface. Pre-fix this hung 12s+.
-    #[test]
-    fn redos_pattern_aborts_within_alarm_budget() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        write_pre_tool_use_hook(&hooks).unwrap();
-        let home = dir.path().join("home");
-        let idir = home.join(".claude/i-dream");
-        std::fs::create_dir_all(&idir).unwrap();
-        std::fs::write(
-            idir.join("interventions.json"),
-            r#"[{"id":"redos12345678901","slug":"s","source":"atone-precheck",
-                "form":"nudge","state":"live",
-                "trigger":{"tool":"Bash","input_pattern":"(a+)+$"},
-                "body":"never printed","created":"2026-07-24T00:00:00Z"}]"#,
-        )
-        .unwrap();
-        let subject = format!("{}!", "a".repeat(40));
-        let input = serde_json::json!({
-            "tool_name": "Bash", "tool_input": {"command": subject},
-            "cwd": "/x/proj", "session_id": "sid-redos"
-        })
-        .to_string();
-        let started = std::time::Instant::now();
-        let stdout = run_hook_script(&hooks.join("pre-tool-use.sh"), &home, &input);
-        assert!(
-            started.elapsed().as_secs() < 6,
-            "alarm must bound the stall (took {:?})",
-            started.elapsed()
-        );
-        assert!(stdout.trim().is_empty(), "aborted match emits nothing: {stdout}");
-    }
-
-    fn hint_payload(prompt: &str, sid: &str) -> String {
-        serde_json::json!({"prompt": prompt, "cwd": "/x/proj", "session_id": sid,
-            "hook_event_name": "UserPromptSubmit"})
-        .to_string()
-    }
-
     /// The async sentiment hook no longer carries the hint interpreter: it
     /// prints nothing and writes no ledger rows (the sync hook owns those).
     #[test]
@@ -1375,130 +612,14 @@ mod tests {
         std::fs::create_dir_all(&hooks).unwrap();
         write_user_prompt_submit_hook(&hooks, &Config::default()).unwrap();
         let home = dir.path().join("home");
-        intervention_fixture(&home);
+        std::fs::create_dir_all(&home).unwrap();
         let out = run_hook_script(
             &hooks.join("user-prompt-submit.sh"),
             &home,
-            &hint_payload("please deploy the daemon now", "sid-ups"),
+            &r#"{"prompt":"please deploy the daemon now","cwd":"/x","session_id":"s"}"#,
         );
         assert!(out.trim().is_empty(), "async hook prints nothing: {out}");
         assert!(!home.join(".claude/i-dream/would-fire.jsonl").exists());
-    }
-
-    /// The hint hook prints the one JSON shape the harness reads, ledgers the
-    /// match, says nothing on a miss, and shows a hint once per session.
-    #[test]
-    fn hint_hook_delivers_hook_specific_output_once_per_session() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        write_user_prompt_hint_hook(&hooks, Path::new("/nonexistent.sock")).unwrap();
-        let home = dir.path().join("home");
-        intervention_fixture(&home);
-        let script = hooks.join("user-prompt-hint.sh");
-
-        let out = run_hook_script(&script, &home, &hint_payload("please deploy the daemon", "sid-hint-1"));
-        let v: serde_json::Value = serde_json::from_str(out.trim()).expect("one JSON object");
-        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
-        assert!(v.get("additionalContext").is_none(), "no top-level additionalContext");
-        let ctx = v["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
-        assert!(ctx.starts_with("[i-dream:liveHint]"), "tagged with id8: {ctx}");
-        assert!(ctx.contains("Deploys re-confirm"));
-
-        let wf = std::fs::read_to_string(home.join(".claude/i-dream/would-fire.jsonl")).unwrap();
-        assert!(wf.contains(r#""surface": "prompt""#), "prompt-surface row: {wf}");
-
-        let again = run_hook_script(&script, &home, &hint_payload("deploy again", "sid-hint-1"));
-        assert!(again.trim().is_empty(), "same hint, same session: silent: {again}");
-        let other = run_hook_script(&script, &home, &hint_payload("deploy again", "sid-hint-2"));
-        assert!(other.contains("[i-dream:liveHint]"), "a new session sees it again");
-
-        let miss = run_hook_script(&script, &home, &hint_payload("unrelated words", "sid-hint-3"));
-        assert!(miss.trim().is_empty(), "no match, no stdout: {miss}");
-    }
-
-    /// Headless sessions and machine-written prompts get no hints and leave
-    /// no ledger rows; an editor session still does.
-    #[test]
-    fn hint_hook_skips_headless_sessions_and_machine_prompts() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        write_user_prompt_hint_hook(&hooks, Path::new("/nonexistent.sock")).unwrap();
-        let home = dir.path().join("home");
-        intervention_fixture(&home);
-        let script = hooks.join("user-prompt-hint.sh");
-
-        let headless = run_hook_script_as(&script, &home, &hint_payload("deploy it", "sid-h1"), "sdk-cli");
-        assert!(headless.trim().is_empty(), "claude -p gets nothing: {headless}");
-        let machine = run_hook_script(&script, &home, &hint_payload("You are a juror. deploy", "sid-h2"));
-        assert!(machine.trim().is_empty(), "seat brief gets nothing: {machine}");
-        assert!(!home.join(".claude/i-dream/would-fire.jsonl").exists(), "nothing ledgered");
-
-        let editor = run_hook_script_as(&script, &home, &hint_payload("deploy it", "sid-h3"), "claude-vscode");
-        assert!(editor.contains("[i-dream:liveHint]"), "editor session sees it: {editor}");
-    }
-
-    /// A live nudge shows once per session, and never in a headless run.
-    #[test]
-    fn nudge_hook_shows_once_per_session_and_skips_headless() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        write_pre_tool_use_hook(&hooks).unwrap();
-        let home = dir.path().join("home");
-        intervention_fixture(&home);
-        let script = hooks.join("pre-tool-use.sh");
-        let input = |sid: &str| {
-            serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "rg -rn x ."},
-                "cwd": "/x/proj", "session_id": sid})
-            .to_string()
-        };
-
-        let headless = run_hook_script_as(&script, &home, &input("sid-n0"), "sdk-cli");
-        assert!(headless.trim().is_empty(), "headless gets nothing: {headless}");
-        let first = run_hook_script(&script, &home, &input("sid-n1"));
-        assert!(first.contains("[i-dream:liveNudg]"), "first call nudges: {first}");
-        let second = run_hook_script(&script, &home, &input("sid-n1"));
-        assert!(second.trim().is_empty(), "same session, silent: {second}");
-        let other = run_hook_script(&script, &home, &input("sid-n2"));
-        assert!(other.contains("[i-dream:liveNudg]"), "new session nudges again");
-
-        let wf = std::fs::read_to_string(home.join(".claude/i-dream/would-fire.jsonl")).unwrap();
-        assert_eq!(wf.lines().count(), 6, "three interactive calls ledger live+shadow each");
-    }
-
-    /// Three hints that all answer a bare "continue" deliver as one, and no
-    /// prompt ever carries more than two hints.
-    #[test]
-    fn hint_hook_caps_and_dedupes_continue_family() {
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = dir.path().join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        write_user_prompt_hint_hook(&hooks, Path::new("/nonexistent.sock")).unwrap();
-        let home = dir.path().join("home");
-        let idir = home.join(".claude/i-dream");
-        std::fs::create_dir_all(&idir).unwrap();
-        let mk = |id: &str, pat: &str| {
-            serde_json::json!({"id": id, "slug": "s", "source": "atone-precheck",
-                "form": "hint", "state": "live", "trigger": {"prompt_pattern": pat},
-                "body": format!("body {id}"), "created": "2026-07-24T00:00:00Z"})
-        };
-        let items = serde_json::json!([
-            mk("8c24512f00000000", "continue"),
-            mk("65cfe4c200000000", "continue"),
-            mk("aaaaaaaa00000000", "continue"),
-            mk("bbbbbbbb00000000", "continue"),
-            mk("cccccccc00000000", "continue"),
-        ]);
-        std::fs::write(idir.join("interventions.json"), items.to_string()).unwrap();
-        let out = run_hook_script(&hooks.join("user-prompt-hint.sh"), &home, &hint_payload("continue", "sid-cap"));
-        let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
-        let ctx = v["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
-        assert_eq!(ctx.lines().count(), 2, "cap of 2: {ctx}");
-        assert!(ctx.contains("8c24512f"), "first of the family wins: {ctx}");
-        assert!(!ctx.contains("65cfe4c2"), "second of the family dropped: {ctx}");
-        assert!(ctx.contains("aaaaaaaa"));
     }
 
     /// The registration entry for the hint hook is synchronous, because the
@@ -1510,56 +631,6 @@ mod tests {
         let entry = &hooks["UserPromptSubmit"][0]["hooks"][0];
         assert_eq!(entry["command"], "bash /h/user-prompt-hint.sh");
         assert!(entry.get("async").is_none(), "must not be async: {entry}");
-        let script_dir = tempfile::tempdir().unwrap();
-        write_user_prompt_hint_hook(script_dir.path(), Path::new("/nonexistent.sock")).unwrap();
-        let script = std::fs::read_to_string(script_dir.path().join("user-prompt-hint.sh")).unwrap();
-        assert!(script.contains("hookEventName\": \"UserPromptSubmit"));
-    }
-
-    #[test]
-    fn the_prompt_hook_puts_the_daemons_rules_into_context() {
-        use std::io::{BufRead, Write};
-        let dir = tempfile::tempdir().unwrap();
-        let sock = dir.path().join("d.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        write_user_prompt_hint_hook(dir.path(), &sock).unwrap();
-        let daemon = std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            std::io::BufReader::new(conn.try_clone().unwrap()).read_line(&mut line).unwrap();
-            conn.write_all(b"[i-dream rule] Reconcile ledger exports").unwrap();
-            line
-        });
-        // No interventions file in this home: hints are absent, rules still arrive.
-        let home = tempfile::tempdir().unwrap();
-        let mut child = std::process::Command::new("bash")
-            .arg(dir.path().join("user-prompt-hint.sh"))
-            .env("HOME", home.path())
-            .env("CLAUDE_CODE_ENTRYPOINT", "cli")
-            .env_remove("I_DREAM_CHILD")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(br#"{"prompt":"reconcile the ledger exports, then what is left to do?","session_id":"s","cwd":"/x"}"#)
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
-        let asked: serde_json::Value = serde_json::from_str(daemon.join().unwrap().trim()).unwrap();
-        assert_eq!(asked["event"], "prompt_rules");
-        assert!(asked["prompt_words"].as_array().unwrap().iter().any(|w| w == "ledger"), "{asked}");
-        assert_eq!(asked["asks"], serde_json::json!(["status"]), "{asked}");
-        let shown: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert!(
-            shown["hookSpecificOutput"]["additionalContext"]
-                .as_str()
-                .unwrap()
-                .contains("Reconcile ledger exports"),
-            "{shown}"
-        );
     }
 
     #[test]
@@ -1682,44 +753,6 @@ mod tests {
         assert_eq!(arr.len(), 1);
     }
 
-    // ── Hook script generation ────────────────────────────────
-    // The generated bash scripts are the bridge between Claude Code
-    // hooks and the i-dream daemon. They must include the correct
-    // socket path and activity signal path from config.
-
-    #[test]
-    fn post_tool_use_records_the_tool_name_from_stdin() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        write_post_tool_use_hook(dir.path(), &Config::default()).unwrap();
-        let script = std::fs::read_to_string(dir.path().join("post-tool-use.sh")).unwrap();
-        assert!(
-            !script.contains("'$TOOL_NAME'"),
-            "the name must not come from an env var the harness never sets"
-        );
-        assert_eq!(script.matches("python3").count(), 1, "one interpreter per tool call");
-        let sock = dir.path().join("s.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        let mut child = std::process::Command::new("python3")
-            .args(["-c", POST_TOOL_EVENT_PY, "", sock.to_str().unwrap()])
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(br#"{"tool_name":"Bash","tool_input":{}}"#)
-            .unwrap();
-        let (mut conn, _) = listener.accept().unwrap();
-        let mut body = String::new();
-        std::io::Read::read_to_string(&mut conn, &mut body).unwrap();
-        child.wait().unwrap();
-        let ev: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(ev["tool"], "Bash");
-        assert_eq!(ev["event"], "tool_use");
-    }
-
     #[test]
     fn every_hook_script_stands_down_for_the_daemons_own_child() {
         let dir = tempfile::tempdir().unwrap();
@@ -1727,8 +760,8 @@ mod tests {
         write_session_start_hook(dir.path(), &config).unwrap();
         write_post_tool_use_hook(dir.path(), &config).unwrap();
         write_user_prompt_submit_hook(dir.path(), &config).unwrap();
-        write_user_prompt_hint_hook(dir.path(), Path::new("/nonexistent.sock")).unwrap();
-        write_pre_tool_use_hook(dir.path()).unwrap();
+        write_user_prompt_hint_hook(dir.path(), Path::new("/nonexistent.sock"), 0.0).unwrap();
+        write_pre_tool_use_hook(dir.path(), 0.0).unwrap();
         write_stop_hook(dir.path(), &config).unwrap();
         for name in ["session-start.sh", "post-tool-use.sh", "user-prompt-submit.sh", "user-prompt-hint.sh", "pre-tool-use.sh", "stop.sh"] {
             let path = dir.path().join(name);
@@ -1767,22 +800,6 @@ mod tests {
             script.contains("session_start"),
             "Must send session_start event"
         );
-    }
-
-    #[test]
-    fn post_tool_use_hook_contains_activity_signal() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = Config::default();
-
-        write_post_tool_use_hook(dir.path(), &config).unwrap();
-
-        let script = std::fs::read_to_string(dir.path().join("post-tool-use.sh")).unwrap();
-        let activity_path = expand_tilde(&config.idle.activity_signal);
-        assert!(
-            script.contains(&activity_path.to_string_lossy().to_string()),
-            "Script must touch the activity signal file"
-        );
-        assert!(script.contains("tool_use"), "Must send tool_use event");
     }
 
     #[test]
@@ -1887,5 +904,35 @@ mod tests {
             script.contains(&expected_socket.to_string_lossy().to_string()),
             "Script must reference the daemon socket path"
         );
+    }
+
+    /// The hook with no waiting window, and a stand-in for the program that says it ran.
+    fn with_stand_in(dir: &Path, name: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        super::write_user_prompt_hint_hook(dir, Path::new("/s.sock"), 4.0).unwrap();
+        super::write_pre_tool_use_hook(dir, 4.0).unwrap();
+        write_post_tool_use_hook(dir, &Config::default()).unwrap();
+        let (script, stand_in) = (dir.join(format!("{name}.sh")), dir.join("stand-in"));
+        std::fs::write(&stand_in, "#!/bin/bash\necho \"$@\"\nexit 3\n").unwrap();
+        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = std::fs::read_to_string(&script).unwrap();
+        let program = std::env::current_exe().unwrap();
+        std::fs::write(&script, text.replace(program.to_str().unwrap(), stand_in.to_str().unwrap())).unwrap();
+        script
+    }
+
+    #[test]
+    fn the_compiled_hooks_start_for_people_and_never_fail_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, args, headless) in [("pre-tool-use", "4", false), ("user-prompt-hint", "4 /s.sock", false), ("post-tool-use", "", true)] {
+            let script = with_stand_in(dir.path(), name);
+            let ran = |entrypoint: &str| run_hook_script_as(&script, dir.path(), "{}", entrypoint);
+            assert!(ran("cli").starts_with(format!("--__hook {name} {args}").trim_end()), "{}", ran("cli"));
+            assert!(!ran("claude-vscode").is_empty());
+            assert_eq!(!ran("sdk-cli").is_empty(), headless, "{name} in a headless run");
+        }
+        let script = with_stand_in(dir.path(), "pre-tool-use");
+        std::fs::remove_file(dir.path().join("stand-in")).unwrap();
+        assert_eq!(run_hook_script_as(&script, dir.path(), "{}", "cli"), "", "no program, no noise");
     }
 }

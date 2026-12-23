@@ -35,9 +35,14 @@ fn policy(home: &Path, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// The pause in force now, or None. A policy that cannot be read is not a pause.
+/// Whether i-dream is paused now. A policy that cannot be read is not a pause.
+pub fn is_paused(home: &Path) -> bool {
+    policy(home, &["get", KEY]).is_some_and(|v| v == "block")
+}
+
+/// The pause in force now with its reason, or None.
 pub fn current(home: &Path) -> Option<Pause> {
-    if policy(home, &["get", KEY])? != "block" {
+    if !is_paused(home) {
         return None;
     }
     let report = policy(home, &["json"]).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();

@@ -1,4 +1,5 @@
 mod api;
+mod at_action;
 mod asks;
 mod cli;
 mod config;
@@ -40,8 +41,18 @@ use clap::Parser;
 use cli::{Cli, Command};
 use tracing::{info, warn};
 
+fn main() -> Result<()> {
+    // A session waits for its hooks, so they skip the runtime, the settings and the log.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--__hook") {
+        at_action::run(&args[1..]);
+        return Ok(());
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     // Load .env file from two places, in order:
     //   1. CWD (developer convenience during `cargo run`)
     //   2. ~/.claude/subconscious/.env (the canonical location under

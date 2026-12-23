@@ -51,6 +51,11 @@ thiserror = "2"
 
 # Hashing (for message privacy)
 sha2 = "0.10"
+# Names the hooks' once-a-session marker files, which older versions wrote too
+sha1 = "0.10"
+
+# Patterns with lookaround, which the hint and nudge triggers use
+fancy-regex = "0.14"
 
 # Graph algorithms (Patterns Graph foundations — degree centrality, BFS for
 # bipartite projection; Louvain layered on top by hand-rolled module)

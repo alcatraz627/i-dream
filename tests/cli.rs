@@ -525,3 +525,27 @@ fn verify_passes_the_idle_cycle_row_after_a_recent_cycle() {
     assert!(line.starts_with("PASS"), "{line}");
     assert!(line.contains("3h ago"), "{line}");
 }
+
+// ── what a hook script runs ────────────────────────────────────
+
+#[test]
+fn a_tool_call_gets_its_note_once_and_a_broken_one_gets_silence() {
+    // Claude Code waits on this and reads its output, so an error message or a
+    // non-zero exit would reach the session.
+    let (dir, _) = sandbox();
+    let store = dir.path().join(".claude/i-dream");
+    std::fs::create_dir_all(&store).unwrap();
+    let nudge = serde_json::json!([{"id": "pushnote00000000", "form": "nudge", "state": "live",
+        "trigger": {"tool": "Bash", "input_pattern": "git push"}, "body": "look at the branch first"}]);
+    std::fs::write(store.join("interventions.json"), nudge.to_string()).unwrap();
+    let call = |input: &str| {
+        let out = cmd_in(dir.path()).args(["--__hook", "pre-tool-use", "0"]).write_stdin(input).assert().success();
+        assert!(out.get_output().stderr.is_empty());
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    let push = r#"{"tool_name":"Bash","tool_input":{"command":"git push"},"session_id":"s","cwd":"/x"}"#;
+    let first: serde_json::Value = serde_json::from_str(&call(push)).unwrap();
+    assert_eq!(first["hookSpecificOutput"]["additionalContext"], "[i-dream:pushnote] look at the branch first");
+    assert_eq!(call(push), "", "once a session");
+    assert_eq!(call("not json"), "");
+}
