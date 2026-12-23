@@ -42,6 +42,7 @@ A push to `master` runs CI. Nothing deploys from it; `scripts/install.sh` is the
 
 - A hook never fails or delays a session. A slow pattern is left out, and all patterns together get two seconds.
 - `src/dashboard.rs` and `tools/menubar/` are the old surfaces. They stay until the owner says otherwise.
+- A note test runs until 6 January 2027 (`scripts/note-test.py`). Until it is read, leave the wording, triggers and timing of hints and nudges alone, or the two sides stop being alike.
 - Never quote the `effect` row of `i-dream verify` without the rate for unfixed mistakes beside it.
 - Trigger patterns are written for Python; `from_python` in `src/at_action.rs` translates them.
 - Character to keep: the four looks, the night sky, and the drawings that move when pointed at.

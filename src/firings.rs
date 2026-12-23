@@ -111,6 +111,8 @@ fn intervention_surfacings(would_fire: &Path, now: DateTime<Utc>) -> Vec<(String
     body.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .filter(|v| v.get("state").and_then(|s| s.as_str()) == Some("live"))
+        // A note test kept this one from the session.
+        .filter(|v| v.get("kept").is_none())
         .filter_map(|v| {
             let at = DateTime::from_timestamp(v.get("ts")?.as_i64()?, 0)?;
             if now - at >= Duration::days(SURFACING_LOOKBACK_DAYS) {

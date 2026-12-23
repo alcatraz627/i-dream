@@ -110,11 +110,42 @@ impl Surface<'_> {
 
     /// Every match is on record, shown or not: promotion is judged from these rows.
     fn record(&self, rows: &[Value]) {
+        self.append(".claude/i-dream/would-fire.jsonl", rows);
+    }
+
+    fn append(&self, file: &str, rows: &[Value]) {
         let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
-        let log = self.home.join(".claude/i-dream/would-fire.jsonl");
+        let log = self.home.join(file);
         if let Ok(mut f) = std::fs::File::options().append(true).create(true).open(log) {
             let _ = f.write_all(text.as_bytes());
         }
+    }
+}
+
+/// The settings of a running note test, and what it decided, under home.
+pub const NOTE_TEST: &str = ".claude/i-dream/note-test.json";
+pub const NOTE_TEST_LOG: &str = ".claude/i-dream/note-test.jsonl";
+
+/// A test of whether notes change anything: each note stays unsaid in half of the
+/// sessions, and what those sessions do is compared with the rest. A hold is left
+/// out of it, and no note waits for another session's, so every session counts.
+/// `scripts/note-test.py` starts, ends and reads one.
+#[derive(Deserialize)]
+struct NoteTest {
+    seed: String,
+    from: u64,
+    until: u64,
+}
+
+impl NoteTest {
+    fn running(home: &Path) -> Option<Self> {
+        let test: Self = serde_json::from_str(&std::fs::read_to_string(home.join(NOTE_TEST)).ok()?).ok()?;
+        (test.from..test.until).contains(&now()).then_some(test)
+    }
+
+    /// The same answer for this note all through the session, sub-agents included.
+    fn keeps_back(&self, item: &Item, session: &str) -> bool {
+        !item.is_gate() && !session.is_empty() && Sha1::digest(format!("{}|{}|{session}", self.seed, item.id))[0] % 2 == 1
     }
 }
 
@@ -189,10 +220,16 @@ pub fn before_tool(at: &Surface, input: &str) -> Option<Value> {
         .map(|i| i.is_gate() && !session.is_empty() && at.first_time(i, "idream-hold", session))
         .collect();
     let mut shown = vec![false; live.len()];
+    let test = NoteTest::running(at.home);
+    let kept: Vec<bool> = live.iter().map(|i| test.as_ref().is_some_and(|t| t.keeps_back(i, session))).collect();
+    let mut tried = vec![];
     for (n, item) in live.iter().enumerate() {
-        if !held[n] && !at.recently_shown(item) && at.first_time(item, "idream-nudge", session) {
-            shown[n] = true;
-            at.mark_shown(item);
+        if !held[n] && (test.is_some() || !at.recently_shown(item)) && at.first_time(item, "idream-nudge", session) {
+            tried.push(json!({"id": item.id, "sid": session, "shown": !kept[n], "tool": tool, "call": data["tool_use_id"], "ts": now()}));
+            if !kept[n] {
+                shown[n] = true;
+                at.mark_shown(item);
+            }
         }
         if shown.iter().filter(|s| **s).count() == MAX_SHOWN {
             break;
@@ -202,6 +239,9 @@ pub fn before_tool(at: &Surface, input: &str) -> Option<Value> {
     let mut rows: Vec<Value> = waiting.iter().map(row).collect();
     for (n, item) in live.iter().enumerate() {
         let mut r = row(item);
+        if kept[n] {
+            r["kept"] = json!(true);
+        }
         if held[n] || shown[n] {
             r["shown"] = json!(if held[n] { "held" } else { "note" });
             if writes {
@@ -211,6 +251,9 @@ pub fn before_tool(at: &Surface, input: &str) -> Option<Value> {
         rows.push(r);
     }
     at.record(&rows);
+    if test.is_some() {
+        at.append(NOTE_TEST_LOG, &tried);
+    }
 
     let lines = |which: &[bool]| -> Vec<String> { live.iter().zip(which).filter(|(_, on)| **on).map(|(i, _)| i.line()).collect() };
     let (notes, mut why) = (lines(&shown), lines(&held));
@@ -279,21 +322,37 @@ fn hints_for(at: &Surface, prompt: &str, data: &Value) -> Vec<String> {
         return vec![];
     }
     let session = text(&data["session_id"]);
-    let row = |i: &Item| json!({"id": i.id, "sid": session, "state": i.state, "surface": "prompt", "ts": now()});
+    let test = NoteTest::running(at.home);
+    let kept = |i: &Item| i.is_live() && test.as_ref().is_some_and(|t| t.keeps_back(i, session));
+    let row = |i: &Item| {
+        let mut r = json!({"id": i.id, "sid": session, "state": i.state, "surface": "prompt", "ts": now()});
+        if kept(i) {
+            r["kept"] = json!(true);
+        }
+        r
+    };
     at.record(&waiting.iter().chain(&live).map(row).collect::<Vec<_>>());
 
-    let (mut shown, mut continued) = (vec![], false);
+    let (mut shown, mut continued, mut tried) = (vec![], false, vec![]);
     for item in &live {
         let family = CONTINUE_FAMILY.iter().any(|f| item.id.starts_with(f));
-        if family && continued || at.recently_shown(item) || !at.first_time(item, "idream-hint", session) {
+        if family && continued || test.is_none() && at.recently_shown(item) || !at.first_time(item, "idream-hint", session) {
             continue;
         }
+        // Kept back or not, it was this prompt's turn: its near twin must not speak in its place.
         continued |= family;
+        tried.push(json!({"id": item.id, "sid": session, "shown": !kept(item), "ts": now()}));
+        if kept(item) {
+            continue;
+        }
         at.mark_shown(item);
         shown.push(item.line());
         if shown.len() == MAX_SHOWN {
             break;
         }
+    }
+    if test.is_some() {
+        at.append(NOTE_TEST_LOG, &tried);
     }
     shown
 }
@@ -1005,6 +1064,32 @@ mod tests {
         assert!(call("b").contains("[i-dream:liveNudg]"));
         let record = std::fs::read_to_string(home.join(".claude/i-dream/would-fire.jsonl")).unwrap();
         assert_eq!(record.lines().count(), 6, "three calls, a live and a shadow match each");
+    }
+
+    #[test]
+    fn a_note_test_keeps_each_note_from_half_the_sessions_and_says_which() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_with_nudge(dir.path(), serde_json::json!({"tool": "Edit"}), serde_json::json!({}));
+        let set = |from: u64, until: u64| std::fs::write(home.join(NOTE_TEST), json!({"seed": "s", "from": from, "until": until}).to_string()).unwrap();
+        let spoke = |sid: &str| {
+            let input = json!({"tool_name": "Edit", "tool_input": {"file_path": "/x/a.rs"}, "cwd": "/x", "session_id": sid, "tool_use_id": "call-1"});
+            !run_hook_script((NUDGE, 4.0), &home, &input.to_string()).is_empty()
+        };
+        set(now() - 10, now() + 100);
+        let told = (0..200).filter(|n| spoke(&format!("t{n}"))).count();
+        assert!((75..=125).contains(&told), "{told} of 200");
+        let rows = |file: &str| -> Vec<Value> { std::fs::read_to_string(home.join(file)).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect() };
+        let log = rows(NOTE_TEST_LOG);
+        assert_eq!((log.len(), log.iter().filter(|r| r["shown"] == true).count()), (200, told));
+        assert_eq!(log[0]["call"], "call-1");
+        let kept = rows(".claude/i-dream/would-fire.jsonl").iter().filter(|r| r["kept"] == true).count();
+        assert_eq!(kept, 200 - told, "a note kept back is a match, and not one that was shown");
+        let quiet = log.iter().find(|r| r["shown"] == false).unwrap()["sid"].as_str().unwrap();
+        assert!(!spoke(quiet), "a session keeps its side");
+        set(now() - 100, now() - 1);
+        age_recent_markers(&home);
+        assert!(spoke("u1") && !spoke("u2"), "over: a note is said again, and waits its hours between sessions");
+        assert_eq!(rows(NOTE_TEST_LOG).len(), 200);
     }
 
     #[test]

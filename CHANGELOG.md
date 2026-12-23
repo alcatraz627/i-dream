@@ -5,6 +5,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 ## [Unreleased]
 
 ### Added
+- A two-week test of whether notes change anything: each hint and nudge stays unsaid in half of the sessions, and a model that cannot see which half reads what both did next. `scripts/note-test.py status` says how far it is.
 - The menu bar widget (`i-dream-bar`) has an app icon, shown in the Dock and the app switcher while the dashboard is open. The source is `tools/widget2/icon.svg`, built by `tools/widget2/make-icon.sh`.
 - `tools/widget2/AGENTS.md`, the setup guide for working on the widget.
 - The dashboard is now a web page inside the menu bar app, with four looks (Librarium, Star Atlas, Survey, Culture), each dark and light. It has every pane the old window had, plus search across everything and the daily run's controls in Settings.

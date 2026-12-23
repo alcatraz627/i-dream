@@ -304,7 +304,7 @@ fn hint_deliveries(hints: &[(String, String)], ledger: &str) -> HashMap<String, 
         .collect();
     let mut pairs: std::collections::HashSet<(String, String)> = Default::default();
     for v in ledger.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
-        if v.get("state").and_then(|s| s.as_str()) != Some("live") {
+        if v.get("state").and_then(|s| s.as_str()) != Some("live") || v.get("kept").is_some() {
             continue;
         }
         let Some(id) = v.get("id").and_then(|i| i.as_str()) else { continue };

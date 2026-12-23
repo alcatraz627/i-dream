@@ -374,12 +374,35 @@ pub fn delivery_agrees_check(
     Check::new("delivery-agrees", verdict, detail(reached))
 }
 
+/// How a note test is going: `settings` and `log` are its two files. Once it is
+/// over the row is red until its result is read, or nobody would come back to it.
+pub fn note_test_check(settings: &str, log: &str, now: DateTime<Utc>) -> Option<Check> {
+    let s: serde_json::Value = serde_json::from_str(settings).ok()?;
+    let at = |key: &str| DateTime::from_timestamp(s[key].as_i64()?, 0);
+    let (from, until) = (at("from")?, at("until")?);
+    if s["read"].is_string() {
+        return None;
+    }
+    let said: Vec<bool> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()?["shown"].as_bool())
+        .collect();
+    let shown = said.iter().filter(|s| **s).count();
+    let counts = format!("{shown} notes shown, {} kept back", said.len() - shown);
+    Some(if now < until {
+        let day = |t: DateTime<Utc>| (t - from).num_days();
+        Check::new("note-test", Verdict::Pass, format!("day {} of {}: {counts}", day(now) + 1, day(until)))
+    } else {
+        Check::new("note-test", Verdict::Fail, format!("over, result not read: {counts}. Run scripts/note-test.py judge"))
+    })
+}
+
 /// The live (item, session) pairs the hooks ledgered after `from` and up to
 /// `to`. Mirrors the status counter's reading of `would-fire.jsonl`.
 fn live_pairs(ledger: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> HashSet<(String, String)> {
     let mut pairs = HashSet::new();
     for v in ledger.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
-        if v.get("state").and_then(|s| s.as_str()) != Some("live") {
+        if v.get("state").and_then(|s| s.as_str()) != Some("live") || v.get("kept").is_some() {
             continue;
         }
         let at = match v.get("ts").and_then(|t| t.as_i64()) {
@@ -920,6 +943,8 @@ pub fn gather(home: &Path, now: DateTime<Utc>) -> Result<Report> {
             format!("{dropped} journal line(s) did not parse; the cycle rows may be judging an older cycle"),
         ));
     }
+    let read = |rel: &str| std::fs::read_to_string(home.join(rel)).unwrap_or_default();
+    checks.extend(note_test_check(&read(crate::at_action::NOTE_TEST), &read(crate::at_action::NOTE_TEST_LOG), now));
     // A broken interventions file must not hide every other row.
     match crate::interventions::load_interventions(&home.join(".claude/i-dream/interventions.json")) {
         Ok(items) => {
@@ -1407,6 +1432,20 @@ mod tests {
         assert_eq!(idle_cycle_check(Some(now - Duration::hours(48)), now).verdict, Verdict::Fail);
         assert_eq!(idle_cycle_check(Some(now - Duration::days(14)), now).verdict, Verdict::Fail);
         assert_eq!(idle_cycle_check(None, now).verdict, Verdict::Unknown, "never recorded is not a pass");
+    }
+
+    #[test]
+    fn a_note_test_counts_its_days_and_turns_red_until_its_result_is_read() {
+        let day = |n: i64| DateTime::from_timestamp(1_798_000_000 + n * 86_400, 0).unwrap();
+        let set = |read: &str| format!(r#"{{"seed":"s","from":{},"until":{}{read}}}"#, day(0).timestamp(), day(14).timestamp());
+        let log = "{\"shown\":true}\n{\"shown\":false}\n{\"shown\":true}\n";
+        let c = note_test_check(&set(""), log, day(2)).unwrap();
+        assert_eq!((c.verdict, c.detail.as_str()), (Verdict::Pass, "day 3 of 14: 2 notes shown, 1 kept back"));
+        assert_eq!(note_test_check(&set(""), log, day(14)).unwrap().verdict, Verdict::Fail);
+        assert!(note_test_check(&set(r#","read":"2027-01-06""#), log, day(15)).is_none());
+        assert!(note_test_check("", "", day(0)).is_none(), "no test");
+        let kept = format!(r#"{{"id":"a","sid":"s","state":"live","ts":{},"kept":true}}"#, day(1).timestamp());
+        assert!(live_pairs(&kept, day(0), day(2)).is_empty(), "a note kept back was not delivered");
     }
 
     #[test]
