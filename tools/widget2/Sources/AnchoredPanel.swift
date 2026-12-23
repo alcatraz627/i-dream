@@ -15,6 +15,7 @@ final class AnchoredPanel {
     private var monitors: [Any] = []
     private var watches: [NSObjectProtocol] = []
     private weak var button: NSButton?
+    private var closedOutsideAt: TimeInterval = -1
 
     init(_ content: NSViewController) {
         window.contentViewController = content
@@ -22,6 +23,10 @@ final class AnchoredPanel {
     }
 
     var isShown: Bool { window.isVisible }
+
+    /// The press behind this click has already closed the panel, so the click must not open it again.
+    /// It happens when another app comes forward while the icon is held down.
+    var justClosed: Bool { ProcessInfo.processInfo.systemUptime - closedOutsideAt < 0.4 }
 
     /// Hang the panel under the icon and give it the keyboard, without bringing the app forward.
     func show(under view: NSButton) {
@@ -40,7 +45,7 @@ final class AnchoredPanel {
         if let m = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self, weak view] _ in
             // Read at the click: the count beside the icon can change its width while the menu is open.
             let icon = view.flatMap { v in v.window?.convertToScreen(v.convert(v.bounds, to: nil)) } ?? .zero
-            if !icon.insetBy(dx: -2, dy: -4).contains(NSEvent.mouseLocation) { self?.close() }
+            if !icon.insetBy(dx: -2, dy: -4).contains(NSEvent.mouseLocation) { self?.closeFromOutside() }
         }) { monitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] e in
             // The icon closes the panel with its own click; a menu opened from a row is part of the panel.
@@ -50,8 +55,13 @@ final class AnchoredPanel {
         }) { monitors.append(m) }
         let ws = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
-            watches.append(ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.close() })
+            watches.append(ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.closeFromOutside() })
         }
+    }
+
+    private func closeFromOutside() {
+        if isShown { closedOutsideAt = ProcessInfo.processInfo.systemUptime }
+        close()
     }
 
     func close() {

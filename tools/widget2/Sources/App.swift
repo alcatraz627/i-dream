@@ -153,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         if panel.isShown { panel.close(); return }
+        if panel.justClosed { return }
         model.visible = true
         model.refresh()
         model.logOpen("dropdown")
