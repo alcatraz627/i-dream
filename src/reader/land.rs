@@ -583,6 +583,19 @@ pub struct Landed {
     pub proposal_status: Option<String>,
 }
 
+/// The findings whose last answer from the owner was no, and when they said it.
+pub fn declined(log: &str) -> HashMap<String, DateTime<Utc>> {
+    let mut out = HashMap::new();
+    for l in log.lines().filter_map(|l| serde_json::from_str::<Landed>(l).ok()) {
+        if l.outcome == "declined" {
+            out.insert(l.cluster, l.ts);
+        } else {
+            out.remove(&l.cluster);
+        }
+    }
+    out
+}
+
 /// Apply the owner's verdicts. `closed` holds the backlog items already
 /// decided. `file` files one proposal and returns its id; `arm` re-arms one
 /// mute file. Both are passed in so tests can stand in.

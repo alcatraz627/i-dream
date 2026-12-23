@@ -295,6 +295,25 @@ pub fn join(rows: &[Evidence], now: DateTime<Utc>) -> Vec<Cluster> {
     all
 }
 
+/// How long a finding the owner declined stays off the weekly page.
+const DECLINED_WEEKS: i64 = 8;
+
+/// Whether a finding the owner said no to should stay away. It comes back
+/// after eight weeks, or sooner when it was recorded at least three times
+/// since the answer and as often as in all the evidence read from before it.
+pub fn still_declined(c: &Cluster, rows: &[Evidence], declined: &HashMap<String, DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    let Some(&at) = declined.get(&c.id) else { return false };
+    if now - at > Duration::weeks(DECLINED_WEEKS) {
+        return false;
+    }
+    let ids: BTreeSet<&str> = c.evidence.iter().map(String::as_str).collect();
+    let (before, since): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .filter(|e| ids.contains(e.id.as_str()) && !is_model(&e.provenance) && !is_echo(&e.provenance))
+        .partition(|e| e.ts <= at);
+    since.len() < before.len().max(3)
+}
+
 /// The clusters worth a model's attention this week: evidence inside
 /// `window`, strongest first, at most `n`.
 pub fn forward(clusters: &[Cluster], now: DateTime<Utc>, window: Duration, n: usize) -> Vec<Cluster> {
@@ -465,6 +484,26 @@ mod tests {
         assert!(with[0].evidence.contains(&"metacog:0".to_string()));
         assert_eq!(with[0].score, without[0].score);
         assert_eq!(with[0].last_ts, without[0].last_ts, "a note does not make an old problem new");
+    }
+
+    #[test]
+    fn a_declined_finding_stays_away_until_it_is_as_strong_again() {
+        let seen = |days: &[i64]| -> Vec<Evidence> {
+            days.iter().map(|d| with_slug(ev(&format!("atone:d{d}"), "atone", "human", *d), "x")).collect()
+        };
+        let stays = |days: &[i64], said_no: i64| {
+            let rows = seen(days);
+            let c = join(&rows, now()).into_iter().find(|c| c.kind == ClusterKind::Repeat).unwrap();
+            let declined = HashMap::from([(c.id.clone(), now() - Duration::days(said_no))]);
+            still_declined(&c, &rows, &declined, now())
+        };
+        assert!(stays(&[12, 11, 10, 9, 1], 7), "one more since the answer does not bring it back");
+        assert!(!stays(&[12, 11, 10, 3, 2, 1], 7), "as many since as before does");
+        assert!(stays(&[12, 2, 1], 7), "two is never enough");
+        assert!(!stays(&[3, 2, 1], 57), "after eight weeks the answer has lapsed");
+        let rows = seen(&[3, 2, 1]);
+        let c = &join(&rows, now())[0];
+        assert!(!still_declined(c, &rows, &HashMap::new(), now()), "a finding never declined is not touched");
     }
 
     #[test]

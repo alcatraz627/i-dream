@@ -656,7 +656,10 @@ async fn run_weekly_inner(
 
     let (recon, rows) = recon_at(store, now, since);
     persist_recon(&recon, &rows)?;
-    run.forwarded = join::forward(&recon.clusters, now, forward_window(&all_runs(), &week, now), 20);
+    let declined = land::declined(&std::fs::read_to_string(reader_dir()?.join("landed.jsonl")).unwrap_or_default());
+    let mut open = recon.clusters.clone();
+    open.retain(|c| !join::still_declined(c, &rows, &declined, now));
+    run.forwarded = join::forward(&open, now, forward_window(&all_runs(), &week, now), 20);
     // New evidence lands every hour, so a fresh read rarely reproduces the
     // clusters a failed run already paid to have named. A rerun after a
     // failure this week takes that run's clusters, and its saved answer applies.

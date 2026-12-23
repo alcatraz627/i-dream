@@ -60,7 +60,7 @@ Where to start when something looks wrong:
 | Upkeep did not run while you were away | `should_consolidate` in `src/daemon.rs` |
 | The nightly paid parts did not run, or ran while paused | `src/paid_work.rs`, `src/pause.rs` |
 | A night spent more than its budget | `run_extractors` in `src/daemon.rs`. The daily read starts it; the background service does not |
-| The weekly page shows one mistake twice, or one you declined | `forward` and the clusters in `src/reader/join.rs`; your answers are read in `src/reader/land.rs` |
+| The weekly page shows one mistake twice, or one you declined | the clusters, `still_declined` and `forward` in `src/reader/join.rs`; your answers are read in `src/reader/land.rs` |
 | A fix is said to have helped, or not, and that looks wrong | `src/reader/effect.rs` |
 | A lesson that is no longer true is still shown | `src/consolidation/forgetting.rs` |
 | New sessions get nothing from i-dream | `i-dream verify`, then `src/hooks.rs` |
