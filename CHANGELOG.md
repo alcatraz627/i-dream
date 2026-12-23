@@ -17,6 +17,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - Resting on the menu bar icon shows a small card: the headline, what needs you and the next run.
 - The shared keys work: ↑ ↓ in the menu and in every list, ⌘K to search everything, ⌘F to search this page, ⌘[ and ⌘] for back and forward, ⌘+ ⌘− ⌘0 for text size, ⌘/ for every key.
 - A desktop widget: the menu's headline, the next run, and the week's dreaming as a night sky.
+- Opening the menu bar app a second time shows its dashboard. It is signed with a certificate, so macOS keeps its permissions after a build.
 - The foot of the sidebar, in the dashboard and in Settings, holds the four looks as small drawings, five text sizes and light, dark or system. A drawing moves once when you point at it.
 - A dice picks a look at random. Settings, Look can also roll one each time the dashboard opens.
 - Back and forward buttons beside the search, and ⌥↑ ⌥↓ for the page above or below.

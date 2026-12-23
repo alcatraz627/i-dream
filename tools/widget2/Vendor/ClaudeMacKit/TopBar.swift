@@ -20,7 +20,7 @@ extension SettingsKit {
     }
 
     public struct TopBar<Icon: View, Back: View>: View {
-        let facts: Facts, state: String, tone: Color?, tabs: [Page], settings: [Page], icon: Icon, back: Back
+        let facts: Facts, state: String, tone: Color?, tabs: [Page], settings: [Page], search: Search?, icon: Icon, back: Back
         @Binding var place: String
         @Binding var look: Look
         @Binding var size: Size
@@ -28,10 +28,11 @@ extension SettingsKit {
 
         /// `tabs` are the app's own, and may end with an "about". `settings` are
         /// the pages of its Settings tab, which goes before About. `tone` colours
-        /// a dot before the state, which says the same in words.
+        /// a dot before the state, which says the same in words. A `search` puts
+        /// its box beside the pages; the app marks its pages with `finds`.
         public init(_ facts: Facts, state: String, tone: Color? = nil, tabs: [Page], settings: [Page], place: Binding<String>,
-                    look: Binding<Look>, size: Binding<Size>, @ViewBuilder icon: () -> Icon, @ViewBuilder back: () -> Back) {
-            (self.facts, self.state, self.tone, self.tabs, self.settings, self.icon, self.back) = (facts, state, tone, tabs, settings, icon(), back())
+                    look: Binding<Look>, size: Binding<Size>, search: Search? = nil, @ViewBuilder icon: () -> Icon, @ViewBuilder back: () -> Back) {
+            (self.facts, self.state, self.tone, self.tabs, self.settings, self.search, self.icon, self.back) = (facts, state, tone, tabs, settings, search, icon(), back())
             (_place, _look, _size) = (place, look, size)
         }
 
@@ -46,19 +47,35 @@ extension SettingsKit {
             VStack(spacing: 8 * k) {
                 banner
                 Tabs(all: all, chosen: Binding(get: { inSettings ? "settings" : place }, set: pick))
-                if inSettings, settings.count > 1 {
+                if inSettings, let search {
+                    FindRow(pages: settings, chosen: $place, search: search).transition(.opacity)
+                } else if inSettings, settings.count > 1 {
                     Chips(all: settings, chosen: $place).transition(.opacity)
                 }
             }
             .padding(.horizontal, 20 * k).padding(.top, 34).padding(.bottom, 8 * k)   // clears the window buttons
-            .animation(SettingsKit.still ? nil : SettingsKit.slow, value: inSettings)
-            .onChange(of: place) { now in
-                if settings.contains(where: { $0.id == now }) { UserDefaults.standard.set(now, forKey: "settings.last") }
+            .animation(SettingsKit.slow, value: inSettings)
+            .task(id: place) {
+                if settings.contains(where: { $0.id == place }) { UserDefaults.standard.set(place, forKey: "settings.last") } else { search?.clear() }
             }
             .background {
-                // The usual key for Settings, for when the menu bar is not this app's.
-                Button("") { pick("settings") }.keyboardShortcut(",", modifiers: .command).opacity(0).accessibilityHidden(true)
+                // The usual keys, for when the menu bar is not this app's.
+                Group {
+                    Button("") { pick("settings") }.keyboardShortcut(",", modifiers: .command)
+                    Button("") { step(1) }.keyboardShortcut(.tab, modifiers: .control)
+                    Button("") { step(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+                }
+                .opacity(0).focusable(false).accessibilityHidden(true)
+                SizeKeys(size: $size)
+                if let search { SearchKeys(search: search) { if !inSettings { pick("settings") } } }
+                FirstFocus().frame(width: 0, height: 0).accessibilityHidden(true)
             }
+        }
+
+        /// The tab beside this one, round to the other end.
+        private func step(_ by: Int) {
+            let now = all.firstIndex { $0.id == (inSettings ? "settings" : place) } ?? 0
+            pick(all[(now + by + all.count) % all.count].id)
         }
 
         private func pick(_ id: String) {
@@ -87,6 +104,24 @@ extension SettingsKit {
                                                          .init(color: .black.opacity(0.22), location: 0.7)], startPoint: .leading, endPoint: .trailing)))
             .modifier(Surface())
         }
+    }
+
+    /// Takes the keyboard when a window or a panel opens, and shows nothing. Without it a
+    /// Mac set to move the keyboard between controls draws a thick ring round the
+    /// first one, which looks chosen. Tab goes on from here as usual.
+    public struct FirstFocus: NSViewRepresentable {
+        public init() {}
+        public final class Quiet: NSView {
+            public override var acceptsFirstResponder: Bool { true }
+            public override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                focusRingType = .none
+                window?.initialFirstResponder = self
+                DispatchQueue.main.async { [weak self] in if let self { self.window?.makeFirstResponder(self) } }
+            }
+        }
+        public func makeNSView(context: Context) -> Quiet { Quiet() }
+        public func updateNSView(_ view: Quiet, context: Context) {}
     }
 
     /// Tabs with an icon over each name, and one lit surface that slides to the
@@ -127,7 +162,7 @@ extension SettingsKit {
             }
             .padding(3 * k)
             .background(RoundedRectangle(cornerRadius: 10 * k, style: .continuous).fill(Color.primary.opacity(0.05)))
-            .animation(SettingsKit.still ? nil : SettingsKit.slow, value: chosen)
+            .animation(SettingsKit.slow, value: chosen)
             .animation(SettingsKit.fast, value: over)
         }
     }

@@ -62,11 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var widget: WidgetHost = MainActor.assumeIsolated { WidgetHost(folder: "i-dream") }
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        if let mine = Bundle.main.bundleIdentifier,
-           NSRunningApplication.runningApplications(withBundleIdentifier: mine).count > 1 {
-            NSApp.terminate(nil)
-            return
-        }
+        // Opened again, the copy already there shows its dashboard and this one leaves.
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("i-dream")
+        guard SingleInstance.claim(in: folder) else { NSApp.terminate(nil); return }
+        SingleInstance.whenAsked { [weak self] in self?.menuDashboard() }
         applyAppearanceSetting()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let b = item.button {

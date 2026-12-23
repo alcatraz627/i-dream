@@ -124,14 +124,15 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# app_sign signs with our own certificate, so macOS keeps the app's permissions across builds. Without
+# the certificate it signs ad hoc, and naming the bundle id as the requirement does the same job.
+source "$HERE/Vendor/ClaudeMacWidget/sign.sh"
+
 # The widget is signed first, with its sandbox. Signing the app with --deep would sign the
 # widget again without it, and macOS then refuses to load it.
 W_VERSION="$VERSION" "$HERE/Widget/build-widget.sh" "$STAGE"
 
-# An ad hoc signature normally pins the binary's hash; naming the bundle id
-# as the designated requirement keeps any permission grant across rebuilds.
-/usr/bin/codesign --sign - --force \
-  -r="designated => identifier \"$BUNDLE_ID\"" "$STAGE" >/dev/null
+app_sign "$STAGE" -r="designated => identifier \"$BUNDLE_ID\""
 [[ -d "$BUILD_APP" ]] && trash "$BUILD_APP"
 mv -f "$STAGE" "$BUILD_APP"
 echo "  built $BUILD_APP ($(src_hash))"

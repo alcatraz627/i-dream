@@ -8,9 +8,12 @@ import AppKit
 /// the icon is therefore left to the button. The icon drawn on a second display
 /// cannot be recognised by its place, so `justClosed` covers it: ask it before
 /// opening the panel.
+///
+/// The app's own window is outside too, and macOS reports a press there
+/// separately, so it is watched on its own.
 public final class OutsideClick {
     private let item: NSStatusItem, close: () -> Void
-    private var monitor: Any?
+    private var monitors: [Any] = []
     private var closedAt: TimeInterval = -1
 
     public init(icon: NSStatusItem, close: @escaping () -> Void) { (item, self.close) = (icon, close) }
@@ -19,19 +22,32 @@ public final class OutsideClick {
     /// Call when the panel opens.
     public func start() {
         stop()
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
-            guard let self else { return }
-            let left = e.type == .leftMouseDown
-            if left, self.pointerIsOnIcon { return }
-            self.closedAt = left ? ProcessInfo.processInfo.systemUptime : -1
-            self.close()
+        let presses: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        let own = NSEvent.addLocalMonitorForEvents(matching: presses) { [weak self] e in
+            if Self.isAppWindow(e.window) { self?.close() }
+            return e
         }
+        let others = NSEvent.addGlobalMonitorForEvents(matching: presses) { [weak self] e in
+            guard let self else { return }
+            self.pressed(left: e.type == .leftMouseDown, onIcon: self.pointerIsOnIcon)
+        }
+        monitors = [own, others].compactMap { $0 }
     }
+
+    /// A press somewhere outside the panel.
+    func pressed(left: Bool, onIcon: Bool) {
+        if left, onIcon { return }
+        closedAt = left ? ProcessInfo.processInfo.systemUptime : -1
+        close()
+    }
+
+    /// A window with a title bar. The panel, the icon and a menu have none.
+    static func isAppWindow(_ w: NSWindow?) -> Bool { w?.styleMask.contains(.titled) ?? false }
 
     /// Call when the panel closes, however it closes.
     public func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
     }
 
     /// The press behind this click has already closed the panel.
