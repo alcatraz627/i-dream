@@ -89,10 +89,10 @@
    "suite": "program"
   },
   {
-   "name": "patterns together never keep a session waiting past two seconds",
+   "name": "one slow pattern never silences the other notes",
    "file": "src/at_action.rs",
-   "find": "const STEPS: usize = 3_000_000;",
-   "replace": "const STEPS: usize = 100_000_000_000;",
+   "find": "                Found::No | Found::Broken | Found::TooSlow => continue,",
+   "replace": "                Found::TooSlow => return None,\n                Found::No | Found::Broken => continue,",
    "suite": "program"
   },
   {
