@@ -6,14 +6,14 @@ broad kind (halting, length and tone, a wrong premise) has the numbers. This
 writes the count `i-dream verify` reads, from cases two readers both judged
 to be real corrections.
 
-Not modelled: sessions the readers did not open. The count covers the
-sessions that were labelled, and the turn count covers every interactive
-session in the window, so the rate is a floor.
+Compare months by `per_100_read`, the rate over the messages the readers
+opened. `per_100_turns` divides by every message of the window, read or not, so
+it moves with how much was sampled.
 """
 import argparse
 import json
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HOME = Path.home()
@@ -39,6 +39,7 @@ def main():
     ap.add_argument("--start", required=True, help="first day of the window, YYYY-MM-DD")
     ap.add_argument("--end", required=True, help="day after the last day of the window")
     ap.add_argument("--sessions", type=int, required=True, help="how many sessions the readers opened")
+    ap.add_argument("--read", type=int, help="how many of the owner's messages the readers read")
     args = ap.parse_args()
 
     start = datetime.fromisoformat(args.start).replace(tzinfo=timezone.utc)
@@ -55,12 +56,15 @@ def main():
         "cases_both_readers": len(real),
         "agreement": round(len(real) / len(labels), 2) if labels else None,
         "owner_turns": turns,
-        "kinds": {k: {"count": n, "per_100_turns": round(100 * n / turns, 2) if turns else None}
+        "messages_read": args.read,
+        "per_100_read": round(100 * len(real) / args.read, 1) if args.read else None,
+        "kinds": {k: {"count": n, "per_100_turns": round(100 * n / turns, 2) if turns else None,
+                      "per_100_read": round(100 * n / args.read, 1) if args.read else None}
                   for k, n in kinds.most_common()},
     }
     OUT.mkdir(parents=True, exist_ok=True)
     body = json.dumps(out, indent=1) + "\n"
-    (OUT / f"{args.start[:7]}.json").write_text(body)
+    (OUT / f"{end - timedelta(days=1):%Y-%m}.json").write_text(body)
     (OUT / "latest.json").write_text(body)
     print(body)
 
