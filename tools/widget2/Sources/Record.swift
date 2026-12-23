@@ -968,6 +968,7 @@ enum RecordBuilder {
         case "fixes-built": ("Accepted fixes unbuilt", Dive(pane: .landing))
         case "gate-replay": ("Gates not proven", Dive(pane: .gates))
         case "class-count": ("Corrections not counted lately", Dive(pane: .gates))
+        case "note-test": ("Note test over, result not read", Dive(pane: .hints))
         default: ("Check failing: \(row.replacingOccurrences(of: "-", with: " "))", Dive(pane: .flow))
         }
     }
