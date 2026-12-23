@@ -1,0 +1,134 @@
+{
+ "note": "i-dream's checks. Guide: ~/.claude/conventions/testing-guide.md. The set `hands` moves the real pointer, so run it inside a screen turn: s4s run --needs screen --for 5m --why '...' -- python3 ~/.claude/scripts/suites/suites.py run hands",
+ "copy_setup": "cp -cR \"$(git worktree list --porcelain | sed -n '1s/^worktree //p')/target\" target",
+ "suites": [
+  {
+   "name": "program",
+   "run": "cargo test --quiet",
+   "set": "core",
+   "count": "(\\d+) passed",
+   "proves": "each module does what its callers expect, and the real program answers, refuses and stays silent as it should"
+  },
+  {
+   "name": "type rules",
+   "run": "bash tools/widget2/checks/readability.sh && bash tools/widget2/checks/web-mono.sh",
+   "set": "looks",
+   "when": [
+    "tools/widget2/**"
+   ],
+   "proves": "fixed-width letters are used only where a person approved them"
+  },
+  {
+   "name": "pictures",
+   "run": "bash tools/widget2/build.sh && bash tools/widget2/probe.sh \"$(mktemp -d)\"",
+   "set": "full",
+   "when": [
+    "tools/widget2/**"
+   ],
+   "alone": true,
+   "proves": "every surface draws in dark and light, and a newcomer reads the menu right"
+  },
+  {
+   "name": "dashboard",
+   "run": "bash tools/widget2/build.sh && bash tools/widget2/checks/page.sh",
+   "set": "dashboard",
+   "when": [
+    "tools/widget2/**"
+   ],
+   "alone": true,
+   "proves": "keys, clicks, search and settings work on each dashboard page, in a browser without a window"
+  },
+  {
+   "name": "hands",
+   "run": "uv run tools/widget2/checks/real-screen.py \"$(mktemp -d)\"",
+   "set": "hands",
+   "when": [
+    "tools/widget2/**"
+   ],
+   "alone": true,
+   "proves": "the installed app answers a real pointer and real keys"
+  },
+  {
+   "name": "live record",
+   "run": "i-dream verify",
+   "set": "installed",
+   "when": [
+    "src/**"
+   ],
+   "alone": true,
+   "proves": "the installed service is producing each of its results now"
+  }
+ ],
+ "breaks": [
+  {
+   "name": "nothing is added to a session while i-dream is paused",
+   "file": "src/at_action.rs",
+   "find": " || crate::pause::is_paused(at.home) {\n        return None;\n    }\n\n    let session",
+   "replace": " {\n        return None;\n    }\n\n    let session",
+   "suite": "program"
+  },
+  {
+   "name": "a hold stops the same call once, not for good",
+   "file": "src/at_action.rs",
+   "find": " && at.first_time(i, \"idream-hold\", session))",
+   "replace": ")",
+   "suite": "program"
+  },
+  {
+   "name": "a note is shown once in a session",
+   "file": "src/at_action.rs",
+   "find": " && at.first_time(item, \"idream-nudge\", session) {",
+   "replace": " {",
+   "suite": "program"
+  },
+  {
+   "name": "a prompt gets two hints at most",
+   "file": "src/at_action.rs",
+   "find": "const MAX_SHOWN: usize = 2;",
+   "replace": "const MAX_SHOWN: usize = 9;",
+   "suite": "program"
+  },
+  {
+   "name": "a slow pattern never keeps a session waiting",
+   "file": "src/at_action.rs",
+   "find": "                Found::TooSlow => return None,\n            }\n        }\n        if t.on_existing",
+   "replace": "                Found::TooSlow => {}\n            }\n        }\n        if t.on_existing",
+   "suite": "program"
+  },
+  {
+   "name": "paid work stops when the usage limit is reached",
+   "file": "src/paid_work.rs",
+   "find": "code() == Some(1)",
+   "replace": "code() == Some(77)",
+   "suite": "program"
+  },
+  {
+   "name": "a paused i-dream starts no paid work by itself",
+   "file": "src/paid_work.rs",
+   "find": ".or_else(|| paused(home))",
+   "replace": "",
+   "suite": "program"
+  },
+  {
+   "name": "dreaming spends at most half the night's budget",
+   "file": "src/daemon.rs",
+   "find": "let dreaming_budget = tally.remaining() / 2;",
+   "replace": "let dreaming_budget = tally.remaining();",
+   "suite": "program"
+  },
+  {
+   "name": "a correction reaches the log that dreams read",
+   "file": "src/hook_server.rs",
+   "find": "store.append_jsonl(SIGNALS_LOG, &record)",
+   "replace": "store.append_jsonl(\"logs/elsewhere.jsonl\", &record)",
+   "suite": "program"
+  },
+  {
+   "name": "an expired rule is not shown",
+   "file": "src/hook_server.rs",
+   "find": ".filter(|i| i.expires > now && i.fire_count < i.max_fires)",
+   "replace": ".filter(|i| i.fire_count < i.max_fires)",
+   "suite": "program"
+  }
+ ]
+}

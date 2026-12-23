@@ -858,7 +858,7 @@ mod tests {
             idir.join("interventions.json"),
             r#"[{"id":"redos12345678901","slug":"s","source":"atone-precheck",
                 "form":"nudge","state":"live",
-                "trigger":{"tool":"Bash","input_pattern":"(a+)+$"},
+                "trigger":{"tool":"Bash","input_pattern":"(a|a(?=a))+$"},
                 "body":"never printed","created":"2026-07-24T00:00:00Z"}]"#,
         )
         .unwrap();
@@ -872,10 +872,11 @@ mod tests {
         let stdout = run_hook_script((NUDGE, 0.0), &home, &input);
         assert!(
             started.elapsed().as_secs() < 6,
-            "alarm must bound the stall (took {:?})",
+            "the session waited {:?}",
             started.elapsed()
         );
-        assert!(stdout.trim().is_empty(), "aborted match emits nothing: {stdout}");
+        assert!(stdout.trim().is_empty(), "an answer nobody finished is not given: {stdout}");
+        assert!(matches!(finds("(a|a(?=a))+$", &subject, false), Found::TooSlow), "the pattern does run away");
     }
 
     fn hint_payload(prompt: &str, sid: &str) -> String {
