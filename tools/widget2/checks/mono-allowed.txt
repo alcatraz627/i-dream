@@ -1,8 +1,11 @@
 Glyph.swift: let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
-Kit.swift: static var big: Font { .system(size: 20 * k, weight: .semibold).monospacedDigit() }
 Kit.swift: static var mono: Font { .system(size: 10.5 * k, design: .monospaced) }
-Kit.swift: .font(F.mono).foregroundStyle(stale && warn ? P.amber : P.fg3).fixedSize()
-Dropdown.swift: Text(manual).font(F.mono).foregroundStyle(P.fg).textSelection(.enabled)
-Dropdown.swift: Text(j.command.isEmpty ? "no command recorded" : j.command).font(F.mono).foregroundStyle(P.fg2)
-Dropdown.swift: Text(line).font(F.mono).foregroundStyle(P.fg3).lineLimit(2).textSelection(.enabled)
-Dropdown.swift: Text("\(n.dropped) of \(n.judged)").monospacedDigit().frame(width: 50, alignment: .trailing)
+Dropdown.swift: if let age = row.age { Text(ageText(age)).font(F.meta).foregroundStyle(P.fg2).monospacedDigit()
+Dropdown.swift: Text(ageText(r.now.timeIntervalSince(c.seen))).font(F.meta).foregroundStyle(P.fg2).monospacedDigit()
+Dropdown.swift: else { Text(at.map { j.held != nil ? "Delayed to \($0)" : $0 } ?? "No next run").font(F.meta).foregroundStyle(j.held != nil || at == nil ? P.amber : P.fg2).monospacedDigit() }
+Dropdown.swift: Text(text).font(F.mono).foregroundStyle(P.fg2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+Kit.swift: static var big: Font { .system(size: 20 * d, weight: .semibold).monospacedDigit() }
+SettingsWindow.swift: TextField(row.title, text: $typed).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 90.sp).labelsHidden()
+SettingsWindow.swift: Text(String(format: "%02d", h % 24)).font(F.label).foregroundStyle(P.fg2).monospacedDigit().fixedSize()
+SettingsWindow.swift: Text("\(name) \(at)").font(F.meta).foregroundStyle(P.fg).monospacedDigit().fixedSize()
+SettingsWindow.swift: Text((p.path as NSString).abbreviatingWithTildeInPath).font(F.mono).foregroundStyle(P.fg2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

@@ -123,7 +123,7 @@ landing|needs a hook|more text has not worked
 landing|shadow|only being counted
 settings|usage guard|account-wide usage gate is missing
 changes|went live|either because you approved it
-hints|cited|no scan has judged it
+hints|cited|echoed its tag in
 gates|armed gate|Unlike a hint, it acts
 TERMS
 fi
