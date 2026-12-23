@@ -59,7 +59,12 @@ Where to start when something looks wrong:
 | A hint, nudge or hold (`[i-dream:…]`) fires at the wrong time | its pattern, in `i-dream promotions`; then `src/at_action.rs` |
 | Upkeep did not run while you were away | `should_consolidate` in `src/daemon.rs` |
 | The nightly paid parts did not run, or ran while paused | `src/paid_work.rs`, `src/pause.rs` |
-| A night spent more than its budget | `run_extractors` in `src/daemon.rs` |
+| A night spent more than its budget | `run_extractors` in `src/daemon.rs`. The daily read starts it; the background service does not |
+| The weekly page shows one mistake twice, or one you declined | `forward` and the clusters in `src/reader/join.rs`; your answers are read in `src/reader/land.rs` |
+| A fix is said to have helped, or not, and that looks wrong | `src/reader/effect.rs` |
+| A lesson that is no longer true is still shown | `src/consolidation/forgetting.rs` |
+| New sessions get nothing from i-dream | `i-dream verify`, then `src/hooks.rs` |
+| The menu counts items for you wrongly | `awaitingItems` in `tools/widget2/Sources/Record.swift`; `Dropdown.swift` words it |
 | Weekly counts of a mistake are off | `slug_trends` in `src/reflect.rs` |
 | The text of a record is cut short | `clip` in `src/reader/evidence.rs` |
 | The same pattern is stored twice | `normalize_pattern` in `src/modules/dreaming.rs` |
@@ -73,7 +78,7 @@ Where to start when something looks wrong:
 | `tests/` | Command line and data contract tests |
 | `tools/` | The menu bar app, and the old one |
 | `scripts/` | Install, undo, gate replay, and the readers for four event sources |
-| `static/` | Two graph libraries the HTML dashboard uses |
+| `static/` | Two graph libraries the old HTML dashboard uses (`src/dashboard.rs`). The current one is `tools/widget2/web/` |
 | `docs/` | Current docs. [docs/README.md](docs/README.md) lists them |
 | `docs/history/` | Old designs and plans, kept for the record |
 

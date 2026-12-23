@@ -16,7 +16,8 @@ row.
 | Panel | `Sources/AnchoredPanel.swift` | The flush panel under the icon, its keys, and the hover card |
 | Menu | `Sources/Dropdown.swift` | What the panel shows |
 | Settings | `Sources/SettingsWindow.swift`, `Sources/Settings.swift` | The Settings window, and the controls it shares with the dashboard's Settings page |
-| Dashboard | `Sources/WebDashboard.swift`, `web/` | The window and its page |
+| Dashboard | `Sources/WebDashboard.swift`, `web/` | The window and its page. In `web/`: `engine/search.js` ranks results, `engine/sizes.js` holds the text sizes, `themes/<look>/palettes/` the colours, one file for dark and one for light |
+| Desktop widget | `Widget/`, `Sources/WidgetFeed.swift` | The night card for the desktop, and what the app hands it: the headline, the next run, the week |
 | Probe | `Sources/Probe.swift`, `probe.sh` | Headless checks of the reading logic |
 | Checks | `checks/` | Readability and verdict checks |
 | Icon | `icon.svg`, `make-icon.sh`, `AppIcon.icns` | The app icon source and the `.icns` builder |
