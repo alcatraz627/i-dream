@@ -33,15 +33,12 @@ const SIGNALS_LOG: &str = "logs/signals.jsonl";
 /// the deep-sampling batch file `metacog/samples.jsonl`.
 const METACOG_ACTIVITY_LOG: &str = "metacog/activity.jsonl";
 
-/// Handle a single hook-script connection.
+/// Answer one hook script.
 ///
-/// Protocol: the client writes one JSON line and closes the write half.
-/// We parse it into a `HookEvent`, append to `logs/events.jsonl`, touch
-/// the activity signal via the `last_activity` field (task #6 will wire
-/// this into state.json), and write an empty response.
-///
-/// Task #4 (SessionStart response injection) will populate the response
-/// body with matched intuitions/intentions for `SessionStart` events.
+/// The script writes one JSON line and reads until the connection closes. The
+/// event is logged first. A session start is answered with its briefing and a
+/// prompt with the rules it is about; everything else gets an empty reply. A
+/// rule counts as shown only once its text was handed over.
 pub(crate) async fn handle_hook_connection(stream: UnixStream, store: &Store, settings: MatchSettings) -> Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
@@ -100,12 +97,9 @@ pub(crate) async fn handle_hook_connection(stream: UnixStream, store: &Store, se
         warn!("Failed to write user signal to signals log: {e:#}");
     }
 
-    // D3 v2 (2026-05-01): if this user prompt is a correction and any
-    // dream-spawned intention fired in the recent past, infer that the
-    // surfaced intention was unhelpful and write an auto-downvote into
-    // insight-feedback.jsonl. The next Wake cycle will apply it; per D3 v1,
-    // confidence dropping below 0.2 then marks the source association
-    // dismissed permanently.
+    // A correction or praise becomes a vote on the rules this session was shown.
+    // The next Wake cycle applies it, and an insight whose confidence falls
+    // below 0.2 is dismissed for good.
     if let HookEvent::UserSignal {
         correction,
         positive,
@@ -201,15 +195,6 @@ pub(crate) async fn handle_hook_connection(stream: UnixStream, store: &Store, se
     Ok(())
 }
 
-/// When the owner corrects or praises Claude, vote on the dream-made rules that
-/// session was shown.
-///
-/// A fire is recorded only once a rule's text was handed over, so the session's
-/// own fired records are exactly what it saw; there is no time window. Each
-/// (session, intention, rating) is voted once, however many times the owner
-/// repeats themselves. Only interactive sessions vote: a known headless
-/// entrypoint never does, and an absent one (an older hook) can only match
-/// fires from a session that passed SessionStart's own filter.
 /// Words that carry no topic in a chat prompt, on top of the rule-order words.
 const PROMPT_FILLER_WORDS: &[&str] = &[
     "please", "again", "like", "want", "need", "okay", "thanks", "going", "doing", "think",
@@ -245,6 +230,15 @@ fn touches_prompt(message: &str, prompt_words: &[String]) -> bool {
     shared.len() >= 2
 }
 
+/// When the owner corrects or praises Claude, vote on the dream-made rules that
+/// session was shown.
+///
+/// A fire is recorded only once a rule's text was handed over, so the session's
+/// own fired records are exactly what it saw; there is no time window. Each
+/// (session, intention, rating) is voted once, however many times the owner
+/// repeats themselves. Only interactive sessions vote: a known headless
+/// entrypoint never does, and an absent one (an older hook) can only match
+/// fires from a session that passed SessionStart's own filter.
 fn vote_on_surfaced_intentions(
     store: &Store,
     session_id: Option<&str>,
@@ -336,31 +330,18 @@ fn vote_on_surfaced_intentions(
     Ok(voted)
 }
 
-/// Compose the markdown briefing the hook echoes into Claude's context
-/// at session start.
-///
-/// SessionStart carries no message text (only a timestamp), so we can
-/// only surface context-free signal:
-///   1. Broadcast intentions — `Trigger::Time` entries where the
-///      `after` gate has passed and `keywords` is empty. Context-gated
-///      intentions (Event/Context triggers) need the first user prompt
-///      to match against and are deferred until we can hook
-///      UserPromptSubmit.
-///   2. Reasoning patterns from the latest introspection report —
-///      recent strengths, weaknesses, and common assumptions.
-///
-/// Returns an empty string when nothing is worth surfacing. An empty
-/// body is the correct no-op signal for the shell hook — it writes
-/// nothing into Claude's context.
 #[cfg(test)]
 fn build_session_start_response(store: &Store, cwd: Option<&str>) -> (String, Vec<String>, bool) {
     build_session_start_response_for(store, cwd, None, true)
 }
 
-/// The session-start briefing. With `record`, the shown intentions are
-/// counted as surfaced at once; the hook path passes false and records only
-/// after delivery.
-
+/// The briefing a new session starts with: the project's brief, the rules that
+/// apply to every session, and the habits the last introspection found. Empty
+/// when there is nothing to say, and then the hook adds nothing.
+///
+/// Rules about one kind of work are left out here and arrive with the prompt
+/// they are about (`rules_for_prompt`). With `record`, what is shown counts as
+/// surfaced at once; the hook path passes false and records after delivery.
 fn build_session_start_response_for(
     store: &Store,
     cwd: Option<&str>,
@@ -371,12 +352,8 @@ fn build_session_start_response_for(
     let mut surfaced_ids: Vec<String> = Vec::new();
     let mut has_introspection = false;
 
-    // ── 0. D6 — per-project brief if cwd provided and brief exists ──
+    // ── 1. Project brief ────────────────────────────────────
     if let Some(cwd_str) = cwd {
-        // We don't have a Config here, so build the module without one —
-        // generation needs config but read_for_cwd doesn't. Construct a
-        // minimal stand-in: pass the same Store; the read path doesn't
-        // touch config.
         let id = crate::modules::project_briefs::ProjectBriefsModule::encode_cwd(cwd_str);
         let path = store.path(&format!("dreams/project-briefs/{id}.md"));
         // A brief goes stale as the project moves; past two weeks it misleads.
@@ -393,13 +370,13 @@ fn build_session_start_response_for(
         }
     }
 
-    // ── 1. Broadcast intentions ─────────────────────────────
+    // ── 2. Broadcast intentions ─────────────────────────────
     if let Some((section, ids)) = broadcast_intentions_section_for(store, session_id, record) {
         sections.push(section);
         surfaced_ids = ids;
     }
 
-    // ── 2. Introspection patterns ───────────────────────────
+    // ── 3. Introspection patterns ───────────────────────────
     if let Some(section) = introspection_patterns_section(store) {
         sections.push(section);
         has_introspection = true;
@@ -415,16 +392,6 @@ fn build_session_start_response_for(
     (out, surfaced_ids, has_introspection)
 }
 
-/// Surface active intentions from the registry into the session briefing.
-///
-/// Includes both broadcast-ready (Time triggers with no keywords) and
-/// Context-trigger intentions. Context triggers are behavioral rules
-/// derived from dream insights — they don't need keyword matching against
-/// a specific message because they apply broadly to session behavior.
-/// Surfacing them here closes the dream→session feedback loop.
-///
-/// Each surfaced intention gets its fire_count incremented and a
-/// FiredRecord logged so we can track engagement.
 /// Serializes the registry read-modify-write below. Each socket connection
 /// runs on its own task, so simultaneous session starts used to race on
 /// one shared tmp file and lose fire counts.
@@ -681,6 +648,8 @@ fn rules_for_prompt(
     (lines.join("\n"), ids)
 }
 
+/// The rules every session gets at its start: those that wait for a time, not for
+/// a kind of work. Returns the section and the ids in it.
 fn broadcast_intentions_section_for(
     store: &Store,
     session_id: Option<&str>,
