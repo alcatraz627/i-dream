@@ -51,6 +51,20 @@ bash scripts/install.sh      # build, install and restart the service
 
 Never copy a build over `~/.local/bin/i-dream` by hand. macOS kills a signed program that was overwritten in place, and the install script avoids that. The rest is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
+Where to start when something looks wrong:
+
+| What looks wrong | Start at |
+|---|---|
+| A rule from a dream fits the prompt badly, or a correction counts against the wrong rule | `rules_for_prompt` and `vote_on_surfaced_intentions` in `src/hook_server.rs` |
+| A hint, nudge or hold (`[i-dream:…]`) fires at the wrong time | its pattern, in `i-dream promotions`; then `src/at_action.rs` |
+| Upkeep did not run while you were away | `should_consolidate` in `src/daemon.rs` |
+| The nightly paid parts did not run, or ran while paused | `src/paid_work.rs`, `src/pause.rs` |
+| A night spent more than its budget | `run_extractors` in `src/daemon.rs` |
+| Weekly counts of a mistake are off | `slug_trends` in `src/reflect.rs` |
+| The text of a record is cut short | `clip` in `src/reader/evidence.rs` |
+| The same pattern is stored twice | `normalize_pattern` in `src/modules/dreaming.rs` |
+| A health row is red but all is well | `src/verify.rs` |
+
 ## What is in this folder
 
 | Folder | Holds |
