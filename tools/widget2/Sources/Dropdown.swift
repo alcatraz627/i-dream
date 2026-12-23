@@ -138,13 +138,13 @@ struct DropdownView: View {
                         Text(h.title).font(F.hero).foregroundStyle(P.fg)
                             .fixedSize(horizontal: false, vertical: true)
                         if checking { Busy(text: h.sub) }
-                        else { Text(h.sub).font(F.heroSub).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true) }
+                        else if !h.sub.isEmpty { Text(h.sub).font(F.heroSub).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
             }
             .buttonStyle(LitButton(pad: 5, radius: 10))
             .menuStop(pad: 5, radius: 10) { model.open(h.dive) }
-            .hint(r.mood.sentence, help)
+            .hint(h.fact ?? "Open \(h.dive.pane.title)", help)
             Spacer(minLength: 4)
             Button { model.open(Dive(pane: .flow)) } label: { WeekOfDreams(cycles: r.cycles, now: r.now) }
                 .buttonStyle(LitButton(pad: 5, radius: 8))
@@ -162,16 +162,13 @@ struct DropdownView: View {
 
     /// What waits on the owner, then what is broken or worth a look. Not drawn when there is nothing.
     @ViewBuilder private func attention(_ r: Record) -> some View {
-        let rows = r.you + r.system
+        // The headline says a single stop whole; a row under it would say it again.
+        let rows = r.you + (r.system.filter { $0.sev == .bad }.count == 1 ? r.system.filter { $0.sev != .bad } : r.system)
         if !rows.isEmpty || model.verifyError != nil || !r.checks.isEmpty {
             MenuCard {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                     if i > 0 { CardLine() }
                     attentionRow(row)
-                }
-                if !r.failingOutcomes.isEmpty {
-                    CardLine()
-                    cardNote("Next check \(r.nextRecheck.map { whenText($0, r.now) } ?? "at the next run")")
                 }
                 if model.verifyError != nil {
                     if !rows.isEmpty { CardLine() }
@@ -214,7 +211,7 @@ struct DropdownView: View {
                     .hint([row.ageNote, absoluteTime(age: age, now: r_now)].compactMap { $0 }.joined(separator: " "), help, rest: "Open \(row.dive.pane.title)") }
             }
         }
-        .onHover { help.text = $0 ? "Open \(row.dive.pane.title)" : "" }
+        .onHover { help.text = $0 ? row.fact ?? "Open \(row.dive.pane.title)" : "" }
     }
 
     private var r_now: Date { model.record?.now ?? Date() }
@@ -258,8 +255,7 @@ struct DropdownView: View {
         let findings = r.findings.filter { $0.week == r.runs.first?.week }.count
         return MenuCard {
             HStack(spacing: 0) {
-                figure(r.sources.count, "sources", dead > 0 ? "\(dead) dead" : stale > 0 ? "\(stale) stale" : "all fresh",
-                       dead > 0 ? .bad : stale > 0 ? .warn : .none, Dive(pane: .ledger), "\(r.eventsTotal.formatted()) events in 28 days")
+                figure(r.sources.count, "sources", dead + stale > 0 ? "\(dead + stale) quiet" : "all fresh", .none, Dive(pane: .ledger), "\(r.eventsTotal.formatted()) events in 28 days")
                 Rectangle().fill(P.hair).frame(width: 1).padding(.vertical, 10.sp)
                 figure(findings, findings == 1 ? "finding" : "findings", "last review", .none, Dive(pane: .reader),
                        "Weekly review \(r.runs.first?.week ?? "not run yet"), \(ageText(parseDate(r.runs.first?.at).map { r.now.timeIntervalSince($0) })) ago")
@@ -690,35 +686,38 @@ private struct MenuFooter: View {
     }
 }
 
-/// The menu's top line: how i-dream is, and where a click on it goes.
+/// The menu's top line: the issue in a few words, where to look under it, and where a click goes.
+/// The colour says how bad it is, so the words never do.
 struct Headline {
     var title: String, sub: String, sev: Sev, icon: String, dive: Dive
-    init(_ title: String, _ sub: String, _ sev: Sev, _ icon: String, _ dive: Dive) {
-        (self.title, self.sub, self.sev, self.icon, self.dive) = (title, sub, sev, icon, dive)
+    var fact: String? = nil
+    init(_ title: String, _ sub: String, _ sev: Sev, _ icon: String, _ dive: Dive, fact: String? = nil) {
+        (self.title, self.sub, self.sev, self.icon, self.dive, self.fact) = (title, sub, sev, icon, dive, fact)
     }
     var tint: Color { sev == .ok || sev == .none ? P.violet : P.sev(sev) }
 }
 
 extension AppModel {
+    /// One row by its own name and place; several by their count, with their names under it.
+    static func named(_ rows: [Row], _ sev: Sev, _ many: String, _ icon: String) -> Headline? {
+        guard let first = rows.first else { return nil }
+        return rows.count == 1 ? Headline(first.title, first.detail, sev, icon, first.dive, fact: first.fact)
+            : Headline("\(rows.count) \(many)", rows.map(\.title).joined(separator: ", "), sev, icon, first.dive)
+    }
+
     /// How i-dream is, in one line, worst first.
     func headline(_ r: Record) -> Headline {
-        let bad = r.system.filter { $0.sev == .bad }
-        let look = r.system.filter { $0.sev == .warn }
-        if !r.daemonRunning { return Headline("Not running", "No cycles until it starts", .bad, "moon.zzz.fill", Dive(pane: .flow)) }
-        if let first = bad.first {
-            return Headline("\(plural(bad.count, "thing")) broken", r.awaitingItems > 0 ? "\(plural(r.awaitingItems, "item")) for you too" : "Details below", .bad, "exclamationmark.triangle.fill", first.dive)
-        }
+        if !r.daemonRunning { return Headline("Not running", "i-dream start", .bad, "moon.zzz.fill", Dive(pane: .flow)) }
+        if let h = Self.named(r.system.filter { $0.sev == .bad }, .bad, "parts stopped", "exclamationmark.triangle.fill") { return h }
         if r.awaitingItems > 0 {
-            return Headline("\(plural(r.awaitingItems, "item")) for you", "On the weekly page", .wait, "tray.full.fill", Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")))
+            return Headline("\(plural(r.awaitingItems, "item")) for you", "Weekly page", .wait, "tray.full.fill", Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")))
         }
-        if let paused = r.paused { return Headline("Paused", paused.isEmpty ? "In Switchboard" : paused, .none, "pause.fill", Dive(pane: .flow)) }
-        if let first = look.first {
-            return Headline("\(plural(look.count, "thing")) to look at", "Nothing is broken", .warn, "eye.fill", first.dive)
-        }
+        if let paused = r.paused { return Headline("Paused", paused.isEmpty ? "Switchboard" : paused, .none, "pause.fill", Dive(pane: .flow)) }
+        if let h = Self.named(r.system.filter { $0.sev == .warn }, .warn, "jobs off", "calendar.badge.exclamationmark") { return h }
         if r.outcomes == nil {
-            if verifying { return Headline("Checking", "Nothing so far", .none, "moon.stars.fill", Dive(pane: .flow)) }
-            if verifyError != nil { return Headline("Not checked", "The checks did not run", .warn, "questionmark", Dive(pane: .flow)) }
+            if verifying { return Headline("Checking", "", .none, "moon.stars.fill", Dive(pane: .flow)) }
+            if verifyError != nil { return Headline("Not checked", "", .warn, "questionmark", Dive(pane: .flow), fact: verifyError) }
         }
-        return Headline("All is well", "Nothing needs you", .ok, "moon.stars.fill", Dive(pane: .flow))
+        return Headline("All is well", "", .ok, "moon.stars.fill", Dive(pane: .flow))
     }
 }

@@ -67,7 +67,7 @@ enum Probe {
             let res = Runner.run(lm, ["see", file.path, "--ocr"], timeout: 90)
             let text = String(decoding: res.out, as: UTF8.self).lowercased()
             // The headline says what waits, what is broken, or that nothing does.
-            let seen = text.contains("for you") || text.contains("nothing needs you") || text.contains("nothing is broken") || text.contains("broken")
+            let seen = text.contains(mdl.headline(mdl.record!).title.lowercased().prefix(12))
             log.append(seen ? "PASS dropdown 540 \(name): the headline is on screen without scrolling"
                             : "FAIL dropdown 540 \(name): no headline in the first 540 pt (read: \(text.replacingOccurrences(of: "\n", with: " ").prefix(160)))")
         }
@@ -222,16 +222,42 @@ enum Probe {
                 s.daily_run!.ours = run.ours.map { var j = $0; j.state = "done"; return j }
                 s.jobs = s.jobs.map { var j = $0; j.last_outcome = "failed"; return j }
             }.record!
-            let otherRow = other.system.first { $0.id == "daily-others" }
-            log.append(otherRow?.sev == .warn && !daily(other).isEmpty && daily(other).allSatisfy { $0.lastFailed && $0.failedOutside }
-                       ? "PASS state: another tool's failure is amber in System and in the schedule" : "FAIL state: another tool's failure reads as i-dream's")
+            let otherRow = other.quiet.first { $0.id == "daily-others" }
+            log.append(otherRow?.sev == .warn && !other.system.contains { $0.id == "daily-others" } && !daily(other).isEmpty && daily(other).allSatisfy { $0.lastFailed && $0.failedOutside }
+                       ? "PASS state: another tool's failure is an amber note, and amber in the schedule" : "FAIL state: another tool's failure reads as i-dream's")
             let own = shown("daily-read-failed") { s in
                 s.daily_run!.failed = ["i-dream's daily read"]
                 s.daily_run!.ours = run.ours.map { var j = $0; if j.name == "idream-daily" { j.state = "failed"; j.reason = "exit 1" }; return j }
                 s.jobs = s.jobs.map { var j = $0; j.last_outcome = "failed"; return j }
             }.record!
-            log.append(own.system.contains { $0.id == "daily-read" && $0.sev == .bad } && own.mood.sev == .bad && !daily(own).contains { $0.failedOutside }
-                       ? "PASS state: a failed daily read is red in System, the health word and the schedule" : "FAIL state: a failed daily read is not red everywhere")
+            log.append(own.system.contains { $0.id == "daily-read" && $0.sev == .bad } && own.statusSev == .bad && !daily(own).contains { $0.failedOutside }
+                       ? "PASS state: a failed daily read is red in System, the menu bar and the schedule" : "FAIL state: a failed daily read is not red everywhere")
+        }
+
+        // Every check made to fail on its own: only a stop may be red, and the headline is the issue and where to look.
+        if let v = verify {
+            func words(_ s: String) -> Int { s.split(separator: " ").count }
+            var wrong: [String] = []
+            for c in v.checks {
+                for sort in [c.meaning, "chore"] {
+                    var one = v
+                    one.checks = v.checks.map { var x = $0; x.verdict = x.row == c.row ? "fail" : "pass"; if x.row == c.row { x.meaning = sort }; return x }
+                    let x = AppModel(); x.defaults = m.defaults
+                    var quiet = status; quiet.reader.awaiting = []
+                    var rq = reader; rq.state.pending_pages = []
+                    x.record = RecordBuilder.build(status: quiet, reader: rq, now: now, fetchedAt: now, lastLook: m.lastLook, verify: one)
+                    let r = x.record!, h = x.headline(r), stop = sort == "stopped"
+                    if (r.statusSev == .bad) != stop { wrong.append("\(c.row) as \(sort ?? "?"): red is \(r.statusSev == .bad)") }
+                    if stop, words(h.title) > 5 || words(h.sub) > 3 || h.sub.isEmpty || h.title == "All is well" { wrong.append("\(c.row): \"\(h.title)\" / \"\(h.sub)\"") }
+                    if !stop, h.sev == .bad || h.sev == .warn { wrong.append("\(c.row) as \(sort ?? "?"): headline \"\(h.title)\"") }
+                    if c.row == "cycle-ran" || c.row == "gate-replay", sort == c.meaning {
+                        render(HoverCard(model: x), appearance, out.appendingPathComponent("alarm-card-\(c.row)-\(tag).png"), width: 290)
+                        render(DropdownView(model: x, height: DropdownView.height), appearance, out.appendingPathComponent("alarm-menu-\(c.row)-\(tag).png"))
+                    }
+                }
+            }
+            log.append(wrong.isEmpty && v.checks.contains { $0.meaning == "stopped" } ? "PASS alarms: \(v.checks.count) checks failed one by one, red for a stop only, issue and place in the headline"
+                       : "FAIL alarms: \(wrong.joined(separator: "; "))")
         }
 
         // Search everything: every kind in the index is found by its id, and
@@ -740,8 +766,15 @@ enum Probe {
         var rq = r; rq.state.pending_pages = []
         var broken = s
         if let i = broken.lanes.lanes.firstIndex(where: { $0.lane == "atone" }) {
-            broken.lanes.lanes[i].status = "red"; broken.lanes.lanes[i].reason = "signal missing (demo)"; broken.lanes.lanes[i].producer_age_s = 9 * 86400
+            broken.lanes.lanes[i].status = "red"; broken.lanes.lanes[i].reason = "unread (demo)"; broken.lanes.lanes[i].consumer_state = "stale"
         }
+        // Nine days without a new entry: quiet, and nothing is wrong.
+        var silent = quiet
+        if let i = silent.lanes.lanes.firstIndex(where: { $0.lane == "atone" }) {
+            silent.lanes.lanes[i].status = "red"; silent.lanes.lanes[i].reason = "signal missing (demo)"; silent.lanes.lanes[i].producer_age_s = 9 * 86400
+        }
+        let still = RecordBuilder.build(status: silent, reader: rq, now: now, fetchedAt: at, lastLook: nil)
+        log.append((still.statusSev != .bad && still.quiet.contains { $0.id == "src-atone" } ? "PASS" : "FAIL") + " silent source: a note, no red")
         var retired = s
         if let i = retired.lanes.lanes.firstIndex(where: { $0.lane == "sessions-domain" }) {
             retired.lanes.lanes[i].consumer_state = "retired"
@@ -768,7 +801,7 @@ enum Probe {
                 log.append("\(excluded ? "PASS" : "FAIL") retired: sessions-domain leaves the totals (\(rec.eventsTotal) events counted) and sits under retired; status dot \(rec.statusSev == .bad ? "red" : "not red")")
             }
             if name == "broken" {
-                log.append("\(m.record!.statusSev == .bad ? "PASS" : "FAIL") broken: a dead live lane turns the status dot red; title \(StatusFace.title(m.record, reading: m.reading).string.trimmingCharacters(in: .whitespaces))")
+                log.append("\(m.record!.statusSev == .bad ? "PASS" : "FAIL") broken: a source i-dream stopped reading turns the status dot red; title \(StatusFace.title(m.record, reading: m.reading).string.trimmingCharacters(in: .whitespaces))")
             }
         }
         let m = AppModel(); m.defaults = suite; m.openLogEnabled = false

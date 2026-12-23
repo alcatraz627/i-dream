@@ -107,6 +107,8 @@ struct Source: Identifiable {
         guard let c = cadence, c > 0, let w = writtenAge else { return false }
         return w > 2 * c
     }
+    /// i-dream has stopped reading it. A source nobody writes to is only quiet.
+    var notRead = false
 }
 
 /// A row in the dropdown's You, System or Quiet group. Every row is a dive.
@@ -122,6 +124,8 @@ struct Row: Identifiable {
     var url: URL?
     var dive: Dive
     var dim = false
+    /// What was measured, shown on a hover. The row itself says the issue and where to look.
+    var fact: String? = nil
 }
 
 /// One scheduled job: what it does, when it last ran, when it runs next.
@@ -509,20 +513,12 @@ struct Record {
     }
     /// "16 done · 7 open · 4 rejected", or empty when nothing was filed.
     var filedStatusLine: String { filedByStatus.map { "\($0.count) \($0.status)" }.joined(separator: " · ") }
-    /// i-dream's health in one word. Everything that says how it is doing (the
-    /// word, its dot, the menu bar dot, the tide) comes from here, so two of
-    /// them can never disagree.
+    /// Everything that says how i-dream is doing (the headline, the menu bar dot, the
+    /// widget) counts these rows, so two of them can never disagree.
     var broken: Int { system.filter { $0.sev == .bad }.count }
-    var mood: (word: String, sentence: String, sev: Sev) {
-        if let paused, broken == 0 {
-            return ("paused", "Paused in Switchboard" + (paused.isEmpty ? "" : " · " + paused), awaitingItems > 0 ? .wait : .none)
-        }
-        let n = (awaitingItems > 0 ? 2 : 0) + count(.stale) + broken * 3
-        let w = n >= 6 ? "troubled" : n >= 3 ? "restless" : n >= 1 ? "settled" : "calm"
-        let s = "\(broken) broken · \(plural(awaitingItems, "item")) waiting on you · \(plural(count(.stale), "stale source")) · \(plural(retired.count, "retired source"))"
-        return (w, s, broken > 0 ? .bad : awaitingItems > 0 ? .wait : count(.stale) > 0 ? .warn : .ok)
-    }
     var failingOutcomes: [VerifyDoc.Check] { (outcomes ?? []).filter { $0.verdict == "fail" } }
+    /// The failing checks that mean i-dream no longer does its job. The rest are chores and weak results.
+    var stoppedOutcomes: [VerifyDoc.Check] { failingOutcomes.filter { $0.meaning == "stopped" } }
     var statusSev: Sev { broken > 0 ? .bad : awaitingItems > 0 ? .wait : .none }
 }
 
@@ -594,12 +590,14 @@ enum RecordBuilder {
             else if l.status == "red" { health = .dead }
             else if l.status == "yellow" { health = .stale }
             else { health = .fresh }
+            // Red covers two things: i-dream not reading it, and nobody writing to it. Only the first is a fault.
+            let notRead = health == .dead && ["never", "stale"].contains(l.consumer_state)
             byName[name] = Source(
                 id: name, icon: domainIcon(name), health: health, reason: l.reason,
                 consumer: l.consumer == "" ? l.consumer_state : "\(l.consumer) (\(l.consumer_state))",
                 writtenAge: l.producer_age_s, readAge: l.consumer_age_s,
                 cadence: l.consumer_state == "on-demand" ? nil : l.cadence_hours * 3600, events: nil, path: streamPath[name],
-                fix: health == .dead || health == .stale ? fixHint(l) : nil, isLane: true, isDomain: false)
+                fix: health == .dead || health == .stale ? fixHint(l) : nil, isLane: true, isDomain: false, notRead: notRead)
             order.append(name)
         }
         let reconAge = parseDate(r.state.last_recon).map { now.timeIntervalSince($0) }
@@ -792,7 +790,7 @@ enum RecordBuilder {
         rec.you = youRows(rec)
         rec.logRow = logRow(s, now: now)
         rec.system = systemRows(rec, status: s)
-        rec.quiet = quietRows(rec)
+        rec.quiet = upkeepRows(rec, status: s) + quietRows(rec)
         rec.checks = checks(rec, status: s, reader: r)
         if let ll = lastLook { rec.since.changes = changes(rec, since: ll, status: s) }
         return rec
@@ -885,17 +883,17 @@ enum RecordBuilder {
     /// the reader's own error, then the scheduler's failed run, then age.
     static func weeklyBroken(status s: StatusDoc) -> (title: String, detail: String, at: Date?)? {
         if let f = s.reader.weekly_failure {
-            return ("The weekly review failed", f.error, parseDate(f.at))
+            return ("Weekly review failed", f.error, parseDate(f.at))
         }
         if let j = s.jobs.first(where: { $0.label.hasSuffix("reader-weekly") }), j.last_outcome == "failed" {
-            return ("The weekly review's last run failed",
+            return ("Weekly review failed",
                     "exit \(j.last_exit ?? 0) · next try \(humanSchedule(j.schedule))", parseDate(j.last_run))
         }
         if let j = s.daily_run?.ours.first(where: { $0.name == "idream-weekly" }), j.state == "failed" {
             return ("Weekly page failed", j.reason, parseDate(j.started))
         }
         if s.reader.weekly_overdue == true {
-            return ("The weekly review is overdue", "no page in over 8 days", parseDate(s.reader.last_weekly))
+            return ("Weekly review overdue", "no page in over 8 days", parseDate(s.reader.last_weekly))
         }
         return nil
     }
@@ -945,36 +943,35 @@ enum RecordBuilder {
         return rows
     }
 
-    /// Each outcome row in plain words, with the pane that shows what it is about.
-    static func outcomeText(_ row: String) -> (title: String, dive: Dive) {
-        switch row {
-        case "cycle-ran": ("No recent daily read", Dive(pane: .runs))
+    /// A failing check as the issue in a few words, and the pane to look at.
+    static func outcomeText(_ c: VerifyDoc.Check) -> (title: String, dive: Dive) {
+        let (title, dive): (String, Dive) = switch c.row {
+        case "cycle-ran": ("Daily read didn't run", Dive(pane: .runs))
         case "extractors-ok": ("Daily read incomplete", Dive(pane: .runs))
         case "cycle-budget": ("Daily read over budget", Dive(pane: .runs))
         case "idle-cycle": ("Upkeep stopped", Dive(pane: .runs))
         case "sws-patterns": ("No patterns found", Dive(pane: .patterns))
         case "rem-associations": ("No links found", Dive(pane: .patterns))
         case "wake-insights": ("No new insights", Dive(pane: .insights))
-        case "ingest-queue": ("Queue not moving", Dive(pane: .ledger, scope: .source("ingest-queue")))
-        case "metacog-calls": ("Metacog not working", Dive(pane: .ledger, scope: .source("metacog")))
+        case "ingest-queue": ("Queue stuck", Dive(pane: .ledger, scope: .source("ingest-queue")))
+        case "metacog-calls": ("Metacog stopped", Dive(pane: .ledger, scope: .source("metacog")))
         case "nudge-delivery": ("Nudges not arriving", Dive(pane: .hints))
         case "hint-delivery": ("Hints not arriving", Dive(pane: .hints))
         case "delivery-agrees": ("Delivery counts disagree", Dive(pane: .hints))
-        case "firing-scan": ("Hint checks stopped", Dive(pane: .hints))
-        case "reader-answered": ("Weekly page unanswered", Dive(pane: .reader))
-        case "weekly-ran": ("No recent weekly review", Dive(pane: .reader))
-        case "rules-ready": ("No rules or briefs for sessions", Dive(pane: .insights))
-        case "effect": ("Fixes show no clear effect", Dive(pane: .landing))
+        case "firing-scan": ("Hint scan behind", Dive(pane: .hints))
+        case "weekly-ran": ("No weekly review", Dive(pane: .reader))
+        case "rules-ready": ("No rules for sessions", Dive(pane: .insights))
+        case "effect": ("Fixes show no effect", Dive(pane: .landing))
         case "fixes-built": ("Accepted fixes unbuilt", Dive(pane: .landing))
-        case "gate-replay": ("Gates not proven", Dive(pane: .gates))
-        case "class-count": ("Corrections not counted lately", Dive(pane: .gates))
-        case "note-test": ("Note test over, result not read", Dive(pane: .hints))
-        default: ("Check failing: \(row.replacingOccurrences(of: "-", with: " "))", Dive(pane: .flow))
+        case "gate-replay": ("Reply checks untested", Dive(pane: .gates))
+        case "class-count": ("Corrections uncounted", Dive(pane: .gates))
+        case "note-test": ("Note test unread", Dive(pane: .hints))
+        default: (c.row.replacingOccurrences(of: "-", with: " "), Dive(pane: .flow))
         }
+        return (c.title ?? title, dive)
     }
 
-    /// Today's errors in the daemon's log. They read as broken while the last is under an hour
-    /// old; a burst that ended moves to Quiet, so one bad minute does not colour the whole day.
+    /// Today's errors in the daemon's log. A note, never an alarm: when an error stops something, its check goes red.
     static func logRow(_ s: StatusDoc, now: Date) -> Row? {
         guard let log = s.log, log.error_count > 0 else { return nil }
         // "2026-12-22T00:20:05.162575Z ERROR Socket accept failed: ..."
@@ -983,75 +980,47 @@ enum RecordBuilder {
         let text = (parts.count == 3 && at != nil ? parts[2] : (log.last_error ?? log.file))
             .replacingOccurrences(of: "Socket accept failed", with: "Sessions could not connect")
             .replacingOccurrences(of: #" ?\(os error \d+\)"#, with: "", options: .regularExpression)
-        let age = at.map { now.timeIntervalSince($0) }
-        let recent = (age ?? 0) < 3600
-        return Row(id: "log", icon: "xmark.octagon", title: recent ? "Daemon errors" : "Earlier daemon errors",
-                   detail: "\(text) · \(log.error_count) \(at.map { Calendar.current.isDate($0, inSameDayAs: now) } ?? true ? "today" : "that day")", sev: recent ? .bad : .none,
-                   age: age, ageNote: "last", dive: Dive(pane: .flow))
+        let today = at.map { Calendar.current.isDate($0, inSameDayAs: now) } ?? true
+        return Row(id: "log", icon: "text.alignleft", title: "Daemon errors", detail: "\(log.error_count) \(today ? "today" : "that day")", sev: .none,
+                   age: at.map { now.timeIntervalSince($0) }, ageNote: "last", dive: Dive(pane: .flow), fact: text)
     }
 
+    /// What has stopped. Each row is the issue in a few words, with the pane to look at under it;
+    /// a chore, a weak result or a quiet source is a note instead (`quietRows`).
     static func systemRows(_ r: Record, status s: StatusDoc) -> [Row] {
         var rows: [Row] = []
+        func stopped(_ id: String, _ title: String, _ dive: Dive, _ fact: String, icon: String = "exclamationmark.triangle", sev: Sev = .bad,
+                     age: TimeInterval? = nil, ageNote: String? = nil) {
+            rows.append(Row(id: id, icon: icon, title: title, detail: dive.pane.title, sev: sev, age: age, ageNote: ageNote, dive: dive, fact: fact))
+        }
         if let w = r.weeklyBroken {
-            rows.append(Row(id: "weekly", icon: "exclamationmark.triangle", title: w.title, detail: w.detail,
-                            sev: .bad, age: w.at.map { r.now.timeIntervalSince($0) }, ageNote: "since",
-                            dive: Dive(pane: .reader)))
+            stopped("weekly", w.title, Dive(pane: .reader), w.detail, age: w.at.map { r.now.timeIntervalSince($0) }, ageNote: "since")
         }
         if !r.daemonRunning {
-            rows.append(Row(id: "daemon", icon: "moon.zzz", title: "The daemon is \(r.daemonWord)",
-                            detail: "no cycles run until it starts: i-dream start", sev: .bad,
-                            age: r.lastCycle.map { r.now.timeIntervalSince($0) }, ageNote: "last cycle",
-                            dive: Dive(pane: .flow)))
+            rows.append(Row(id: "daemon", icon: "moon.zzz", title: "Daemon \(r.daemonWord)", detail: "i-dream start", sev: .bad,
+                            age: r.lastCycle.map { r.now.timeIntervalSince($0) }, ageNote: "last cycle", dive: Dive(pane: .flow)))
         }
         // Nothing i-dream does is late or stopped while the owner has it paused.
         if let paused = r.paused {
             rows.append(Row(id: "paused", icon: "pause.circle", title: "Paused",
                             detail: paused.isEmpty ? "Switchboard" : "\(paused) · Switchboard", sev: .none, dive: Dive(pane: .flow)))
-            if let row = r.logRow, row.sev == .bad { rows.append(row) }
             return rows
         }
-        // A failing outcome that names a dead source says the same thing twice;
-        // the source row carries the age and the fix, so it alone is shown.
-        let deadIds = Set(r.dead.map(\.id))
-        // When outcomes are re-judged is said once, in the System note
-        // (Record.nextRecheck), not on every red row.
         // A failed run has its own row, with its reason and time; its check would say it again.
         let dailyFailed = s.daily_run?.ours.contains { $0.name == "idream-daily" && $0.state == "failed" } == true
         let said = Set((dailyFailed ? ["extractors-ok"] : []) + (r.weeklyBroken != nil ? ["weekly-ran"] : []))
-        for c in r.failingOutcomes where !deadIds.contains(c.row) && !said.contains(c.row) {
-            let (title, dive) = outcomeText(c.row)
-            rows.append(Row(id: "outcome-" + c.row, icon: "exclamationmark.triangle", title: title,
-                            detail: c.detail.replacingOccurrences(of: "(s)", with: "s"), sev: .bad, dive: dive))
+        for c in r.stoppedOutcomes where !said.contains(c.row) {
+            let (title, dive) = outcomeText(c)
+            stopped("outcome-" + c.row, title, dive, c.detail.replacingOccurrences(of: "(s)", with: "s"))
         }
-        for src in r.dead {
-            rows.append(Row(id: "src-" + src.id, icon: src.icon, title: "\(src.id) is dead", detail: src.fix ?? src.reason,
-                            sev: .bad, age: src.writtenAge, ageNote: "written", dive: Dive(pane: .ledger, scope: .source(src.id))))
+        for src in r.sources where src.notRead && !rows.contains(where: { $0.dive.scope == .source(src.id) }) {
+            stopped("src-" + src.id, "\(src.id) not read", Dive(pane: .ledger, scope: .source(src.id)), src.fix ?? src.reason, icon: src.icon,
+                    age: src.readAge, ageNote: "read")
         }
-        for src in r.sources where src.health == .stale {
-            rows.append(Row(id: "src-" + src.id, icon: src.icon, title: "\(src.id) is stale", detail: src.fix ?? src.reason,
-                            sev: .warn, age: src.writtenAge, ageNote: "written", dive: Dive(pane: .ledger, scope: .source(src.id))))
-        }
-        if let held = r.weeklyHeldSince {
-            rows.append(Row(id: "held", icon: "clock.badge.exclamationmark", title: "The weekly reader run is held by the usage gate",
-                            detail: "the daily recon retries it within 48 hours", sev: .warn,
-                            age: r.now.timeIntervalSince(held), ageNote: "held", dive: Dive(pane: .reader)))
-        }
-        if let row = r.logRow, row.sev == .bad { rows.append(row) }
-        // The installed build is newer than the running daemon: a real fault.
-        // Source newer than the build is a change in progress, and goes under Quiet.
-        if s.build?.daemon_stale == true {
-            rows.append(Row(id: "build", icon: "hammer", title: "Daemon is on the previous build",
-                            detail: "Restart the daemon to load the new one: i-dream service start", sev: .warn, dive: Dive(pane: .flow)))
-        }
-        // i-dream's daily read is its own to answer for; the daily run's other jobs get one line together.
+        // i-dream's daily read is its own to answer for; the daily run's other jobs are a note.
         if let j = s.daily_run?.ours.first(where: { $0.name == "idream-daily" }), j.state == "failed" {
-            rows.append(Row(id: "daily-read", icon: "calendar.badge.exclamationmark", title: "Daily read failed", detail: j.reason, sev: .bad,
-                            age: parseDate(j.started).map { r.now.timeIntervalSince($0) }, ageNote: "started", dive: Dive(pane: .runs)))
-        }
-        let others = (s.daily_run?.failed ?? []).filter { !$0.hasPrefix("i-dream's") }
-        if !others.isEmpty {
-            rows.append(Row(id: "daily-others", icon: "calendar.badge.exclamationmark", title: "Failed in the daily run: \(others.joined(separator: ", "))",
-                            detail: "outside i-dream, retried at the next run", sev: .warn, dive: Dive(pane: .runs)))
+            stopped("daily-read", "Daily read failed", Dive(pane: .runs), j.reason, icon: "calendar.badge.exclamationmark",
+                    age: parseDate(j.started).map { r.now.timeIntervalSince($0) }, ageNote: "started")
         }
         // The weekly job's failure already has its own row above, and the daily
         // run's slots are judged by what is still failed, not by the first pass.
@@ -1059,9 +1028,38 @@ enum RecordBuilder {
             let failed = j.runner != nil ? j.last_outcome == "failed" : (j.loaded && (j.last_exit ?? 0) != 0)
             let missing = j.runner == nil && !j.loaded
             guard failed || missing else { continue }
-            rows.append(Row(id: "job-" + j.label, icon: "calendar.badge.exclamationmark",
-                            title: missing ? "\(j.label) is not scheduled" : "\(j.label) last run failed (exit \(j.last_exit ?? 0))",
-                            detail: humanSchedule(j.schedule), sev: .warn, dive: Dive(pane: .flow)))
+            let title = r.jobs.first { $0.name == j.name }?.title ?? j.label
+            stopped("job-" + j.label, "\(title) \(missing ? "not scheduled" : "failed")", Dive(pane: .runs),
+                    missing ? j.label : "exit \(j.last_exit ?? 0) · \(humanSchedule(j.schedule))", icon: "calendar.badge.exclamationmark", sev: .warn)
+        }
+        return rows
+    }
+
+    /// Chores an agent owes, weak results and quiet sources: in the menu's notes, never in red.
+    static func upkeepRows(_ r: Record, status s: StatusDoc) -> [Row] {
+        guard r.paused == nil else { return [] }
+        var rows: [Row] = []
+        // The menu says whether fixes work on a line of its own, and counts a waiting page as the owner's.
+        for c in r.failingOutcomes where !["stopped", "owner"].contains(c.meaning ?? "") && c.row != "effect" {
+            let (title, dive) = outcomeText(c)
+            rows.append(Row(id: "outcome-" + c.row, icon: c.meaning == "result" ? "chart.bar" : "wrench.adjustable", title: title,
+                            detail: dive.pane.title, sev: .none, dive: dive, fact: c.detail.replacingOccurrences(of: "(s)", with: "s")))
+        }
+        for src in r.sources where [.dead, .stale].contains(src.health) && !src.notRead && src.id != "ingest-queue" {
+            rows.append(Row(id: "src-" + src.id, icon: src.icon, title: "\(src.id) quiet", detail: Pane.ledger.title, sev: .none,
+                            age: src.writtenAge, ageNote: "written", dive: Dive(pane: .ledger, scope: .source(src.id)), fact: src.reason))
+        }
+        if let held = r.weeklyHeldSince {
+            rows.append(Row(id: "held", icon: "clock", title: "Weekly review waiting on usage", detail: Pane.reader.title, sev: .none,
+                            age: r.now.timeIntervalSince(held), ageNote: "held", dive: Dive(pane: .reader)))
+        }
+        if s.build?.daemon_stale == true {
+            rows.append(Row(id: "build", icon: "hammer", title: "Daemon on the old build", detail: "i-dream service start", sev: .none, dive: Dive(pane: .flow)))
+        }
+        let others = (s.daily_run?.failed ?? []).filter { !$0.hasPrefix("i-dream's") }
+        if !others.isEmpty {
+            rows.append(Row(id: "daily-others", icon: "calendar.badge.exclamationmark", title: "Failed: \(others.joined(separator: ", "))",
+                            detail: "Not i-dream", sev: .warn, dive: Dive(pane: .runs)))
         }
         return rows
     }
@@ -1076,10 +1074,10 @@ enum RecordBuilder {
                             age: e.last.map { r.now.timeIntervalSince($0) }, ageNote: "last",
                             dive: Dive(pane: .landing, scope: .slug(e.slug))))
         }
-        if let row = r.logRow, row.sev != .bad { rows.append(row) }
+        if let row = r.logRow { rows.append(row) }
         if r.sourceAhead {
-            rows.append(Row(id: "source-ahead", icon: "hammer", title: "A change to i-dream is in progress",
-                            detail: "its source is newer than the installed build; the next install brings it in. Nothing for you to do.",
+            rows.append(Row(id: "source-ahead", icon: "hammer", title: "Newer source, not installed",
+                            detail: Pane.flow.title,
                             sev: .none, dive: Dive(pane: .flow), dim: true))
         }
         let fresh = r.count(.fresh)

@@ -81,9 +81,7 @@ enum StatusFace {
                      + (r.lastProductive.map { ", " + absoluteTime($0) } ?? "")]
         if !r.since.unseen.isEmpty { parts.insert("\(plural(r.since.unseen.count, "change")) since you last looked", at: 0) }
         if r.awaitingItems > 0 { parts.append("\(plural(r.awaitingItems, "item")) waiting on you") }
-        if r.broken > 0 { parts.append("\(r.broken) broken") }
-        // The source's id and its raw reason belong in the Ledger pane, not a tooltip.
-        if !r.dead.isEmpty { parts.append("\(plural(r.dead.count, "source")) stopped sending") }
+        parts += r.system.filter { $0.sev == .bad && $0.id != "daemon" }.map(\.title)
         if !r.daemonRunning {
             parts.append("daemon \(r.daemonWord)")
             parts.append("last cycle \(ageText(r.lastCycle.map { r.now.timeIntervalSince($0) })) ago")

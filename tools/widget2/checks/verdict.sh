@@ -7,14 +7,13 @@
 # screen's own "You" text, so a misleading glance can agree with itself. This
 # check asks a question the screen does not answer for it: is the system
 # healthy or broken? The truth comes from `i-dream verify --json`, not from the
-# picture: broken when any row failed, healthy when none did (a row that is
-# "unknown" was never measured, so it is neither). A dropdown that reads
-# healthy while a row fails, or broken while every row holds, fails here.
+# picture: broken when a row failed that means a part has stopped, healthy when
+# none did. A failed chore or weak result is not a stop, and a panel that reads
+# broken over one fails here.
 #
-# The question adds "A count of 0 means none" because the dropdown always prints
-# a "0 broken" counter, and the small model otherwise answered "broken" off the
-# word alone on a panel with nothing broken. It names no verdict and says
-# nothing about this system, so the screen still has to carry the answer.
+# The question adds "A count of 0 means none" because a small model otherwise
+# answers "broken" off a zero count. It names no verdict and says nothing about
+# this system, so the screen still has to carry the answer.
 #
 # Three reads, majority wins, because one small-model read flips on the same
 # image. Exit status is the number of FAIL lines, or 1 if the check cannot run.
@@ -29,7 +28,7 @@ if [ ! -f "$verify" ]; then
     echo "FAIL verdict: $verify is missing"
     exit 1
 fi
-failing="$(jq '[.checks[] | select(.verdict == "fail")] | length' "$verify")"
+failing="$(jq '[.checks[] | select(.verdict == "fail" and .meaning == "stopped")] | length' "$verify")"
 truth="healthy"
 if [ "$failing" -gt 0 ]; then truth="broken"; fi
 bad=0
@@ -50,9 +49,9 @@ for img in "$@"; do
     if [ "$broken" -gt "$healthy" ]; then got="broken"; fi
     if [ "$healthy" -gt "$broken" ]; then got="healthy"; fi
     if [ "$got" = "$truth" ]; then
-        echo "PASS verdict-$name: verify has $failing failing row(s), so $truth; the panel read \"$answer\""
+        echo "PASS verdict-$name: $failing part(s) stopped, so $truth; the panel read \"$answer\""
     else
-        echo "FAIL verdict-$name: verify has $failing failing row(s), so $truth; the panel read $got (\"$answer\")"
+        echo "FAIL verdict-$name: $failing part(s) stopped, so $truth; the panel read $got (\"$answer\")"
         bad=$((bad + 1))
     fi
 done

@@ -165,9 +165,9 @@ final class WindowDoc {
         var verify: Any = NSNull()
         if let o = r?.outcomes, !o.isEmpty {
             let pass = o.filter { $0.verdict == "pass" }.count
-            let failing = o.filter { $0.verdict == "fail" }.count
-            // A row that cannot be measured yet is not a fault.
-            verify = ["pass": pass, "total": o.count, "text": failing == 0 ? "nothing broken" : "\(plural(failing, "check")) failing",
+            // A chore, a weak result and a row that cannot be measured yet are not faults.
+            let failing = r?.stoppedOutcomes.count ?? 0
+            verify = ["pass": pass, "total": o.count, "text": failing == 0 ? "nothing stopped" : "\(failing) stopped",
                       "sev": failing == 0 ? "ok" : "bad"]
         }
         let attention: [[String: Any]] = r.map { rec in
@@ -183,7 +183,7 @@ final class WindowDoc {
             "verify": verify,
             "attention": attention,
             // The menu's red rows, each with the pane that explains it.
-            "broken": (r?.system ?? []).filter { $0.sev == .bad }.map { ["title": $0.title, "detail": $0.detail, "dive": diveDict($0.dive)] as [String: Any] },
+            "broken": (r?.system ?? []).filter { $0.sev == .bad }.map { ["title": $0.title, "detail": $0.fact ?? $0.detail, "dive": diveDict($0.dive)] as [String: Any] },
             "lastSearch": last,
             "panes": Pane.allCases.map { ["id": $0.rawValue, "title": $0.title,
                                           "key": Pane.work.firstIndex(of: $0).map { "⌘\($0 + 1)" } ?? NSNull()] as [String: Any] },
@@ -658,7 +658,7 @@ extension Record {
     func attention(_ p: Pane) -> Sev? {
         if !brokenRows(p).isEmpty { return .bad }
         switch p {
-        case .ledger: return !dead.isEmpty ? .bad : count(.stale) > 0 ? .warn : nil
+        case .ledger: return sources.contains(where: \.notRead) ? .bad : nil
         case .reader: return awaitingItems > 0 ? .wait : nil
         case .landing: return effects.contains { $0.gateCandidate } ? .wait : nil
         case .changes: return since.unseen.isEmpty ? nil : .wait
@@ -677,7 +677,7 @@ extension Record {
         let broken = brokenRows(p)
         if !broken.isEmpty { return broken.map(\.title).joined(separator: ", ") }
         switch p {
-        case .ledger: return !dead.isEmpty ? plural(dead.count, "dead source") : "\(plural(count(.stale), "stale source"))"
+        case .ledger: return sources.filter(\.notRead).map { "\($0.id) not read" }.joined(separator: ", ")
         case .reader: return "\(plural(awaitingItems, "item")) waiting on you"
         case .landing: return plural(effects.filter(\.gateCandidate).count, "gate candidate")
         case .changes: return plural(since.unseen.count, "unseen change")

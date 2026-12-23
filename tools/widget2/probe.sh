@@ -46,14 +46,14 @@ ocr() {
 }
 # First look: a local vision model ($0, on this Mac) reads each dropdown as a
 # newcomer would. Its answer must agree with the dropdown's own You section:
-# "nothing needs you" means a newcomer should conclude there is nothing to
+# "All is well" means a newcomer should conclude there is nothing to
 # do. A red row that reads as a chore for the owner fails here.
 if command -v lm >/dev/null; then
   for shot in dropdown-dark dropdown-light dropdown-inprogress-dark dropdown-inprogress-light; do
     ap="$shot"
     img="$OUT/$shot.png"
     expect="ACTION"
-    if timeout 90 lm see "$img" --ocr < /dev/null | tr '\n' ' ' | tr -s ' ' | rg -qi "nothing (waits on|needs) you"; then expect="NOTHING"; fi
+    if timeout 90 lm see "$img" --ocr < /dev/null | tr '\n' ' ' | tr -s ' ' | rg -qi "all is well"; then expect="NOTHING"; fi
     # Three reads, majority wins: one small-model read flips on the same image.
     votes_nothing=0
     answer=""

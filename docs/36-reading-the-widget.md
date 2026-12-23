@@ -14,8 +14,8 @@ Everything on screen is one of these stages, with how fresh it is.
 
 ## What you actually do
 
-1. **Tuesday: answer the weekly page.** The menu bar shows an amber dot and a count when a page waits on you, even while something else is broken. Open it, untick fixes you don't want, add a note where you have an opinion, Submit. Untouched items count as agreed. Notes travel with the proposal.
-2. **When something is red, open it once.** The menu names each broken thing in plain words, and a click opens the pane that explains it. The same words stand at the top of that pane.
+1. **Tuesday: answer the weekly page.** The menu bar shows an amber dot and a count when a page waits on you, even while a part has stopped. Open it, untick fixes you don't want, add a note where you have an opinion, Submit. Untouched items count as agreed. Notes travel with the proposal.
+2. **When it is red, a part of i-dream has stopped.** The menu says which, with the pane to look at under it. A click opens that pane. Nothing else is ever red.
 3. **Nothing else is required.** The daily read and the weekly page run on their own, inside the gcc daily run. Hints reach your interactive sessions as `[i-dream:xxxx]` lines.
 
 ## The menu (the two-second view)
@@ -24,20 +24,20 @@ It opens with the answer and keeps the machinery below it. Resting on the icon s
 
 | Part | What it tells you |
 |---|---|
-| Headline | One line, worst first: broken, for you, paused, to look at, or all is well. The week's dreaming stands beside it, a bar a day |
-| Needs someone | The weekly page when one waits, and anything broken, each opening the pane that explains it. Not drawn when there is nothing |
+| Headline | The issue in a few words and where to look: what has stopped, what waits for you, paused, or all is well. The week's dreaming stands beside it, a bar a day |
+| Needs someone | The weekly page when one waits, and each part that has stopped when there are several. Not drawn when there is nothing |
 | New since | What changed since you last looked. Point at one for its cause |
 | Sources, findings, fixes | What i-dream holds; each number opens its pane |
 | Do fixes work | Mistakes that came up less in the two weeks after a fix, beside mistakes that never had one. Mistakes fade on their own, so only the gap between the two bars counts for a fix |
 | Runs on its own | The daily run, its second try and the Tuesday run. **Run early** asks first, because those jobs spend your Claude usage. Open a row for its command and log |
-| Notes | Things worth knowing that need nothing from you: a rising mistake with no gate, an error burst that has ended, a build in progress |
+| Notes | What needs nothing from you: chores an agent owes, quiet sources, a rising mistake with no gate, errors in the log, a build in progress |
 
 ## The dashboard (the minutes view)
 
-Open it from the menu's footer, or with `i-dream dashboard`. Its look is yours to pick in Settings: Librarium, Star Atlas, Survey or Culture, each in dark and light. A dot in the sidebar marks a pane with something broken (red) or waiting (amber).
+Open it from the menu's footer, or with `i-dream dashboard`. Its look is yours to pick in Settings: Librarium, Star Atlas, Survey or Culture, each in dark and light. A dot in the sidebar marks a pane with a stopped part (red) or waiting (amber).
 
-- **Flow** is home. Chips beside the title name what is broken. Below them stand the loop's seven stages with counts and ages, the week's cycles, the latest cycle in words, and the first findings with where each one went.
-- **Ledger** lists every input source, with when it was last written and last read. Use it only when something is red or stale.
+- **Flow** is home. Chips beside the title name what has stopped. Below them stand the loop's seven stages with counts and ages, the week's cycles, the latest cycle in words, and the first findings with where each one went.
+- **Ledger** lists every input source, with when it was last written and last read. Use it when a source is red or quiet.
 - **Patterns** is the pattern map. Point at a category to light its region; click a pattern to read it. It is i-dream's working memory, not something you need to act on.
 - **Reader** holds past weekly runs and their evidence. Use it when you want to know why a finding appeared.
 - **Landing** is the long answer to "is any of this working": the two bars, how many mistakes were recorded each week, every named finding and where it landed, and a table of every mistake with last week against this week. The weekly moves follow how much was recorded, so read them against those bars.

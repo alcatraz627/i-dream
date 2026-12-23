@@ -40,7 +40,20 @@ So the rule here is:
 | `fixes-built` | no accepted fix has waited over 30 days to be built | weekly runs and proposals | no |
 | `gate-replay` | each gate blocks the corrected replies of its kind, in a replay newer than the gate | the gate replay summary, hook files | no |
 | `class-count` | corrections were counted by kind in the last 35 days | the monthly count | no |
-| `note-test` | a note test is still running; once over it is red until `scripts/note-test.py judge` has read it. No row when there is no test | the test's settings and log | no |
+| `note-test` | a note test is still running; once over it fails until `scripts/note-test.py judge` has read it. No row when there is no test | the test's settings and log | no |
+
+### What a failing row means
+
+Each row in `verify --json` carries a `meaning`, set in one list in `src/verify.rs`. Only the first may turn the menu red.
+
+| Meaning | A failing row says | Rows |
+|---|---|---|
+| `stopped` | a part of i-dream no longer does its job | the cycle, delivery and weekly rows, `rules-ready`, `ingest-queue`, `metacog-calls` |
+| `chore` | an agent owes some upkeep | `gate-replay`, `class-count`, `note-test`, `fixes-built`, `cycle-budget`, `delivery-agrees`, `firing-scan` |
+| `result` | everything ran and the outcome is weak | `effect`, and `gate-replay` when a gate missed a case |
+| `owner` | it waits on you, and the menu already counts it | `reader-answered` |
+
+After 14 days without a measurement, a `stopped` row fails as a `chore`: unknown is not stopped. A new row without a meaning fails its test.
 
 `verify` also reports three supporting rows. `delivery-agrees` checks that the firing ledger and the transcripts agree on what was delivered. `firing-scan` checks that the firing ledger judged at least three quarters of what was shown more than two days ago. `metacog-calls` checks that metacog still runs and never sent an empty call: it fails after three daily reads with no call, not counting reads that found no new session, and is left out when metacog is switched off.
 
@@ -89,7 +102,7 @@ The count of fixes accepted and not built is the one `fixes-built` judges. Rejec
 - **`gate-replay`** reads `i-dream/gate-replay/summary.json`, written by `scripts/gate-replay/replay_cases.py`. That script runs each real Stop gate over the replies that drew a correction. The row fails when a gate blocked fewer of its kind than there were, when the replay is over 35 days old, and when one of its gates changed after it ran. A gate's change is the time on its script file, so a change in a file the script loads is not seen. To refresh it after a gate changes, run `scripts/gate-replay/rerun.sh`; it replays the same cases and clean sessions as the first run.
 - **`class-count`** reads `i-dream/class-count/latest.json`, written by `scripts/gate-replay/class_count.py` from cases two readers both judged real. A count that found no cases reads as missing.
 
-Nothing runs the replay or the count on a schedule. Both are run by hand, about monthly, so either row turning red after 35 days, or `gate-replay` after a gate changes, means that run is due, not that something broke.
+Nothing runs the replay or the count on a schedule. Both are run by hand, about monthly, so either row failing after 35 days, or `gate-replay` after a gate changes, means that run is due. The menu shows it as a note.
 
 ### The brake judges a review on what was built
 

@@ -7,7 +7,7 @@ struct NightState: Codable, Equatable {
     /// The menu's own headline and the line under it.
     var word: String
     var sub = ""
-    /// 0 well, 1 to look at, 2 broken, 3 waiting for you, 4 paused.
+    /// 0 well, 1 a job is off, 2 a part has stopped, 3 waiting for you, 4 paused.
     var level = 0
     /// The next job to run, and when.
     var next: String?

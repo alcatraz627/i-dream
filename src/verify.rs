@@ -41,17 +41,52 @@ pub enum Verdict {
     Unknown,
 }
 
+/// What a failing row means for the owner, which decides how loudly it is shown.
+/// Only `Stopped` may turn the menu red: an overdue chore shown as "broken"
+/// teaches them to ignore the one that is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Meaning {
+    /// A part of i-dream no longer does its job.
+    Stopped,
+    /// Upkeep an agent owes, such as a test to run again.
+    Chore,
+    /// Everything ran, and what came out is weak.
+    Result,
+    /// It waits on the owner, and the menu already counts it as theirs.
+    Owner,
+}
+
+/// Every row's meaning. A new row must be added here, or its test fails.
+fn meaning(row: &str) -> Option<Meaning> {
+    Some(match row {
+        "cycle-ran" | "extractors-ok" | "idle-cycle" | "weekly-ran" | "sws-patterns" | "rem-associations"
+        | "wake-insights" | "ingest-queue" | "metacog-calls" | "nudge-delivery" | "hint-delivery" | "rules-ready" => {
+            Meaning::Stopped
+        }
+        "gate-replay" | "class-count" | "note-test" | "firing-scan" | "delivery-agrees" | "cycle-budget"
+        | "fixes-built" | "journal-readable" => Meaning::Chore,
+        "effect" => Meaning::Result,
+        "reader-answered" => Meaning::Owner,
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Check {
     pub row: &'static str,
     pub verdict: Verdict,
+    pub meaning: Meaning,
     /// What was measured, in words a person can act on.
     pub detail: String,
+    /// The issue in a few words, where the row's own name for it is too general.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl Check {
     fn new(row: &'static str, verdict: Verdict, detail: impl Into<String>) -> Self {
-        Check { row, verdict, detail: detail.into() }
+        Check { row, verdict, meaning: meaning(row).unwrap_or(Meaning::Chore), detail: detail.into(), title: None }
     }
 }
 
@@ -517,12 +552,13 @@ pub fn firing_scan_check(shown: usize, judged: usize) -> Check {
 
 /// Delivery rows: did live nudges and hints actually reach a session?
 /// `delivered` holds the 8-hex id prefixes found in hook attachment records;
-/// `None` means the transcripts could not be read, which is UNKNOWN, not FAIL.
+/// `None` means there was nothing to look in: the transcripts could not be read,
+/// or no session ran in the window. That is UNKNOWN, not FAIL.
 pub fn delivery_checks(items: &[Intervention], delivered: Option<&HashSet<String>>) -> Vec<Check> {
     let Some(delivered) = delivered else {
         return ["nudge-delivery", "hint-delivery"]
             .into_iter()
-            .map(|r| Check::new(r, Verdict::Unknown, "session transcripts could not be read"))
+            .map(|r| Check::new(r, Verdict::Unknown, "no session transcript to read in the window"))
             .collect();
     };
     let row = |name: &'static str, form: &str| {
@@ -747,7 +783,17 @@ pub fn gate_replay_check(
     if missed.is_empty() {
         return Check::new("gate-replay", Verdict::Pass, format!("every gate caught its corrected replies ({} kind(s), replay {age}d old)", rows.len()));
     }
-    Check::new("gate-replay", Verdict::Fail, format!("gates missed corrected replies: {}", missed.join(", ")))
+    let (class, caught, cases) = rows.iter().find(|(_, caught, cases)| caught < cases).expect("a missed kind");
+    let check = match class.as_str() {
+        "halted-or-waited" => "Halt check",
+        "unverified-done" => "Done check",
+        _ => "Reply check",
+    };
+    Check {
+        meaning: Meaning::Result,
+        title: Some(format!("{check} missed {} of {cases}", cases - caught)),
+        ..Check::new("gate-replay", Verdict::Fail, format!("gates missed corrected replies: {}", missed.join(", ")))
+    }
 }
 
 /// Is there a recent count of the owner's corrections by kind? It is the only
@@ -794,6 +840,10 @@ pub fn scan_delivered(projects: &Path, now: DateTime<Utc>) -> Option<HashSet<Str
                 fresh_files.push((meta.len(), p));
             }
         }
+    }
+    // A week away from the Mac is not a delivery that failed.
+    if fresh_files.is_empty() {
+        return None;
     }
     // A week of transcripts runs to gigabytes and the menu waits on this, so a
     // few threads share it, largest file first.
@@ -1104,6 +1154,11 @@ pub fn age_unknowns(checks: &mut [Check], since: &mut BTreeMap<String, DateTime<
         if days > UNKNOWN_LIMIT_DAYS {
             c.verdict = Verdict::Fail;
             c.detail = format!("{}; not measurable for {days} days (limit {UNKNOWN_LIMIT_DAYS})", c.detail);
+            // Nobody knows that it stopped, only that nothing can tell. Finding out is an agent's job.
+            if c.meaning == Meaning::Stopped {
+                c.meaning = Meaning::Chore;
+                c.title = Some(format!("Not measurable: {}", c.row.replace('-', " ")));
+            }
         }
     }
 }
@@ -1241,6 +1296,7 @@ mod tests {
         let miss = gate_replay_check(Some(&summary(1, "2026-11-20T00:00:00Z")), |_| None, now);
         assert_eq!(miss.verdict, Verdict::Fail);
         assert!(miss.detail.contains("1 of 3"), "{}", miss.detail);
+        assert_eq!(miss.title.as_deref(), Some("Halt check missed 2 of 3"));
         assert_eq!(gate_replay_check(Some(&summary(3, "2026-09-01T00:00:00Z")), |_| None, now).verdict, Verdict::Fail, "a stale replay fails");
         let empty = serde_json::json!({"ts": "2026-11-20T00:00:00Z", "classes": []});
         assert_eq!(gate_replay_check(Some(&empty), |_| None, now).verdict, Verdict::Unknown, "a replay that judged nothing is not a pass");
@@ -1370,6 +1426,29 @@ mod tests {
         assert!(c.detail.contains("last 3 daily read"), "{}", c.detail);
         assert_eq!(metacog_calls_check(&[], &[read(2), read(1), read(0)], now).verdict, Verdict::Fail);
         assert_eq!(metacog_calls_check(&[], &[], now).verdict, Verdict::Unknown, "no call on file is not a pass");
+    }
+
+    #[test]
+    fn every_row_says_what_its_failure_means_and_only_a_stop_is_red() {
+        let source = include_str!("verify.rs").split("mod tests {").next().unwrap();
+        let named: Vec<&str> = source
+            .split("Check::new(")
+            .skip(1)
+            .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next())
+            .collect();
+        assert!(named.len() > 15, "the scan found only {} rows", named.len());
+        for row in named.into_iter().chain(["nudge-delivery", "hint-delivery", "weekly-ran", "cycle-ran", "wake-insights"]) {
+            assert!(meaning(row).is_some(), "{row} has no meaning");
+        }
+        for chore in ["gate-replay", "class-count", "note-test", "effect"] {
+            assert_ne!(meaning(chore), Some(Meaning::Stopped), "{chore}");
+        }
+        // A row nobody can measure has not been seen to stop.
+        let now: DateTime<Utc> = "2026-12-23T00:00:00Z".parse().unwrap();
+        let mut checks = vec![Check::new("cycle-ran", Verdict::Unknown, "no data")];
+        let mut since = BTreeMap::from([("cycle-ran".to_string(), now - Duration::days(30))]);
+        age_unknowns(&mut checks, &mut since, now);
+        assert_eq!((checks[0].verdict, checks[0].meaning), (Verdict::Fail, Meaning::Chore));
     }
 
     #[test]
@@ -1808,6 +1887,8 @@ mod tests {
         let found = scan_delivered(dir.path(), Utc::now()).unwrap();
         assert!(found.contains("feedf00d"), "{found:?}");
         assert!(scan_delivered(&dir.path().join("absent"), Utc::now()).is_none());
+        let away = tempfile::tempdir().unwrap();
+        assert!(scan_delivered(away.path(), Utc::now()).is_none(), "a week with no session is not a failed delivery");
     }
 
     /// A home whose daemon state is the daemon's own `DaemonState`, written the

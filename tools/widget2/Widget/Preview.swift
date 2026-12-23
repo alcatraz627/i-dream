@@ -11,10 +11,10 @@ struct Preview {
         let week = [(9, 14), (12, 15), (4, 13), (0, 0), (11, 12), (7, 16), (3, 5)].map { NightState.Night(useful: $0.0, all: $0.1) }
         let soon = Date().addingTimeInterval(3600 * 26)
         let all: [(String, NightState?)] = [
-            ("well", .init(word: "All is well", sub: "Nothing needs you", next: "Weekly page", nextAt: soon, week: week)),
-            ("you", .init(word: "6 items for you", sub: "On the weekly page", level: 3, next: "Nightly pass", nextAt: Date().addingTimeInterval(1500), week: week)),
-            ("broken", .init(word: "2 things broken", sub: "6 items for you too", level: 2, next: "Nightly pass", nextAt: soon, week: week)),
-            ("quiet", .init(word: "Paused", sub: "In Switchboard", level: 4, week: week.map { _ in .init(useful: 0, all: 0) })),
+            ("well", .init(word: "All is well", sub: "", next: "Weekly page", nextAt: soon, week: week)),
+            ("you", .init(word: "6 items for you", sub: "Weekly page", level: 3, next: "Nightly pass", nextAt: Date().addingTimeInterval(1500), week: week)),
+            ("broken", .init(word: "Queue stuck", sub: "Ledger", level: 2, next: "Nightly pass", nextAt: soon, week: week)),
+            ("quiet", .init(word: "Paused", sub: "Switchboard", level: 4, week: week.map { _ in .init(useful: 0, all: 0) })),
             ("none", nil),
         ]
         for (n, s) in all {

@@ -175,7 +175,12 @@ struct StatusDoc: Decodable {
 /// exits 1 when a row fails and still prints the whole document, so the
 /// widget reads stdout whatever the exit status.
 struct VerifyDoc: Decodable {
-    struct Check: Decodable { var row: String; var verdict: String; var detail: String }
+    struct Check: Decodable {
+        var row: String; var verdict: String; var detail: String
+        /// What failing means: stopped, chore, result or owner. Only "stopped" is ever red.
+        var meaning: String?
+        var title: String?
+    }
     var as_of: String
     var checks: [Check]
 }

@@ -245,10 +245,11 @@ struct HoverCard: View {
                     HeroTile(icon: h.icon, tint: h.tint)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(h.title).font(F.hero).foregroundStyle(P.fg)
-                        Text(h.sub).font(F.heroSub).foregroundStyle(P.fg2)
+                        if !h.sub.isEmpty { Text(h.sub).font(F.heroSub).foregroundStyle(P.fg2).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
-                let rows = (r.you + r.system).prefix(3)
+                // Only what the headline leaves out: a page that waits while something has stopped.
+                let rows = h.sev == .bad ? r.you : []
                 if !rows.isEmpty {
                     VStack(alignment: .leading, spacing: 5.sp) {
                         ForEach(Array(rows)) { row in
