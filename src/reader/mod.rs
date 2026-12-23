@@ -645,7 +645,7 @@ async fn run_weekly_inner(
         }
     }
 
-    if !force && let Some(reason) = crate::daemon::shared_usage_gate_closed() {
+    if !force && let Some(reason) = crate::paid_work::usage_gate_closed() {
         state.weekly_pending_since.get_or_insert(now);
         state.save()?;
         run.held_by_gate = Some(reason);
@@ -953,10 +953,7 @@ pub async fn daily(
     // The LLM extractors (dreaming, metacog, introspection) run here, once a
     // day and usage-gated, instead of in the daemon's idle cycle (ruling D9).
     // Each hold costs nothing and is retried by the daemon.
-    let hold = crate::daemon::shared_usage_gate_closed()
-        .map(|reason| format!("the usage gate is closed: {reason}"))
-        .or_else(crate::power::sleep_bound_reason);
-    let extracted = match hold {
+    let extracted = match crate::paid_work::held() {
         Some(reason) => {
             tracing::info!("extractors held: {reason}");
             ExtractorOutcome::Held(reason)

@@ -23,6 +23,7 @@ mod index;
 mod logging;
 mod modules;
 mod pin;
+mod paid_work;
 mod pause;
 mod power;
 mod reader;

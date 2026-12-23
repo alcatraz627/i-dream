@@ -379,7 +379,7 @@ impl Daemon {
         // The transcript-count limits only gate when the account-wide gate is
         // missing; the check still runs so status stays fresh.
         let over_local = self.check_usage_limit();
-        if over_local && !shared_usage_gate_script().exists() {
+        if over_local && !crate::paid_work::has_usage_gate() {
             warn!("Usage over warn threshold — skipping automatic consolidation cycle. Trigger manually to override.");
             self.cycle_in_progress.store(false, Ordering::SeqCst);
             return;
@@ -1312,39 +1312,6 @@ fn assistant_output_tokens(val: &serde_json::Value) -> u64 {
     .unwrap_or(0)
 }
 
-/// Where the account-wide usage gate lives. It holds paid work; where it is
-/// missing, the transcript-count limits in `[limits]` hold the daemon's cycle.
-fn shared_usage_gate_script() -> std::path::PathBuf {
-    usage_gate_script_in(&dirs::home_dir().unwrap_or_default())
-}
-
-fn usage_gate_script_in(home: &Path) -> std::path::PathBuf {
-    home.join(".claude/scripts/cron/usage-gate.sh")
-}
-
-/// Ask the account-wide usage gate whether background work may spend tokens.
-///
-/// The same gate the nightly residue review uses, so the daemon stands down
-/// when the owner's 5-hour or weekly window is nearly spent. Returns the gate's
-/// detail line when it is closed, `None` when open or when the gate script is
-/// missing or unreadable (a broken gate must not silently stop dreaming).
-pub(crate) fn shared_usage_gate_closed() -> Option<String> {
-    usage_gate_closed_in(&dirs::home_dir()?)
-}
-
-fn usage_gate_closed_in(home: &Path) -> Option<String> {
-    let script = usage_gate_script_in(home);
-    if !script.exists() {
-        return None;
-    }
-    let out = std::process::Command::new("bash").arg(&script).output().ok()?;
-    if out.status.code() == Some(1) {
-        let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        return Some(line.replace('\t', " "));
-    }
-    None
-}
-
 /// Parse a manifest cadence word into a period. Vocabulary in the wild:
 /// "daily", "weekly", "every-2-days" (plus "hourly"/"every-N-hours" for
 /// symmetry). Unknown values yield None — the caller warns and skips, so a
@@ -1766,21 +1733,19 @@ fn raise_file_limit() -> libc::rlim_t {
 }
 
 /// Whether the nightly run may be started again now. `since_last` is how long ago
-/// this daemon last started one. The questions that start a program come last.
+/// this daemon last started one.
 fn retry_is_due(
     home: &Path,
     retry: &crate::reader::ExtractorRetry,
     since_last: Option<Duration>,
-    asleep: impl FnOnce() -> bool,
+    held: impl FnOnce() -> Option<String>,
     now: DateTime<Utc>,
 ) -> bool {
     // The gcc daily run retries this job itself; a second retry here would pay twice.
     !crate::settings::daily_run_is_on_in(home)
         && now >= retry.not_before
         && since_last.is_none_or(|t| t >= EXTRACTOR_RETRY_SPACING)
-        && !asleep()
-        && usage_gate_closed_in(home).is_none()
-        && crate::pause::current(home).is_none()
+        && held().is_none()
 }
 
 /// Run the nightly job again if it was held back or failed, and the machine
@@ -1795,8 +1760,8 @@ fn retry_extractors_if_due(last_spawn: &mut Option<tokio::time::Instant>) {
         return;
     };
     let home = dirs::home_dir().unwrap_or_default();
-    let asleep = || crate::power::sleep_bound_reason().is_some();
-    if !retry_is_due(&home, &retry, last_spawn.map(|t| t.elapsed()), asleep, Utc::now()) {
+    let held = || crate::paid_work::held_unattended(&home);
+    if !retry_is_due(&home, &retry, last_spawn.map(|t| t.elapsed()), held, Utc::now()) {
         return;
     }
     let exe = match std::env::current_exe() {
@@ -2103,41 +2068,21 @@ timeout = "10s"
         assert_eq!(t.remaining(), 0);
     }
 
-    /// A home whose usage gate and pause answer as told, with the daily run off.
-    fn home_with(gate_open: bool, policy: &str) -> TempDir {
-        let home = TempDir::new().unwrap();
-        let cron = home.path().join(".claude/scripts/cron");
-        std::fs::create_dir_all(&cron).unwrap();
-        let exit = if gate_open { "exit 0" } else { "echo 'week nearly spent'\nexit 1" };
-        std::fs::write(cron.join("usage-gate.sh"), format!("{exit}\n")).unwrap();
-        crate::pause::fake_policy(home.path(), policy);
-        home
-    }
-
     #[test]
-    fn the_nightly_run_is_retried_only_when_nothing_holds_paid_work() {
+    fn the_nightly_run_is_retried_only_when_due_and_free_to_start() {
         let now = Utc::now();
         let retry = crate::reader::ExtractorRetry { since: now, not_before: now, failures: 1, reason: "held".into() };
-        let long_ago = Some(EXTRACTOR_RETRY_SPACING);
-        let free = home_with(true, "allow");
-        assert!(retry_is_due(free.path(), &retry, None, || false, now));
-        assert!(retry_is_due(free.path(), &retry, long_ago, || false, now));
-        assert!(!retry_is_due(free.path(), &retry, None, || true, now), "the Mac is about to sleep");
-        assert!(!retry_is_due(free.path(), &retry, Some(Duration::from_secs(60)), || false, now), "one was just started");
-        assert!(!retry_is_due(free.path(), &retry, None, || false, now - chrono::Duration::minutes(1)), "too early");
-        assert!(!retry_is_due(home_with(true, "block").path(), &retry, None, || false, now), "the owner paused i-dream");
-        assert!(!retry_is_due(home_with(false, "allow").path(), &retry, None, || false, now), "the usage gate is closed");
-        let daily = free.path().join(".claude/state/daily-run");
+        let home = TempDir::new().unwrap();
+        let free = || None;
+        assert!(retry_is_due(home.path(), &retry, None, free, now));
+        assert!(retry_is_due(home.path(), &retry, Some(EXTRACTOR_RETRY_SPACING), free, now));
+        assert!(!retry_is_due(home.path(), &retry, None, || Some("held".into()), now), "something holds paid work");
+        assert!(!retry_is_due(home.path(), &retry, Some(Duration::from_secs(60)), free, now), "one was just started");
+        assert!(!retry_is_due(home.path(), &retry, None, free, now - chrono::Duration::minutes(1)), "too early");
+        let daily = home.path().join(".claude/state/daily-run");
         std::fs::create_dir_all(&daily).unwrap();
         std::fs::write(daily.join("settings.json"), r#"{"on":true}"#).unwrap();
-        assert!(!retry_is_due(free.path(), &retry, None, || false, now), "the daily run retries it, so this would pay twice");
-    }
-
-    #[test]
-    fn a_closed_usage_gate_says_why_and_a_missing_one_holds_nothing() {
-        assert_eq!(usage_gate_closed_in(home_with(false, "allow").path()).as_deref(), Some("week nearly spent"));
-        assert_eq!(usage_gate_closed_in(home_with(true, "allow").path()), None);
-        assert_eq!(usage_gate_closed_in(TempDir::new().unwrap().path()), None);
+        assert!(!retry_is_due(home.path(), &retry, None, free, now), "the daily run retries it, so this would pay twice");
     }
 
     #[tokio::test]
