@@ -26,6 +26,10 @@ struct NightProvider: TimelineProvider {
     }
 }
 
+extension WidgetBrand {
+    static let app = WidgetBrand(name: "i-dream", tint: NightView.pale)
+}
+
 struct NightView: View {
     let family: WidgetFamily
     let entry: NightEntry
@@ -35,25 +39,21 @@ struct NightView: View {
         content
             .foregroundStyle(.white)
             .environment(\.colorScheme, .dark)
-            .containerBackground(for: .widget) { Sky.colors }
+            .widget(of: .app) { Sky.colors }
     }
 
     @ViewBuilder private var content: some View {
         if let s = entry.state {
-            ZStack(alignment: .topTrailing) {
-                Moon().fill(LinearGradient(colors: [Color(red: 0.96, green: 0.93, blue: 1), Self.pale], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 26, height: 26).shadow(color: Self.pale.opacity(0.6), radius: 7).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 5) {
-                        Image(systemName: symbol(s.level)).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint(s.level))
-                        Text(s.word).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                    }
-                    .padding(.trailing, 30)
-                    if family != .systemSmall, !s.sub.isEmpty { Text(s.sub).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).padding(.trailing, 30) }
-                    Sky(week: s.week, days: family != .systemSmall)
-                    if family == .systemSmall { next(s) } else {
-                        HStack(spacing: 8) { next(s); Spacer(minLength: 0); WidgetFoot(cost: entry.cost).fixedSize() }
-                    }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Image(systemName: symbol(s.level)).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint(s.level))
+                    Text(s.word).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .padding(.trailing, 24)
+                if family != .systemSmall, !s.sub.isEmpty { Text(s.sub).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).padding(.trailing, 24) }
+                Sky(week: s.week, days: family != .systemSmall)
+                if family == .systemSmall { next(s) } else {
+                    HStack(spacing: 8) { next(s); Spacer(minLength: 0); WidgetFoot(cost: entry.cost).fixedSize() }
                 }
             }
         } else {

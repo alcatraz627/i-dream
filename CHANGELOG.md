@@ -5,6 +5,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 ## [Unreleased]
 
 ### Added
+- The desktop widget has i-dream's icon in its top right corner, where the moon was, and its name in the last line, as every app's widget does now.
 - A two-week test of whether notes change anything: each hint and nudge stays unsaid in half of the sessions, and a model that cannot see which half reads what both did next. `scripts/note-test.py status` says how far it is.
 - The menu bar widget (`i-dream-bar`) has an app icon, shown in the Dock and the app switcher while the dashboard is open. The source is `tools/widget2/icon.svg`, built by `tools/widget2/make-icon.sh`.
 - `tools/widget2/AGENTS.md`, the setup guide for working on the widget.

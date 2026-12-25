@@ -19,6 +19,7 @@ W_ID=dev.i-dream.bar.widget
 W_NAME="i-dream"
 W_VERSION="${W_VERSION:-1.0}"
 W_WORK="${W_WORK:-${TMPDIR:-/tmp}/i-dream-widget}"
+W_ICON="${ROOT}/AppIcon.icns"
 W_READS=("/Library/Application Support/i-dream/widget/" "/Library/Application Support/sys-monitor/shared/")
 W_INTENTS=()
 W_SOURCES=("${ROOT}/Widget/NightWidget.swift" "${ROOT}/Widget/NightState.swift" "${KIT}/WidgetParts.swift" "${COST}")

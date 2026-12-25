@@ -70,46 +70,134 @@ struct WidgetButton<I: AppIntent>: View {
     }
 }
 
+/// Whose widget this is, said the same way in every app: the app's icon in the
+/// top right corner, a wash of its colour behind it, and its name in the last
+/// line where there is one. Grey desktops keep the icon's shape and the name.
+struct WidgetBrand {
+    let name: String
+    let tint: Color
+    /// The app's own touch: a drawing in the corner behind the icon, `room` in
+    /// size, from what its Settings banner shows. The kit fades it out. Where the
+    /// widget's own figures have the same shapes, keep it to the top 38 points.
+    var flair: ((inout GraphicsContext, CGSize) -> Void)?
+
+    static let room = CGSize(width: 150, height: 96), mark: CGFloat = 20
+
+    /// The app's icon, put beside the widget by build.sh.
+    static let icon: NSImage? = Bundle.main.url(forResource: "Brand", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+}
+
+private struct BrandKey: EnvironmentKey { static let defaultValue: String? = nil }
+extension EnvironmentValues {
+    /// The app's name inside a widget that has the mark in its corner.
+    var widgetBrand: String? { get { self[BrandKey.self] } set { self[BrandKey.self] = newValue } }
+}
+
+extension View {
+    /// Marks a widget as this app's and gives it its ground. Every widget ends with this one
+    /// in place of `containerBackground`.
+    func widget(of brand: WidgetBrand) -> some View { widget(of: brand) { Rectangle().fill(.fill.tertiary); WidgetWash(brand: brand) } }
+
+    /// The same for a widget whose whole ground is its own drawing.
+    func widget<G: View>(of brand: WidgetBrand, @ViewBuilder on ground: () -> G) -> some View {
+        let ground = ZStack { ground() }
+        return frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(alignment: .topTrailing) { WidgetMark(name: brand.name, tint: brand.tint) }
+            .environment(\.widgetBrand, brand.name)
+            .containerBackground(for: .widget) { ground }
+            #if WIDGET_PREVIEW
+            .background(ground.padding(-16))   // a picture leaves the container's own ground out
+            #endif
+    }
+}
+
+private struct WidgetMark: View {
+    let name: String, tint: Color
+    var body: some View {
+        if let icon = WidgetBrand.icon {
+            picture(icon).frame(width: WidgetBrand.mark, height: WidgetBrand.mark).shadow(color: tint.opacity(0.55), radius: 5)
+                .offset(x: 3, y: -3).accessibilityLabel(name)
+        }
+    }
+    @ViewBuilder private func picture(_ icon: NSImage) -> some View {
+        let image = Image(nsImage: icon).resizable()
+        if #available(macOS 15, *) { image.widgetAccentedRenderingMode(.fullColor) } else { image }
+    }
+}
+
+struct WidgetWash: View {
+    let brand: WidgetBrand
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            RadialGradient(colors: [brand.tint.opacity(0.26), .clear], center: .topTrailing, startRadius: 0, endRadius: 190)
+            if let flair = brand.flair {
+                Canvas { c, size in flair(&c, size) }
+                    .frame(width: WidgetBrand.room.width, height: WidgetBrand.room.height)
+                    .mask(RadialGradient(colors: [.black, .clear], center: .topTrailing, startRadius: 20, endRadius: 100))
+                    .opacity(0.5)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .accessibilityHidden(true)
+    }
+}
+
 /// The first line: the state in a word, and the time it was true, so an old
 /// widget says so itself.
 struct WidgetHead: View {
     let word: String
     let color: Color
     let at: Date?
+    @Environment(\.widgetBrand) private var brand
 
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 8, height: 8)
-            Text(word).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            // Smaller before cut, and two lines before either: a device's name is the point of some.
+            ViewThatFits(in: .horizontal) {
+                Text(word).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(word).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Text(word).font(.system(size: 11, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 2)
             if let at {
                 Text(at, style: .time).font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit().fixedSize()
             }
         }
+        .padding(.trailing, brand == nil ? 0 : WidgetBrand.mark + 2)
     }
 }
 
-/// The last line: what the app costs the Mac, its widget counted in. Absent
-/// when nobody measured it.
+/// The last line: whose widget it is, and what that app costs the Mac with its
+/// widget counted in. The cost is absent when nobody measured it, and the name
+/// where there is no room for both.
 struct WidgetFoot: View {
     let cost: AppCost?
-    /// Set where the widget shows its own app's name nowhere else.
-    var name: String?
+    @Environment(\.widgetBrand) private var brand
 
     var body: some View {
-        if let c = cost {
-            HStack(spacing: 4) {
-                if let name { Text(name).fontWeight(.medium).lineLimit(1) }
-                Spacer(minLength: 0)
-                Image(systemName: c.isHeavy ? "exclamationmark.triangle.fill" : "gauge.with.dots.needle.0percent")
-                    .foregroundStyle(c.isHeavy ? Color.orange : Color.secondary)
-                Text("\(AppCost.percent(c.day)) CPU").monospacedDigit().fixedSize()
-                if c.mem > 0 { Text("\(c.mem) MB").monospacedDigit().fixedSize() }
+        ViewThatFits(in: .horizontal) {
+            line(named: true)
+            line(named: false)
+        }
+        .font(.system(size: 9.5))
+        .foregroundStyle(.secondary)
+    }
+
+    private func line(named: Bool) -> some View {
+        HStack(spacing: 4) {
+            if named, let brand { Text(brand).fontWeight(.medium).fixedSize() }
+            Spacer(minLength: named ? 6 : 0)
+            if let c = cost {
+                HStack(spacing: 4) {
+                    Image(systemName: c.isHeavy ? "exclamationmark.triangle.fill" : "gauge.with.dots.needle.0percent")
+                        .foregroundStyle(c.isHeavy ? Color.orange : Color.secondary)
+                    Text("\(AppCost.percent(c.day)) CPU").monospacedDigit().fixedSize()
+                    if c.mem > 0 { Text("\(c.mem) MB").monospacedDigit().fixedSize() }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("This app used \(AppCost.percent(c.day)) of one core over the past day and \(c.mem) megabytes")
             }
-            .font(.system(size: 9.5))
-            .foregroundStyle(.secondary)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("This app used \(AppCost.percent(c.day)) of one core over the past day and \(c.mem) megabytes")
         }
     }
 }
