@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # residue-review.sh — the nightly residue audit (i-dream family, atone domain first).
 #
-# Reads each active session's transcript window, asks a headless subscription
-# claude to nominate atone-worthy moments, files them as SPECULATIVE atones
+# Reads what the owner said in each session and what it answered (residue_window.py),
+# asks a headless subscription claude to nominate atone-worthy moments, files them as SPECULATIVE atones
 # (~/.claude/scripts/atone-speculative.sh — never the kernel-locked real ledger),
 # and ipcs each session so its hinter starts bothering it until every nomination
 # is confirmed (real /atone filed) or refuted (evidence logged). Owner rulings
@@ -21,7 +21,7 @@
 #
 # Test overrides: RR_PEERS_JSON (file with claude-ipc peers output) · RR_WINDOW_START
 # (epoch) · RR_MODEL · RR_MAX_CHARS · RR_DRY=1 (build prompts, spawn nothing) ·
-# RR_STATE · RR_LOG.
+# RR_STATE · RR_LOG · RR_FINDINGS · RR_SPEC (the script that files a nomination).
 set -uo pipefail
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"  # launchd bare-PATH fix, probe-proven 2026-08-21
 command -v claude-ipc >/dev/null || { printf '%s FATAL: claude-ipc not on PATH; a silent empty roster reads as "no sessions"\n' "$(date -u +%FT%TZ)" >&2; exit 1; }
@@ -30,7 +30,12 @@ STATE="${RR_STATE:-$HOME/.claude/i-dream/residue-review.state}"
 LOG="${RR_LOG:-$HOME/.claude/i-dream/logs/residue-review.log}"
 MODEL="${RR_MODEL:-opus}"
 MAX_CHARS="${RR_MAX_CHARS:-35000}"
-SPEC="$HOME/.claude/scripts/atone-speculative.sh"
+SPEC="${RR_SPEC:-$HOME/.claude/scripts/atone-speculative.sh}"
+# Every nomination, the smaller ones that are not filed included. Named .log so
+# git in ~/.claude ignores it: it can quote private work.
+FINDINGS="${RR_FINDINGS:-$HOME/.claude/i-dream/logs/residue-findings.log}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SEEN="$(mktemp)"; trap 'rm -f "$SEEN"' EXIT
 RUN_ID="rr-$(date +%Y%m%d-%H%M)"
 mkdir -p "$(dirname "$STATE")" "$(dirname "$LOG")"
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" | tee -a "$LOG" >&2; }
@@ -100,51 +105,14 @@ audit_one() {
   [ -f "$transcript" ] || { log "$alias: no transcript at $transcript"; return 0; }
 
   local digest
-  digest=$(python3 - "$transcript" "$WINDOW_START" "$MAX_CHARS" <<'PY'
-import json, sys, datetime
-path, start, cap = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-out = []
-for line in open(path, errors="replace"):
-    try:
-        e = json.loads(line)
-    except json.JSONDecodeError:
-        continue
-    ts = e.get("timestamp") or ""
-    try:
-        t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
-    except (ValueError, TypeError):
-        continue
-    if t < start:
-        continue
-    m = e.get("message") or {}
-    role = m.get("role") or e.get("type") or ""
-    content = m.get("content")
-    texts = []
-    if isinstance(content, str):
-        texts.append(content)
-    elif isinstance(content, list):
-        for b in content:
-            if not isinstance(b, dict):
-                continue
-            if b.get("type") == "text":
-                texts.append(b.get("text", ""))
-            elif b.get("type") == "tool_use":
-                texts.append(f"[tool:{b.get('name')}] " + json.dumps(b.get("input", {}))[:300])
-            elif b.get("type") == "tool_result":
-                c = b.get("content")
-                s = c if isinstance(c, str) else json.dumps(c)[:300] if c else ""
-                texts.append(f"[result] {s[:300]}")
-    if texts:
-        out.append(f"--- {role} @ {ts}\n" + "\n".join(texts))
-blob = "\n".join(out)
-print(blob[-cap:])
-PY
-)
+  if ! digest=$(python3 "$HERE/residue_window.py" "$transcript" "$WINDOW_START" "$MAX_CHARS" 2>"$SEEN"); then
+    FAILED=$((FAILED+1)); log "$alias: the session could not be read: $(tail -n 1 "$SEEN")"; return 0
+  fi
   [ -z "$digest" ] && { log "$alias: empty window"; return 0; }
 
-  local prompt="You are the nightly residue auditor for a Claude Code fleet. Below is one session's transcript window (session alias: $alias). Find every instance that warrants an /atone: a mistake the agent made that a recorded correction ritual should capture. The account's recurring classes include: acting on literal wording over intent; claiming done/works/verified without running the changed path; asserting how a subsystem works without reading it; grep-scoping too narrowly before claiming absence; dense briefings where a direct answer was asked; scope creep past the request; verification against the agent's own criteria instead of the owner's. Nominate as many as the evidence warrants, and none it does not; an empty list is a valid answer. For each: cite the turn (the '--- role @ timestamp' header nearest the evidence), give a kebab-case slug (reuse one of these existing slugs when it fits; invent a new one only when none does: ${KNOWN_SLUGS}), and a severity (S1 minor, S2 real, S3 serious/recurring). Output ONLY a JSON array: [{\"slug\":\"...\",\"severity\":\"S2\",\"issue\":\"one sentence, concrete\",\"cite\":\"role @ timestamp\"}]
+  local prompt="You are the nightly residue auditor for a Claude Code fleet. Below are the owner's messages in one session (alias: $alias), each with the end of the reply before it and the start of the reply after it; any room left holds the end of the session. An owner message that corrects, repeats or complains is the strongest evidence of a mistake in the reply before it. Find every instance that warrants an /atone: a mistake the agent made that a recorded correction ritual should capture. The account's recurring classes include: acting on literal wording over intent; claiming done/works/verified without running the changed path; asserting how a subsystem works without reading it; grep-scoping too narrowly before claiming absence; dense briefings where a direct answer was asked; scope creep past the request; verification against the agent's own criteria instead of the owner's. Nominate as many as the evidence warrants, and none it does not; an empty list is a valid answer. For each: cite the turn (the '--- role @ timestamp' header nearest the evidence), give a kebab-case slug (reuse one of these existing slugs when it fits; invent a new one only when none does: ${KNOWN_SLUGS}), and a severity (S1 minor, S2 real, S3 serious/recurring). Output ONLY a JSON array: [{\"slug\":\"...\",\"severity\":\"S2\",\"issue\":\"one sentence, concrete\",\"cite\":\"role @ timestamp\"}]
 
-TRANSCRIPT WINDOW:
+THE SESSION:
 $digest"
 
   if [ "${RR_DRY:-0}" = "1" ]; then
@@ -174,18 +142,23 @@ $digest"
   # Owner ruling D7a (2026-09-18): file S3 only, and key the row by the session
   # uuid, not the lane alias. Alias-keyed rows were inherited by every successor
   # session in the project and became "should I file the deferred atones" asks.
-  local n=0
+  # A mistake the session already recorded itself is not put to it a second time.
+  local n=0 small=0 slug recorded
+  recorded=$(jq -r --arg s "$sid" 'select(.session_id == $s) | .slug // empty' "$HOME/.claude/atone/events.jsonl" 2>/dev/null)
   while IFS= read -r f; do
-    [ "$(printf '%s' "$f" | jq -r '.severity // "S2"')" = "S3" ] || continue
+    printf '%s' "$f" | jq -c --arg run "$RUN_ID" --arg s "$sid" '{run: $run, session: $s} + .' >> "$FINDINGS"
+    [ "$(printf '%s' "$f" | jq -r '.severity // "S2"')" = "S3" ] || { small=$((small+1)); continue; }
+    slug=$(printf '%s' "$f" | jq -r '.slug // "unslugged"')
+    rg -qxF -- "$slug" <<< "$recorded" && { log "$alias: $slug is already recorded by the session"; continue; }
     bash "$SPEC" add --session "$sid" \
-      --slug "$(printf '%s' "$f" | jq -r '.slug // "unslugged"')" \
+      --slug "$slug" \
       --severity "$(printf '%s' "$f" | jq -r '.severity // "S2"')" \
       --issue "$(printf '%s' "$f" | jq -r '.issue // "unstated"')" \
       --cite "$(printf '%s' "$f" | jq -r '.cite // "-"')" \
       --run "$RUN_ID" >/dev/null && n=$((n+1))
   done <<< "$findings"
-  FOUND=$((FOUND+n))
-  log "$alias: $n speculative atone(s) filed"
+  FOUND=$((FOUND+n)) SMALL=$((SMALL+small))
+  log "$alias: $n speculative atone(s) filed, $small smaller one(s) not filed ($(cat "$SEEN") read)"
 
   if [ "$n" -gt 0 ] && [ -z "$DAYS" ]; then
     claude-ipc register residue-review --service >/dev/null 2>&1 || true
@@ -195,7 +168,7 @@ $digest"
   fi
 }
 
-READ=0 FOUND=0 FAILED=0 HELD=""
+READ=0 FOUND=0 SMALL=0 FAILED=0 HELD=""
 while IFS=$'\t' read -r alias sid cwd; do
   [ -n "$HELD" ] && break
   audit_one "$alias" "$sid" "$cwd"
@@ -204,5 +177,5 @@ done <<< "$sessions"
 if [ -n "$HELD" ]; then meta ok held "$HELD"; exit 0; fi
 if [ "$FAILED" -gt 0 ]; then meta failed model_error "$FAILED of $(printf '%s\n' "$sessions" | rg -c .) model calls failed"; exit 1; fi
 date +%s > "$STATE"
-meta ok read "$READ sessions read, $FOUND serious mistakes put forward"
+meta ok read "$READ sessions read, $FOUND serious mistakes put forward, $SMALL smaller"
 log "run $RUN_ID complete"

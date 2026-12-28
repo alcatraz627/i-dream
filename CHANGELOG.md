@@ -56,6 +56,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - Four settings that did nothing: `[daemon] socket_path` and `log_level`, `journal_max_entries` and the introspection `sample_rate`. A config file that still holds them loads as before.
 
 ### Fixed
+- The daily mistake review reads what you said and the replies around it. It used to read only the end of each session, and filed nothing for twelve days.
 - A finding you decline stays off the weekly page for eight weeks, unless it is recorded as often again as it was before your answer.
 - A menu taller than the screen scrolls, and a click on the icon right after a click elsewhere opens it at once.
 - With large text, the page names in Settings stay whole.
