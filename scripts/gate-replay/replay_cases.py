@@ -204,6 +204,8 @@ def live_jobs(lines, upto):
 def run_gate(gate, turn, idx, run_dir, fallback_cwd, live=()):
     pairs = [(raw, obj) for _, raw, obj in turn]
     sid8, sid = rl.new_sid(idx)
+    # The ids repeat between runs, so a run that was stopped early leaves markers behind.
+    rl.cleanup_sid(sid8)
     slice_path = os.path.join(run_dir, f"slice-{sid8}.jsonl")
     with open(slice_path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(raw for raw, _ in pairs) + "\n")
