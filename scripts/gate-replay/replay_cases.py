@@ -217,6 +217,7 @@ def run_gate(gate, turn, idx, run_dir, fallback_cwd, live=()):
     # one case's block silences a later case that touches the same files.
     env = dict(os.environ, HOOK_TEST="1", PROSE_SMELL_ENFORCE="1",
                WARN_LOG_STORE=os.path.join(run_dir, "warn-events.jsonl"),
+               SOFT_RAIL_LOG=os.path.join(run_dir, "soft-rails.jsonl"),
                TUI_SMOKE_GATE_STATE=os.path.join(run_dir, "tui-smoke-%s" % sid8))
     try:
         proc = subprocess.run(gate["argv"], input=payload.encode(), stdout=subprocess.PIPE,
