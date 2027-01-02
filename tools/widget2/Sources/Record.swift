@@ -1038,7 +1038,7 @@ enum RecordBuilder {
             stopped("outcome-" + c.row, title, dive, c.detail.replacingOccurrences(of: "(s)", with: "s"))
         }
         for src in r.sources where src.notRead && !rows.contains(where: { $0.dive.scope == .source(src.id) }) {
-            stopped("src-" + src.id, "\(sourceWord(src.id)) not read",Dive(pane: .ledger, scope: .source(src.id)), src.fix ?? src.reason, icon: src.icon,
+            stopped("src-" + src.id, "\(sourceWord(src.id)) not read", Dive(pane: .ledger, scope: .source(src.id)), src.fix ?? src.reason, icon: src.icon,
                     age: src.readAge, ageNote: "read")
         }
         // i-dream's daily read is its own to answer for; the daily run's other jobs are a note.
