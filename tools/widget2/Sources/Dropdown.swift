@@ -154,8 +154,7 @@ struct DropdownView: View {
     }
 
     private func weekPhrase(_ r: Record) -> String {
-        let last = r.lastProductive.map { ", last \(ageText(r.now.timeIntervalSince($0))) ago" } ?? ""
-        return "\(plural(r.weekCycles.filter(\.produced).count, "useful cycle")) in 7 days\(last)"
+        "\(plural(r.weekCycles.filter(\.produced).count, "useful cycle")) in 7 days"
     }
 
     // MARK: what needs someone
@@ -481,13 +480,14 @@ struct DropdownView: View {
     @ViewBuilder private var emptyState: some View {
         switch model.reading {
         case .loading, .fresh, .stale: loadingSkeleton
-        case .unavailable(let why): standIn("Not installed", "Install i-dream, then open this menu again", why, "shippingbox.fill", P.fg3)
-        case .failed(let why): standIn("No reading", "i-dream did not answer", why, "exclamationmark.triangle.fill", P.red, retry: true)
+        case .unavailable(let why): standIn("Not installed", "Install i-dream", "Program not found", why, "shippingbox.fill", P.fg3, then: "Then open this menu again")
+        case .failed(let why): standIn("No reading", "i-dream did not answer", "Read failed", why, "exclamationmark.triangle.fill", P.red, retry: true)
         }
     }
 
-    /// The headline when there is no reading: what is wrong, what to do, and the exact reason under it.
-    private func standIn(_ title: String, _ sub: String, _ why: String, _ icon: String, _ tint: Color, retry: Bool = false) -> some View {
+    /// The headline when there is no reading: what is wrong and what to do. The exact
+    /// reason is on the hover, and in full in the dashboard window.
+    private func standIn(_ title: String, _ sub: String, _ state: String, _ why: String, _ icon: String, _ tint: Color, retry: Bool = false, then: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 12.sp) {
             HStack(spacing: 12.sp) {
                 HeroTile(icon: icon, tint: tint)
@@ -498,7 +498,8 @@ struct DropdownView: View {
                 Spacer(minLength: 0)
             }
             MenuCard {
-                cardNote(why)
+                cardNote(state).hint(why, help)
+                if let then { cardNote(then) }
                 if retry {
                     CardLine()
                     CardRow(action: { model.refresh() }, tight: true) {
@@ -698,16 +699,18 @@ struct Headline {
 }
 
 extension AppModel {
-    /// One row by its own name and place; several by their count, with their names under it.
+    /// One row by its own name and place; several by their count, and the place when they
+    /// all share one. The menu lists their names under it.
     static func named(_ rows: [Row], _ sev: Sev, _ many: String, _ icon: String) -> Headline? {
         guard let first = rows.first else { return nil }
-        return rows.count == 1 ? Headline(first.title, first.detail, sev, icon, first.dive, fact: first.fact)
-            : Headline("\(rows.count) \(many)", rows.map(\.title).joined(separator: ", "), sev, icon, first.dive)
+        let place = rows.allSatisfy { $0.dive.pane == first.dive.pane } ? "See \(first.dive.pane.title)" : ""
+        return rows.count == 1 ? Headline(first.title, first.detail, sev, icon, first.dive, fact: first.brief ?? first.fact)
+            : Headline("\(rows.count) \(many)", place, sev, icon, first.dive)
     }
 
     /// How i-dream is, in one line, worst first.
     func headline(_ r: Record) -> Headline {
-        if !r.daemonRunning { return Headline("Not running", "i-dream start", .bad, "moon.zzz.fill", Dive(pane: .flow)) }
+        if !r.daemonRunning { return Headline("Not running", "Start the daemon", .bad, "moon.zzz.fill", Dive(pane: .flow), fact: "i-dream start") }
         if let h = Self.named(r.system.filter { $0.sev == .bad }, .bad, "parts stopped", "exclamationmark.triangle.fill") { return h }
         if r.awaitingItems > 0 {
             return Headline("\(plural(r.awaitingItems, "item")) for you", "Weekly page", .wait, "tray.full.fill", Dive(pane: .reader, scope: .run(r.awaitingPages.first?.week ?? "")))

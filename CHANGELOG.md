@@ -25,6 +25,7 @@ All notable changes to i-dream are documented in this file. Format follows [Keep
 - i-dream can be paused from Switchboard: for good, until a time, or while a condition holds. The menu says so, and a pause does not read as broken.
 
 ### Changed
+- The menu's state lines are a few plain words: sources and weekly pages are named in words, and commands, exit codes and raw errors moved to the hover line or the dashboard.
 - Red in the menu now means one thing: a part of i-dream has stopped. It says which in a few words, with the pane to look at under it, in place of "1 thing broken, Details below". Chores for an agent, weak results and quiet sources are notes.
 - About shows what the app cost this Mac over the past day, hour by hour, as sys-monitor measured it. It showed only its own use since it last started.
 - A tool call waits about a quarter as long for i-dream's notes: 22 ms against 79, measured side by side. The notes and holds themselves are the same.

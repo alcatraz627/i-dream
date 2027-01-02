@@ -126,6 +126,8 @@ struct Row: Identifiable {
     var dim = false
     /// What was measured, shown on a hover. The row itself says the issue and where to look.
     var fact: String? = nil
+    /// What the headline's hover says in place of a fact that carries a code.
+    var brief: String? = nil
 }
 
 /// One scheduled job: what it does, when it last ran, when it runs next.
@@ -427,7 +429,7 @@ struct Record {
     var logRow: Row? = nil
     var weeklyHeldSince: Date?
     /// Set when the weekly review failed or has not produced a page in 8 days.
-    var weeklyBroken: (title: String, detail: String, at: Date?)? = nil
+    var weeklyBroken: (title: String, detail: String, at: Date?, brief: String?)? = nil
     /// Set while the owner has i-dream paused: "until Thu 14:00", the rule, or empty.
     var paused: String? = nil
     /// i-dream's scheduled jobs, soonest next run first.
@@ -547,6 +549,21 @@ func domainIcon(_ name: String) -> String {
     case "snapshots": "camera"
     case "feedback": "bubble.left"
     default: "circle.dashed"
+    }
+}
+
+/// An input stream as a person would call it, for a line that names one.
+func sourceWord(_ id: String) -> String {
+    switch id {
+    case "ingest-queue": "Queue"
+    case "atone": "Mistake log"
+    case "affirm": "Praise log"
+    case "claude-ipc": "Session messages"
+    case "sessions-domain": "Sessions"
+    case "memory-domain": "Memory"
+    case "pinned": "Pins"
+    case "metacog": "Metacognition"
+    default: id.prefix(1).uppercased() + id.dropFirst().replacingOccurrences(of: "-", with: " ")
     }
 }
 
@@ -881,19 +898,23 @@ enum RecordBuilder {
 
     /// Whether the weekly review is broken, from the strongest evidence first:
     /// the reader's own error, then the scheduler's failed run, then age.
-    static func weeklyBroken(status s: StatusDoc) -> (title: String, detail: String, at: Date?)? {
+    static func weeklyBroken(status s: StatusDoc) -> (title: String, detail: String, at: Date?, brief: String?)? {
         if let f = s.reader.weekly_failure {
-            return ("Weekly review failed", f.error, parseDate(f.at))
+            return ("Weekly review failed", f.error, parseDate(f.at), nil)
         }
         if let j = s.jobs.first(where: { $0.label.hasSuffix("reader-weekly") }), j.last_outcome == "failed" {
+            let day = DateFormatter()
+            day.dateFormat = "EEEE"
+            let next = (parseDate(j.held_until) ?? parseDate(j.next_fire)).map { "Next try \(day.string(from: $0))" }
             return ("Weekly review failed",
-                    "exit \(j.last_exit ?? 0) · next try \(humanSchedule(j.schedule))", parseDate(j.last_run))
+                    "exit \(j.last_exit ?? 0) · next try \(humanSchedule(j.schedule))", parseDate(j.last_run),
+                    next ?? "Next try unknown")
         }
         if let j = s.daily_run?.ours.first(where: { $0.name == "idream-weekly" }), j.state == "failed" {
-            return ("Weekly page failed", j.reason, parseDate(j.started))
+            return ("Weekly page failed", j.reason, parseDate(j.started), nil)
         }
         if s.reader.weekly_overdue == true {
-            return ("Weekly review overdue", "no page in over 8 days", parseDate(s.reader.last_weekly))
+            return ("Weekly review overdue", "no page in over 8 days", parseDate(s.reader.last_weekly), nil)
         }
         return nil
     }
@@ -933,9 +954,12 @@ enum RecordBuilder {
     static func youRows(_ r: Record) -> [Row] {
         var rows: [Row] = []
         for p in r.awaitingPages {
+            // "2026w52" as a person says it.
+            let parts = p.week?.lowercased().split(separator: "w") ?? []
+            let week = parts.count == 2 ? Int(parts[1]) : nil
             rows.append(Row(
                 id: "page-" + p.slug, icon: "person.crop.circle.badge.exclamationmark",
-                title: "Weekly page \(p.week ?? p.slug)",
+                title: week.map { "Weekly page, week \($0)" } ?? "Weekly page",
                 detail: "\(plural(p.items, "item")) to rule on",
                 sev: .wait, age: p.at.map { r.now.timeIntervalSince($0) }, action: "Open page", url: p.url,
                 dive: Dive(pane: .reader, scope: .run(p.week ?? ""))))
@@ -990,11 +1014,11 @@ enum RecordBuilder {
     static func systemRows(_ r: Record, status s: StatusDoc) -> [Row] {
         var rows: [Row] = []
         func stopped(_ id: String, _ title: String, _ dive: Dive, _ fact: String, icon: String = "exclamationmark.triangle", sev: Sev = .bad,
-                     age: TimeInterval? = nil, ageNote: String? = nil) {
-            rows.append(Row(id: id, icon: icon, title: title, detail: dive.pane.title, sev: sev, age: age, ageNote: ageNote, dive: dive, fact: fact))
+                     age: TimeInterval? = nil, ageNote: String? = nil, brief: String? = nil) {
+            rows.append(Row(id: id, icon: icon, title: title, detail: dive.pane.title, sev: sev, age: age, ageNote: ageNote, dive: dive, fact: fact, brief: brief))
         }
         if let w = r.weeklyBroken {
-            stopped("weekly", w.title, Dive(pane: .reader), w.detail, age: w.at.map { r.now.timeIntervalSince($0) }, ageNote: "since")
+            stopped("weekly", w.title, Dive(pane: .reader), w.detail, age: w.at.map { r.now.timeIntervalSince($0) }, ageNote: "since", brief: w.brief)
         }
         if !r.daemonRunning {
             rows.append(Row(id: "daemon", icon: "moon.zzz", title: "Daemon \(r.daemonWord)", detail: "i-dream start", sev: .bad,
@@ -1014,7 +1038,7 @@ enum RecordBuilder {
             stopped("outcome-" + c.row, title, dive, c.detail.replacingOccurrences(of: "(s)", with: "s"))
         }
         for src in r.sources where src.notRead && !rows.contains(where: { $0.dive.scope == .source(src.id) }) {
-            stopped("src-" + src.id, "\(src.id) not read", Dive(pane: .ledger, scope: .source(src.id)), src.fix ?? src.reason, icon: src.icon,
+            stopped("src-" + src.id, "\(sourceWord(src.id)) not read",Dive(pane: .ledger, scope: .source(src.id)), src.fix ?? src.reason, icon: src.icon,
                     age: src.readAge, ageNote: "read")
         }
         // i-dream's daily read is its own to answer for; the daily run's other jobs are a note.
